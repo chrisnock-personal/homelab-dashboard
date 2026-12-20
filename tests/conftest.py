@@ -1,0 +1,111 @@
+"""Shared fixtures: fake Proxmox (httpx MockTransport) and fake SSH runner. No network, no real hosts."""
+import json
+
+import httpx
+import pytest
+
+import app as app_module
+from app import Settings, SshError, create_app
+from fastapi.testclient import TestClient
+
+NODE = "pve-node"
+HOSTS = {"container-host-a": "deploy@192.0.2.10", "container-host-b": "deploy@192.0.2.11"}
+
+
+def pve_settings(**overrides):
+    base = dict(
+        pve_host="https://pve.example.com:8006",
+        pve_node=NODE,
+        pve_token_id="dashboard@pve!test",
+        pve_token_secret="secret-for-tests",
+        pve_verify_ssl=True,
+        podman_hosts=dict(HOSTS),
+    )
+    base.update(overrides)
+    return Settings(**base)
+
+
+def healthy_routes():
+    return {
+        f"/api2/json/nodes/{NODE}/status": {
+            "cpu": 0.025, "uptime": 179000,
+            "memory": {"used": 20 * 1024**3, "total": 30 * 1024**3},
+            "rootfs": {"used": 23.5 * 1024**3, "total": 93.9 * 1024**3},
+        },
+        f"/api2/json/nodes/{NODE}/qemu": [
+            {"vmid": 111, "name": "vm_example_c", "status": "running", "cpu": 0.015, "mem": 8.04 * 1024**3, "maxmem": 8 * 1024**3, "uptime": 200000},
+            {"vmid": 101, "name": "vm_example_a", "status": "stopped", "cpu": 0, "mem": 0, "maxmem": 8 * 1024**3, "uptime": 0},
+        ],
+        f"/api2/json/nodes/{NODE}/disks/list": [
+            {"devpath": "/dev/sda", "model": "EXAMPLE SSD 1000", "type": "ssd", "size": 1000204886016,
+             "used": "LVM", "health": "PASSED", "wearout": 97, "serial": "EX-0001"},
+        ],
+        f"/api2/json/nodes/{NODE}/storage": [
+            {"storage": "local", "type": "dir", "content": "iso,vztmpl", "active": 1,
+             "total": 93.9 * 1024**3, "used": 23.5 * 1024**3},
+        ],
+    }
+
+
+def make_pve_transport(routes, status_overrides=None, raise_for=None, record=None):
+    status_overrides = status_overrides or {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if record is not None:
+            record.append((request.method, path, request.headers.get("Authorization")))
+        if raise_for and raise_for(path):
+            raise httpx.ReadTimeout("timed out", request=request)
+        for suffix, code in status_overrides.items():
+            if path.endswith(suffix):
+                return httpx.Response(code, text="denied")
+        for route, data in routes.items():
+            if path == route:
+                return httpx.Response(200, json={"data": data})
+        if request.method == "POST" and "/status/" in path:
+            return httpx.Response(200, json={"data": "UPID:fake"})
+        return httpx.Response(404, text="not found")
+
+    return httpx.MockTransport(handler)
+
+
+def fake_ssh(outputs):
+    """outputs: {target: str | Exception}. Records each call in .calls."""
+    calls = []
+
+    def run(target, command, timeout, merge_stderr=False):
+        calls.append((target, command))
+        value = outputs.get(target)
+        if isinstance(value, Exception):
+            raise value
+        if value is None:
+            raise SshError("connection refused")
+        return value
+
+    run.calls = calls
+    return run
+
+
+PODMAN_OK = json.dumps([
+    {"Id": "abcdef1234567890", "Names": ["app_example_d"], "Image": "docker.io/app_example_d/app_example_d",
+     "State": "running", "Ports": [{"host_port": 11434, "container_port": 11434, "protocol": "tcp"}]},
+    {"Id": "1111222233334444", "Names": ["app_example_c"], "Image": "localhost/app_example_c", "State": "exited", "Ports": []},
+]) + "\n---STATS---\n" + json.dumps([
+    {"id": "abcdef123456", "name": "app_example_d", "cpu_percent": "3.2%", "mem_percent": "0.1%", "mem_usage": "9MB / 8GB"},
+])
+
+
+@pytest.fixture
+def pve_routes():
+    return healthy_routes()
+
+
+@pytest.fixture
+def client_factory(pve_routes):
+    def make(settings=None, ssh=None, transport=None):
+        return TestClient(create_app(
+            settings or pve_settings(),
+            ssh_runner=ssh or fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
+            pve_transport=transport or make_pve_transport(pve_routes),
+        ))
+    return make

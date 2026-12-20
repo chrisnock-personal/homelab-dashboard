@@ -1,205 +1,435 @@
+"""Homelab dashboard API.
+
+Reads a Proxmox VE node (host status, VMs, disks, storage) and runs Podman
+commands on remote hosts over SSH. The only write actions are VM power
+actions and container start/stop/restart. There is no sign-in: anyone who
+can reach the port can use them, so run this on a trusted network only.
+"""
+
+from __future__ import annotations
+
 import json
+import logging
 import os
+import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Callable, Literal, Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Homelab Control API")
+log = logging.getLogger("homelab-dashboard")
 
-env_file = Path("/opt/homelab-dashboard/.env")
-if env_file.exists():
-    for line in env_file.read_text().splitlines():
-        line = line.strip()
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
+
+CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+SSH_TARGET_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$")
+NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+HOST_QUERY_TIMEOUT = 8.0  # seconds, per container host, for the whole query
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+GIB = 1024**3
+
+HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)."
+HINT_DATASTORE = (
+    "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README."
+)
+HINT_VM = "The token needs VM power permissions (for example VM.PowerMgmt on the VM)."
+
+
+@dataclass
+class Settings:
+    pve_host: str = ""
+    pve_node: str = "pve"
+    pve_token_id: str = ""
+    pve_token_secret: str = ""
+    pve_verify_ssl: bool = True
+    podman_hosts: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def pve_configured(self) -> bool:
+        return bool(self.pve_host and self.pve_token_id and self.pve_token_secret)
+
+
+class SshError(Exception):
+    def __init__(self, message: str, timed_out: bool = False):
+        super().__init__(message)
+        self.timed_out = timed_out
+
+
+def _find_env_file(env: dict[str, str]) -> Optional[Path]:
+    for candidate in (env.get("HOMELAB_ENV_FILE"), BASE_DIR / ".env", SYSTEM_ENV_FILE):
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    return None
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
         if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
-
-PVE_HOST = os.environ["PVE_HOST"].rstrip("/")
-PVE_NODE = os.environ.get("PVE_NODE", "pve")
-PVE_TOKEN = f"PVEAPIToken={os.environ['PVE_TOKEN_ID']}={os.environ['PVE_TOKEN_SECRET']}"
-PVE_VERIFY_SSL = os.environ.get("PVE_VERIFY_SSL", "false").lower() == "true"
-
-PODMAN_HOSTS = {}
-for item in os.environ.get("PODMAN_HOSTS", "").split(","):
-    item = item.strip()
-    if ":" in item:
-        name, target = item.split(":", 1)
-        PODMAN_HOSTS[name.strip()] = target.strip()
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    return values
 
 
-def pve_headers():
-    return {"Authorization": PVE_TOKEN}
+def parse_podman_hosts(raw: str) -> dict[str, str]:
+    hosts: dict[str, str] = {}
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if ":" not in item:
+            log.warning("Skipping PODMAN_HOSTS entry without a name")
+            continue
+        name, target = (part.strip() for part in item.split(":", 1))
+        if not HOST_NAME_RE.match(name) or not SSH_TARGET_RE.match(target):
+            log.warning("Skipping invalid PODMAN_HOSTS entry named %r", name)
+            continue
+        hosts[name] = target
+    return hosts
 
 
-def validate_container_name(container_name: str):
-    if not all(ch.isalnum() or ch in "-_." for ch in container_name):
+def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
+    """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
+    if environ is None:
+        env = dict(os.environ)
+        env_file = _find_env_file(env)
+        if env_file:
+            for key, value in _read_env_file(env_file).items():
+                env.setdefault(key, value)
+    else:
+        env = dict(environ)
+    node = env.get("PVE_NODE", "pve").strip() or "pve"
+    return Settings(
+        pve_host=env.get("PVE_HOST", "").strip().rstrip("/"),
+        pve_node=node,
+        pve_token_id=env.get("PVE_TOKEN_ID", "").strip(),
+        pve_token_secret=env.get("PVE_TOKEN_SECRET", "").strip(),
+        pve_verify_ssl=env.get("PVE_VERIFY_SSL", "true").strip().lower() in ("1", "true", "yes", "on"),
+        podman_hosts=parse_podman_hosts(env.get("PODMAN_HOSTS", "")),
+    )
+
+
+def validate_container_name(container_name: str) -> None:
+    # The first character must be a letter or digit, so podman never reads the name as an option.
+    if not CONTAINER_NAME_RE.match(container_name):
         raise HTTPException(status_code=400, detail="Invalid container name")
 
 
-def parse_pct(val) -> float:
+def parse_pct(val: Any) -> float:
     if val is None:
         return 0.0
-    s = str(val).strip().rstrip("%")
     try:
-        return round(float(s), 1)
+        return round(float(str(val).strip().rstrip("%")), 1)
     except ValueError:
         return 0.0
 
 
-@app.get("/api/host")
-async def get_host_status():
-    async with httpx.AsyncClient(verify=PVE_VERIFY_SSL, timeout=10) as client:
-        r = await client.get(
-            f"{PVE_HOST}/api2/json/nodes/{PVE_NODE}/status",
-            headers=pve_headers(),
-        )
-        r.raise_for_status()
-        d = r.json().get("data", {})
-        rootfs = d.get("rootfs", {})
-        mem = d.get("memory", {})
+def _int_or_none(val: Any) -> Optional[int]:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _first_line(text: Optional[str]) -> str:
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()[:200]
+    return ""
+
+
+def _run_ssh(target: str, command: str, timeout: float, merge_stderr: bool = False) -> str:
+    """Run one command on a remote host. Errors are reduced to one short line."""
+    kwargs: dict[str, Any] = {"text": True, "timeout": timeout}
+    kwargs["stderr"] = subprocess.STDOUT if merge_stderr else subprocess.PIPE
+    try:
+        return subprocess.check_output(["ssh", *SSH_OPTS, target, command], **kwargs)
+    except subprocess.TimeoutExpired:
+        raise SshError(f"no answer within {int(timeout)} s", timed_out=True)
+    except subprocess.CalledProcessError as exc:
+        detail = _first_line(exc.output if merge_stderr else exc.stderr)
+        raise SshError(detail or f"exit code {exc.returncode}")
+    except OSError:
+        raise SshError("the ssh client is not available on this server")
+
+
+def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
+    size = d.get("size")
+    wear = d.get("wearout")
     return {
-        "node": PVE_NODE,
-        "cpu": round(d.get("cpu", 0) * 100, 1),
-        "mem_used": round(mem.get("used", 0) / (1024**3), 2),
-        "mem_total": round(mem.get("total", 1) / (1024**3), 2),
-        "disk_used": round(rootfs.get("used", 0) / (1024**3), 2),
-        "disk_total": round(rootfs.get("total", 1) / (1024**3), 2),
-        "uptime": d.get("uptime", 0),
+        "device": d.get("devpath") or None,
+        "model": d.get("model") or None,
+        "type": d.get("type") or None,
+        "size_gb": round(size / GIB, 1) if isinstance(size, (int, float)) and size > 0 else None,
+        "used": d.get("used") or None,
+        "health": d.get("health") or None,
+        "wear": wear if isinstance(wear, (int, float)) and not isinstance(wear, bool) else None,
+        "serial": d.get("serial") or None,
     }
 
 
-@app.get("/api/vms")
-async def list_vms():
-    async with httpx.AsyncClient(verify=PVE_VERIFY_SSL, timeout=10) as client:
-        r = await client.get(f"{PVE_HOST}/api2/json/nodes/{PVE_NODE}/qemu", headers=pve_headers())
-        r.raise_for_status()
-        data = r.json().get("data", [])
-    return [
-        {
-            "vmid": vm["vmid"],
-            "name": vm.get("name", f"vm-{vm['vmid']}"),
-            "status": vm.get("status", "unknown"),
-            "cpu": round(vm.get("cpu", 0) * 100, 1),
-            "mem": round(vm.get("mem", 0) / (1024**3), 2),
-            "maxmem": round(vm.get("maxmem", 1) / (1024**3), 2),
-            "uptime": vm.get("uptime", 0),
-        }
-        for vm in sorted(data, key=lambda x: x["vmid"])
-    ]
+def normalize_storage(s: dict[str, Any]) -> Optional[dict[str, Any]]:
+    total = s.get("total")
+    used = s.get("used")
+    if not s.get("storage"):
+        return None
+    has_total = isinstance(total, (int, float)) and total > 0
+    return {
+        "storage": str(s["storage"]),
+        "type": s.get("type") or None,
+        "content": s.get("content") or None,
+        "active": bool(s.get("active")),
+        "total_gb": round(total / GIB, 1) if has_total else None,
+        "used_gb": round(used / GIB, 1) if isinstance(used, (int, float)) and has_total else None,
+        "used_pct": round(used / total * 100, 1) if isinstance(used, (int, float)) and has_total else None,
+    }
 
 
-@app.post("/api/vms/{vmid}/{action}")
-async def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"]):
-    async with httpx.AsyncClient(verify=PVE_VERIFY_SSL, timeout=15) as client:
-        r = await client.post(
-            f"{PVE_HOST}/api2/json/nodes/{PVE_NODE}/qemu/{vmid}/status/{action}",
-            headers=pve_headers(),
+def normalize_ports(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    ports = []
+    for p in raw:
+        if not isinstance(p, dict):
+            continue
+        host_port = _int_or_none(p.get("host_port"))
+        if host_port is None:
+            continue
+        protocol = str(p.get("protocol") or "tcp").lower()
+        ports.append(
+            {
+                "host_port": host_port,
+                "container_port": _int_or_none(p.get("container_port")),
+                "protocol": protocol if protocol in ("tcp", "udp") else "tcp",
+            }
         )
-        if r.status_code >= 400:
-            raise HTTPException(status_code=r.status_code, detail=r.text)
-    return {"ok": True, "vmid": vmid, "action": action, "task": r.json().get("data")}
+    return ports
 
 
-@app.get("/api/containers")
-def list_containers():
-    results = []
-    for host_name, ssh_target in PODMAN_HOSTS.items():
-        host_ip = ssh_target.split("@", 1)[1] if "@" in ssh_target else ssh_target
-        remote_cmd = (
-            "podman ps -a --format json; "
-            "echo '---STATS---'; "
-            "podman stats --no-stream --format json 2>/dev/null || echo '[]'"
+def parse_podman_output(out: str, host_ip: str) -> list[dict[str, Any]]:
+    ps_raw, _, stats_raw = out.partition("---STATS---")
+    items = json.loads(ps_raw.strip() or "[]")
+    stats_items = json.loads(stats_raw.strip() or "[]")
+    stats_map: dict[str, dict[str, Any]] = {}
+    for s in stats_items:
+        cid = str(s.get("id") or s.get("ID") or "")[:12]
+        cname = s.get("name") or s.get("Name") or ""
+        if cid:
+            stats_map[cid] = s
+        if cname:
+            stats_map[cname] = s
+    containers = []
+    for c in items:
+        names = c.get("Names") or []
+        cid = str(c.get("Id") or c.get("ID") or "")[:12]
+        cname = names[0] if names else cid
+        st = stats_map.get(cid) or stats_map.get(cname) or {}
+        containers.append(
+            {
+                "host_ip": host_ip,
+                "id": cid,
+                "name": cname,
+                "image": c.get("Image") or "",
+                "status": c.get("State") or c.get("Status") or "unknown",
+                "ports": normalize_ports(c.get("Ports")),
+                "cpu": parse_pct(st.get("cpu_percent") or st.get("CPUPerc") or st.get("CPU")),
+                "mem_pct": parse_pct(st.get("mem_percent") or st.get("MemPerc")),
+                "mem_usage": st.get("mem_usage") or st.get("MemUsage") or "",
+            }
         )
-        cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh_target, remote_cmd]
+    return containers
+
+
+PODMAN_LIST_CMD = (
+    "podman ps -a --format json; "
+    "echo '---STATS---'; "
+    "podman stats --no-stream --format json 2>/dev/null || echo '[]'"
+)
+
+
+def query_container_host(name: str, target: str, run_ssh: Callable[..., str]) -> dict[str, Any]:
+    host_ip = target.split("@", 1)[1] if "@" in target else target
+    result: dict[str, Any] = {"host": name, "host_ip": host_ip, "ok": False, "error": None, "containers": []}
+    try:
+        out = run_ssh(target, PODMAN_LIST_CMD, HOST_QUERY_TIMEOUT)
+        result["containers"] = [dict(c, host=name) for c in parse_podman_output(out, host_ip)]
+        result["ok"] = True
+    except SshError as exc:
+        result["error"] = str(exc)
+    except ValueError:
+        result["error"] = "unexpected output from podman"
+    except Exception:  # never let one host break the page
+        log.exception("Unexpected error while querying container host %s", name)
+        result["error"] = "unexpected error (see the server log)"
+    return result
+
+
+def create_app(
+    settings: Optional[Settings] = None,
+    *,
+    ssh_runner: Optional[Callable[..., str]] = None,
+    pve_transport: Optional[httpx.BaseTransport] = None,
+) -> FastAPI:
+    settings = settings or load_settings()
+    run_ssh = ssh_runner or _run_ssh
+    app = FastAPI(title="Homelab Control API", version="2.0.0")
+
+    def pve_call(method: str, path: str, hint: str) -> Any:
+        if not settings.pve_configured:
+            raise HTTPException(status_code=503, detail="Proxmox is not configured (see .env.example)")
+        headers = {"Authorization": f"PVEAPIToken={settings.pve_token_id}={settings.pve_token_secret}"}
+        node_path = quote(settings.pve_node, safe="")
         try:
-            out = subprocess.check_output(cmd, text=True, timeout=15)
-            parts = out.split("---STATS---", 1)
-            ps_raw = parts[0].strip()
-            stats_raw = parts[1].strip() if len(parts) > 1 else "[]"
-            items = json.loads(ps_raw) if ps_raw else []
-            stats_items = json.loads(stats_raw) if stats_raw else []
-            stats_map = {}
-            for s in stats_items:
-                cid = (s.get("id") or s.get("ID") or "")[:12]
-                cname = s.get("name") or s.get("Name") or ""
-                if cid:
-                    stats_map[cid] = s
-                if cname:
-                    stats_map[cname] = s
-            for c in items:
-                names = c.get("Names", [])
-                cid = c.get("Id", "")[:12]
-                cname = names[0] if names else cid
-                st = stats_map.get(cid) or stats_map.get(cname) or {}
-                results.append(
-                    {
-                        "host": host_name,
-                        "host_ip": host_ip,
-                        "id": cid,
-                        "name": cname,
-                        "image": c.get("Image", ""),
-                        "status": c.get("State", "unknown"),
-                        "ports": c.get("Ports", []),
-                        "cpu": parse_pct(st.get("cpu_percent") or st.get("CPUPerc")),
-                        "mem_pct": parse_pct(st.get("mem_percent") or st.get("MemPerc")),
-                        "mem_usage": st.get("mem_usage") or st.get("MemUsage") or "",
-                    }
-                )
-        except Exception as exc:
-            results.append(
-                {
-                    "host": host_name,
-                    "host_ip": host_ip,
-                    "name": "connection-error",
-                    "status": "error",
-                    "error": str(exc),
-                }
+            with httpx.Client(
+                base_url=settings.pve_host,
+                headers=headers,
+                verify=settings.pve_verify_ssl,
+                timeout=10.0,
+                transport=pve_transport,
+            ) as client:
+                r = client.request(method, f"/api2/json{path.replace('{node}', node_path)}")
+        except httpx.TimeoutException:
+            raise HTTPException(status_code=504, detail="Proxmox did not answer in time")
+        except httpx.HTTPError:
+            log.warning("Proxmox request failed (%s %s)", method, path)
+            raise HTTPException(status_code=502, detail="Proxmox is unreachable")
+        if r.status_code in (401, 403):
+            raise HTTPException(status_code=403, detail=f"Proxmox refused access (HTTP {r.status_code}). {hint}")
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"Proxmox returned HTTP {r.status_code}")
+        try:
+            return r.json().get("data")
+        except ValueError:
+            raise HTTPException(status_code=502, detail="Proxmox returned an unexpected reply")
+
+    def target_for(host_name: str) -> str:
+        target = settings.podman_hosts.get(host_name)
+        if not target:
+            raise HTTPException(status_code=404, detail=f"Unknown host: {host_name}")
+        return target
+
+    @app.get("/api/host")
+    def get_host_status():
+        d = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT) or {}
+        rootfs = d.get("rootfs", {}) or {}
+        mem = d.get("memory", {}) or {}
+        return {
+            "node": settings.pve_node,
+            "cpu": round((d.get("cpu") or 0) * 100, 1),
+            "mem_used": round((mem.get("used") or 0) / GIB, 2),
+            "mem_total": round((mem.get("total") or 1) / GIB, 2),
+            "disk_used": round((rootfs.get("used") or 0) / GIB, 2),
+            "disk_total": round((rootfs.get("total") or 1) / GIB, 2),
+            "uptime": d.get("uptime") or 0,
+        }
+
+    @app.get("/api/vms")
+    def list_vms():
+        data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT) or []
+        return [
+            {
+                "vmid": vm["vmid"],
+                "name": vm.get("name") or f"vm-{vm['vmid']}",
+                "status": vm.get("status") or "unknown",
+                "cpu": round((vm.get("cpu") or 0) * 100, 1),
+                "mem": round((vm.get("mem") or 0) / GIB, 2),
+                "maxmem": round((vm.get("maxmem") or 1) / GIB, 2),
+                "uptime": vm.get("uptime") or 0,
+            }
+            for vm in sorted(data, key=lambda x: x["vmid"])
+        ]
+
+    @app.get("/api/disks")
+    def list_disks():
+        """Read-only. Lists every disk Proxmox returns; nothing is hard-coded."""
+        data = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
+        return {"items": [normalize_disk(d) for d in data if isinstance(d, dict)]}
+
+    @app.get("/api/storage")
+    def list_storage():
+        """Read-only. Proxmox lists only the storage this token can audit."""
+        data = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
+        items = [n for n in (normalize_storage(s) for s in data if isinstance(s, dict)) if n]
+        message = None
+        if not items:
+            message = (
+                "No storage is visible to this token. The token needs Datastore.Audit on /storage, "
+                "and only storage it can audit is listed."
             )
-    return results
+        return {"items": items, "message": message}
+
+    @app.post("/api/vms/{vmid}/{action}")
+    def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"]):
+        data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM)
+        return {"ok": True, "vmid": vmid, "action": action, "task": data}
+
+    @app.get("/api/containers")
+    def list_containers():
+        """Queries every container host in parallel. A slow or dead host reports its own error."""
+        hosts = settings.podman_hosts
+        if not hosts:
+            return {"hosts": [], "generated_at": _now()}
+        executor = ThreadPoolExecutor(max_workers=min(8, len(hosts)))
+        futures = {
+            name: executor.submit(query_container_host, name, target, run_ssh) for name, target in hosts.items()
+        }
+        done, _ = wait(list(futures.values()), timeout=HOST_QUERY_TIMEOUT + 1.0)
+        executor.shutdown(wait=False, cancel_futures=True)
+        results = []
+        for name, target in hosts.items():
+            future = futures[name]
+            if future in done and not future.cancelled():
+                results.append(future.result())
+            else:
+                host_ip = target.split("@", 1)[1] if "@" in target else target
+                results.append(
+                    {"host": name, "host_ip": host_ip, "ok": False, "error": "no answer in time", "containers": []}
+                )
+        return {"hosts": results, "generated_at": _now()}
+
+    @app.post("/api/containers/{host_name}/{container_name}/{action}")
+    def control_container(host_name: str, container_name: str, action: Literal["start", "stop", "restart"]):
+        target = target_for(host_name)
+        validate_container_name(container_name)
+        try:
+            run_ssh(target, f"podman {action} {container_name}", 20, merge_stderr=True)
+        except SshError as exc:
+            raise HTTPException(status_code=504 if exc.timed_out else 500, detail=str(exc))
+        return {"ok": True, "host": host_name, "container": container_name, "action": action}
+
+    @app.get("/api/containers/{host_name}/{container_name}/logs")
+    def get_container_logs(
+        host_name: str,
+        container_name: str,
+        tail: int = Query(default=150, ge=10, le=1000),
+    ):
+        target = target_for(host_name)
+        validate_container_name(container_name)
+        try:
+            out = run_ssh(target, f"podman logs --tail {tail} --timestamps {container_name}", 15, merge_stderr=True)
+        except SshError as exc:
+            raise HTTPException(status_code=504 if exc.timed_out else 502, detail=str(exc))
+        return {"host": host_name, "container": container_name, "tail": tail, "logs": out}
+
+    if STATIC_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+    return app
 
 
-@app.post("/api/containers/{host_name}/{container_name}/{action}")
-def control_container(host_name: str, container_name: str, action: Literal["start", "stop", "restart"]):
-    ssh_target = PODMAN_HOSTS.get(host_name)
-    if not ssh_target:
-        raise HTTPException(status_code=404, detail=f"Unknown host: {host_name}")
-    validate_container_name(container_name)
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh_target, f"podman {action} {container_name}"]
-    try:
-        subprocess.check_output(cmd, text=True, timeout=20, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError as exc:
-        raise HTTPException(status_code=500, detail=exc.output)
-    return {"ok": True, "host": host_name, "container": container_name, "action": action}
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-@app.get("/api/containers/{host_name}/{container_name}/logs")
-def get_container_logs(
-    host_name: str,
-    container_name: str,
-    tail: int = Query(default=150, ge=10, le=1000),
-):
-    ssh_target = PODMAN_HOSTS.get(host_name)
-    if not ssh_target:
-        raise HTTPException(status_code=404, detail=f"Unknown host: {host_name}")
-    validate_container_name(container_name)
-    cmd = [
-        "ssh",
-        "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=5",
-        ssh_target,
-        f"podman logs --tail {tail} --timestamps {container_name}",
-    ]
-    try:
-        out = subprocess.check_output(cmd, text=True, timeout=15, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError as exc:
-        raise HTTPException(status_code=500, detail=exc.output)
-    except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=504, detail="Timed out fetching logs over SSH")
-    return {"host": host_name, "container": container_name, "tail": tail, "logs": out}
-
-
-app.mount("/", StaticFiles(directory="/opt/homelab-dashboard/static", html=True), name="static")
+app = create_app()

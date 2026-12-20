@@ -1,340 +1,726 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Homelab Control Center</title>
-  <style>
-    :root {
-      --bg: #070a0f; --surface: #0f141d; --card: #131924; --card-hover: #18202e;
-      --border: #222b3a; --border-soft: #1b2330; --text: #e6edf3; --muted: #8b949e;
-      --green: #22c55e; --green-bg: rgba(34,197,94,.14);
-      --red: #ef4444; --red-bg: rgba(239,68,68,.14);
-      --amber: #f59e0b; --amber-bg: rgba(245,158,11,.14);
-      --blue: #3b82f6; --blue-bg: rgba(59,130,246,.14);
-      --purple: #8b5cf6; --cyan: #06b6d4;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background:
-        radial-gradient(circle at 12% 0%, rgba(59,130,246,.08), transparent 36%),
-        radial-gradient(circle at 88% 0%, rgba(139,92,246,.07), transparent 34%),
-        var(--bg);
-      color: var(--text); line-height: 1.45; padding: 24px; min-height: 100vh;
-    }
-    .wrap { max-width: 1260px; margin: 0 auto; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-    .title h1 { font-size: 1.45rem; font-weight: 700; letter-spacing: -0.025em; }
-    .title p { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
-    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(34,197,94,.6); }
-    .dot.err { background: var(--red); box-shadow: 0 0 8px rgba(239,68,68,.6); }
-    input[type="search"], select { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 7px 12px; border-radius: 9px; font-size: 0.84rem; outline: none; }
-    input[type="search"] { width: 220px; }
-    input[type="search"]:focus, select:focus { border-color: var(--blue); }
-    button { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 0.78rem; font-weight: 600; background: #1a2230; color: var(--text); transition: all 0.15s ease; }
-    button:hover:not(:disabled) { filter: brightness(1.16); border-color: #3a465e; }
-    button:disabled { opacity: 0.38; cursor: not-allowed; }
-    .btn-start { color: var(--green); border-color: rgba(34,197,94,.35); background: var(--green-bg); }
-    .btn-stop { color: var(--red); border-color: rgba(239,68,68,.35); background: var(--red-bg); }
-    .btn-restart { color: var(--amber); border-color: rgba(245,158,11,.35); background: var(--amber-bg); }
-    .btn-logs { color: var(--blue); border-color: rgba(59,130,246,.35); background: var(--blue-bg); }
-    .section { margin-bottom: 22px; }
-    .section-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; color: var(--text); text-align: left; }
-    .section-toggle:hover { background: #141b26; border-color: #2f3b52; filter: none; }
-    .section-left { display: flex; align-items: center; gap: 10px; }
-    .chevron { display: inline-block; font-size: 0.75rem; color: var(--muted); transition: transform 0.18s ease; }
-    .section.collapsed .chevron { transform: rotate(-90deg); }
-    .section-toggle h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
-    .section.collapsed .section-body { display: none; }
-    .section.collapsed .section-toggle { margin-bottom: 0; }
-    .kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-    .kpi-top { display: flex; justify-content: space-between; align-items: center; }
-    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
-    .kpi-val { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
-    .kpi-sub { font-size: 0.75rem; color: var(--muted); }
-    .bar { width: 100%; height: 6px; background: #0a0e16; border-radius: 999px; overflow: hidden; }
-    .bar > div { height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.35s ease; }
-    .bar > div.mem { background: var(--purple); }
-    .bar > div.disk { background: var(--cyan); }
-    .bar > div.warn { background: var(--amber); }
-    .bar > div.crit { background: var(--red); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 14px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
-    .card:hover { background: var(--card-hover); border-color: #2f3b52; transform: translateY(-1px); }
-    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-    .name { font-size: 1rem; font-weight: 650; word-break: break-word; }
-    .sub { font-size: 0.77rem; color: var(--muted); margin-top: 2px; word-break: break-all; }
-    .host-tag { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 6px; font-size: 0.71rem; font-weight: 600; background: rgba(59,130,246,.12); color: #93c5fd; border: 1px solid rgba(59,130,246,.25); }
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
-    .badge.running { background: var(--green-bg); color: var(--green); }
-    .badge.stopped, .badge.exited, .badge.created { background: var(--red-bg); color: var(--red); }
-    .badge.error { background: var(--amber-bg); color: var(--amber); }
-    .badge.other { background: var(--blue-bg); color: var(--blue); }
-    .stats { display: flex; flex-direction: column; gap: 7px; font-size: 0.77rem; color: var(--muted); }
-    .stat-row { display: flex; justify-content: space-between; gap: 8px; }
-    .actions { display: flex; gap: 7px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
-    .actions button { flex: 1; min-width: 58px; }
-    .empty { grid-column: 1 / -1; color: var(--muted); font-size: 0.875rem; padding: 20px; border: 1px dashed var(--border); border-radius: 12px; text-align: center; }
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(4,6,10,.78); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 100; }
-    .modal-backdrop.open { display: flex; }
-    .modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 440px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.65); }
-    .modal.wide { max-width: 920px; max-height: 86vh; display: flex; flex-direction: column; }
-    .modal h3 { font-size: 1.05rem; font-weight: 700; margin-bottom: 6px; }
-    .modal p { font-size: 0.875rem; color: var(--muted); margin-bottom: 18px; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
-    .logs-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
-    .logs-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    pre#logs-output { background: #06090e; border: 1px solid var(--border); border-radius: 9px; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: #d1d9e0; overflow: auto; flex: 1; min-height: 300px; max-height: 60vh; white-space: pre-wrap; word-break: break-word; }
-    #toast { position: fixed; bottom: 20px; right: 20px; max-width: 360px; background: #1a2230; border: 1px solid var(--border); color: var(--text); padding: 11px 15px; border-radius: 10px; font-size: 0.83rem; box-shadow: 0 10px 30px rgba(0,0,0,.45); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease; z-index: 200; }
-    #toast.show { opacity: 1; transform: translateY(0); }
-    #toast.err { border-color: rgba(239,68,68,.55); color: #fecaca; }
-    #toast.ok { border-color: rgba(34,197,94,.5); color: #bbf7d0; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Homelab</title>
+<style>
+:root{--bg:#0C1424;--surface:#131E33;--surface2:#1A2742;--border:rgba(234,241,251,.10);--text:#EAF1FB;--text2:#AFC0D8;--muted:#8597B2;--accent:#6AA8F5;--on:#0C1424;--warn:#F29A54;--warnbg:rgba(242,154,84,.15);--good:#4FC38D;--goodbg:rgba(79,195,141,.15);--bad:#F07178;--badbg:rgba(240,113,120,.15);--bar:#2E4A75}
+:root[data-theme="light"]{--bg:#F5F8FC;--surface:#FFF;--surface2:#E9F0FA;--border:rgba(16,32,54,.10);--text:#102036;--text2:#3B4E68;--muted:#5A6B82;--accent:#1F6FD1;--on:#FFF;--warn:#B4560F;--warnbg:#FDEEE2;--good:#1D8455;--goodbg:#E2F3EA;--bad:#B42318;--badbg:#FDE7E5;--bar:#A9C6EC}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#F5F8FC;--surface:#FFF;--surface2:#E9F0FA;--border:rgba(16,32,54,.10);--text:#102036;--text2:#3B4E68;--muted:#5A6B82;--accent:#1F6FD1;--on:#FFF;--warn:#B4560F;--warnbg:#FDEEE2;--good:#1D8455;--goodbg:#E2F3EA;--bad:#B42318;--badbg:#FDE7E5;--bar:#A9C6EC}}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none !important}
+body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+h1,h2,h3{font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--border);background:var(--surface2);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,tr[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.sm{font-size:12px;color:var(--muted)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px}
+.pad{padding:15px 17px}
+
+header.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;padding:12px 28px;background:var(--surface);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand h1{font-size:19px}
+nav.sections{display:flex;gap:4px;flex-wrap:wrap}
+nav.sections a{padding:7px 12px;border-radius:8px;color:var(--text2);font-weight:500}
+nav.sections a:hover{background:var(--surface2);text-decoration:none;color:var(--text)}
+.tools{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tools input[type=search]{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:7px 11px;width:210px;font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--text2);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.busy{background:var(--accent)}
+
+main{max-width:1280px;margin:0 auto;padding:22px 24px 48px;display:flex;flex-direction:column;gap:26px}
+section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:90px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.head-l{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.head h2{font-size:18px}
+.head .sm{font-size:13px}
+.tag{font-size:11px;font-weight:700;border:1px dashed var(--warn);color:var(--warn);border-radius:6px;padding:2px 8px;white-space:nowrap}
+
+.attn{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:12px 17px;border-radius:12px;background:var(--warnbg);color:var(--text)}
+.attn b{color:var(--warn)}
+.attn.ok{background:var(--goodbg)}.attn.ok b{color:var(--good)}
+.attn span.items{color:var(--text)}
+
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.kpi{padding:15px 17px;display:flex;flex-direction:column;gap:4px}
+.kpi .lab{color:var(--text2);font-size:13px}
+.kpi .big{font-size:28px;font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;margin:2px 0}
+.kpi.old{opacity:.8}
+.kpi .notice-mini{font-size:11px;color:var(--warn)}
+.bar{height:6px;border-radius:9px;background:var(--surface2);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:9px;transition:width .3s ease}
+.bar i.w{background:var(--warn)}.bar i.g{background:var(--good)}
+
+.notice{padding:9px 13px;border-radius:10px;font-size:13px;background:var(--surface2);color:var(--text2);border:1px solid var(--border)}
+.notice.err{background:var(--badbg);color:var(--text);border-color:transparent}
+.notice.warn{background:var(--warnbg);color:var(--text);border-color:transparent}
+.notice b{color:var(--bad)}
+.old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
+.vm .stat{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-top:6px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:10px;border-top:1px solid var(--border)}
+.btns button{flex:1;min-width:84px}
+.btn-start{color:var(--good)!important;border-color:rgba(79,195,141,.45)!important}
+.btn-restart{color:var(--warn)!important;border-color:rgba(242,154,84,.45)!important}
+.btn-stop{color:var(--bad)!important;border-color:rgba(240,113,120,.45)!important}
+.btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
+
+.badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
+.badge.running{background:var(--goodbg);color:var(--good)}
+.badge.bad{background:var(--badbg);color:var(--bad)}
+.badge.warn{background:var(--warnbg);color:var(--warn)}
+.badge.stopped{background:var(--badbg);color:var(--bad)}
+
+.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+table.tbl{width:100%;border-collapse:collapse}
+.tbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:10px 14px;white-space:nowrap}
+.tbl td{padding:11px 14px;border-top:1px solid var(--border);vertical-align:middle}
+.tbl tr.clickable{cursor:pointer}
+.tbl tr.clickable:hover td{background:var(--surface2)}
+.tbl tr.old td{opacity:.75}
+.cell-sub{font-size:12px;color:var(--muted)}
+.actions-cell{white-space:nowrap}
+.actions-cell button{padding:4px 9px;font-size:12px;margin-left:4px}
+
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:-24px 0 60px rgba(0,0,0,.35);padding:24px;display:flex;flex-direction:column;gap:14px;overflow:auto;z-index:50}
+.drawer h2{font-size:18px}
+.kv{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding-top:9px;font-size:13.5px}
+.kv span{color:var(--muted)}
+.kv b{text-align:right;word-break:break-word;font-weight:600}
+.drawer-note{font-size:13px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px}
+
+.modal-backdrop{position:fixed;inset:0;background:rgba(4,8,14,.72);display:flex;align-items:center;justify-content:center;padding:18px;z-index:100}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;width:100%;max-width:440px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.modal.wide{max-width:960px;max-height:88vh;display:flex;flex-direction:column;gap:12px}
+.modal h3{font-size:17px;margin-bottom:6px}
+.modal p{font-size:14px;color:var(--muted);margin-bottom:18px}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.logs-head{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.logs-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.logs-controls select{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+#logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:62vh}
+#toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(100vw - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
+#toast.show{opacity:1;transform:none}
+#toast.err{border-color:rgba(240,113,120,.6)}
+#toast.ok{border-color:rgba(79,195,141,.6)}
+
+.block.collapsed > :not(.head){display:none}
+.collapse-btn{padding:3px 10px;font-size:12px;font-weight:600}
+.empty{padding:18px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--border);border-radius:12px}
+
+@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:720px){
+  header.top{padding:10px 14px}
+  main{padding:16px 12px 40px;gap:22px}
+  .tools{margin-left:0;width:100%}
+  .tools input[type=search]{flex:1 1 100%;width:100%}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi:last-child:nth-child(odd){grid-column:1/-1}
+  .kpi .big{font-size:24px}
+  .grid{grid-template-columns:1fr}
+  table.tbl thead{display:none}
+  table.tbl,table.tbl tbody,table.tbl tr,table.tbl td{display:block;width:100%}
+  table.tbl tr{padding:12px 14px;border-top:1px solid var(--border)}
+  table.tbl tr:first-child{border-top:0}
+  table.tbl td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+  table.tbl td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 auto}
+  table.tbl td.name-cell::before{content:none}
+  table.tbl td.actions-cell{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;justify-content:flex-start}
+  table.tbl td.actions-cell::before{content:none}
+  table.tbl td.actions-cell button{flex:1 1 auto;margin-left:0}
+  .drawer{width:100vw}
+  .modal-backdrop{align-items:flex-end;padding:0}
+  .modal{border-radius:14px 14px 0 0;max-width:none}
+}
+</style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="title">
-        <h1>Homelab Control Center</h1>
-        <p id="node-subtitle">Proxmox Host • VMs &amp; Podman Containers</p>
-      </div>
-      <div class="controls">
-        <span class="pill" id="status-pill"><span class="dot" id="status-dot"></span><span id="status-text">Syncing…</span></span>
-        <input type="search" id="search" placeholder="Filter VMs or containers…" />
-        <button onclick="refreshAll()">Refresh</button>
-      </div>
-    </header>
-
-    <section class="section" id="sec-host">
-      <button class="section-toggle" onclick="toggleSection('sec-host')">
-        <span class="section-left"><span class="chevron">▼</span><h2>Host Overview</h2></span>
-        <span class="sub" id="host-summary"></span>
-      </button>
-      <div class="section-body">
-        <div class="kpi-strip">
-          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host CPU</span><span class="kpi-sub" id="kpi-uptime">—</span></div><div class="kpi-val" id="kpi-cpu">—</div><div class="bar"><div id="kpi-cpu-bar" style="width:0%"></div></div></div>
-          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host Memory</span><span class="kpi-sub" id="kpi-mem-sub">—</span></div><div class="kpi-val" id="kpi-mem">—</div><div class="bar"><div id="kpi-mem-bar" class="mem" style="width:0%"></div></div></div>
-          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host Disk (rootfs)</span><span class="kpi-sub" id="kpi-disk-sub">—</span></div><div class="kpi-val" id="kpi-disk">—</div><div class="bar"><div id="kpi-disk-bar" class="disk" style="width:0%"></div></div></div>
-          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Proxmox VMs</span><span class="kpi-sub">Online</span></div><div class="kpi-val" id="kpi-vms">—</div><div class="bar"><div id="kpi-vms-bar" style="width:0%; background:var(--green)"></div></div></div>
-          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Podman Containers</span><span class="kpi-sub">Running</span></div><div class="kpi-val" id="kpi-cts">—</div><div class="bar"><div id="kpi-cts-bar" style="width:0%; background:var(--green)"></div></div></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="sec-vms">
-      <button class="section-toggle" onclick="toggleSection('sec-vms')">
-        <span class="section-left"><span class="chevron">▼</span><h2>Proxmox VMs</h2></span>
-        <span class="sub" id="vm-count"></span>
-      </button>
-      <div class="section-body"><div class="grid" id="vm-grid"><div class="empty">Loading VMs…</div></div></div>
-    </section>
-
-    <section class="section" id="sec-cts">
-      <button class="section-toggle" onclick="toggleSection('sec-cts')">
-        <span class="section-left"><span class="chevron">▼</span><h2>Podman Containers</h2></span>
-        <span class="sub" id="ct-count"></span>
-      </button>
-      <div class="section-body"><div class="grid" id="ct-grid"><div class="empty">Loading containers…</div></div></div>
-    </section>
+<header class="top">
+  <div class="brand" aria-hidden="true">
+    <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
+    <h1>Homelab</h1>
   </div>
+  <nav class="sections" aria-label="Sections">
+    <a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
+  </nav>
+  <div class="tools">
+    <input type="search" id="filter" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers">
+    <span class="pill" id="status"><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
+    <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
+    <button type="button" id="refresh-btn">Refresh</button>
+  </div>
+</header>
 
-  <div class="modal-backdrop" id="confirm-modal">
-    <div class="modal">
-      <h3 id="confirm-title">Confirm Action</h3>
-      <p id="confirm-message">Are you sure?</p>
-      <div class="modal-actions"><button onclick="closeConfirm()">Cancel</button><button id="confirm-ok-btn" class="btn-stop">Confirm</button></div>
+<main id="top">
+  <section class="block" id="attention-block" aria-live="polite"></section>
+  <section class="block" id="overview">
+    <div class="head"><div class="head-l"><h2>Host overview</h2></div><span class="sm" id="overview-sub"></span></div>
+    <div id="kpis-body"></div>
+  </section>
+
+  <section class="block" id="disks">
+    <div class="head"><div class="head-l"><h2>Physical disks</h2></div><span class="sm" id="disks-sub">Read-only, from Proxmox</span></div>
+    <div id="disks-notice"></div>
+    <div id="disks-body"></div>
+  </section>
+
+  <section class="block" id="storage">
+    <div class="head"><div class="head-l"><h2>Storage space</h2></div><span class="sm" id="storage-sub">How full each Proxmox storage is</span></div>
+    <div id="storage-notice"></div>
+    <div id="storage-body" class="grid"></div>
+  </section>
+
+  <section class="block" id="vms">
+    <div class="head"><div class="head-l"><h2>Virtual machines</h2></div><span class="sm" id="vm-sub"></span></div>
+    <div id="vms-notice"></div>
+    <div id="vms-body" class="grid"></div>
+  </section>
+
+  <section class="block" id="containers">
+    <div class="head"><div class="head-l"><h2>Containers</h2></div><span class="sm" id="ct-sub"></span></div>
+    <div id="ct-notice"></div>
+    <div id="ct-body"></div>
+  </section>
+</main>
+
+<aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
+
+<div class="modal-backdrop" id="confirm-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h3 id="confirm-title">Confirm</h3>
+    <p id="confirm-message"></p>
+    <div class="modal-actions">
+      <button type="button" id="confirm-cancel">Cancel</button>
+      <button type="button" id="confirm-ok">Confirm</button>
     </div>
   </div>
+</div>
 
-  <div class="modal-backdrop" id="logs-modal">
-    <div class="modal wide">
-      <div class="logs-header">
-        <div><h3 id="logs-title">Container Logs</h3><div class="sub" id="logs-subtitle"></div></div>
-        <div class="logs-controls">
-          <select id="logs-tail" onchange="fetchLogs()"><option value="50">Last 50 lines</option><option value="150" selected>Last 150 lines</option><option value="500">Last 500 lines</option></select>
-          <button id="logs-pause-btn" onclick="toggleLogsPause()">Pause</button>
-          <button onclick="fetchLogs()">Refresh</button>
-          <button onclick="closeLogs()">Close</button>
-        </div>
+<div class="modal-backdrop" id="logs-modal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="logs-title">
+    <div class="logs-head">
+      <div><h3 id="logs-title">Logs</h3><div class="sm" id="logs-sub"></div></div>
+      <div class="logs-controls">
+        <select id="logs-tail" aria-label="Number of lines">
+          <option value="50">Last 50 lines</option>
+          <option value="150" selected>Last 150 lines</option>
+          <option value="500">Last 500 lines</option>
+        </select>
+        <button type="button" id="logs-pause">Pause</button>
+        <button type="button" id="logs-refresh">Refresh</button>
+        <button type="button" id="logs-close">Close</button>
       </div>
-      <pre id="logs-output">Loading logs…</pre>
     </div>
+    <pre id="logs-output">Loading logs…</pre>
   </div>
+</div>
 
-  <div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
-  <script>
-    let hostData = null, vmsData = [], ctsData = [], toastTimer = null, pendingConfirmFn = null;
-    let activeLogTarget = null, logsInterval = null, logsPaused = false;
-    const COLLAPSE_KEY = "homelab_collapsed_sections_v1";
+<script>
+"use strict";
+const REFRESH_MS = 10000;
+const LOG_REFRESH_MS = 3000;
+const WARN_PCT = 90;
+const store = { host: null, vms: null, disks: null, storage: null, containers: null, hosts: {} };
+let refreshing = false, drawerDisk = null, confirmFn = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
 
-    function loadCollapsedState() {
-      try {
-        JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]").forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.classList.add("collapsed");
-        });
-      } catch (_) {}
+/* ---------- small helpers: build DOM with textContent only ---------- */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function clear(el, ...kids) { el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false)); }
+function $(id) { return document.getElementById(id); }
+function fmtUptime(sec) {
+  if (!sec) return "not reported";
+  const d = Math.floor(sec / 86400), hr = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return d > 0 ? `${d}d ${hr}h` : hr > 0 ? `${hr}h ${m}m` : `${m}m`;
+}
+function fmtTime(ms) { return ms ? new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "never"; }
+function pct(used, total) { return total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0; }
+function tone(p) { return p >= WARN_PCT ? "w" : ""; }
+function bar(p, cls) { return h("div", { class: "bar" }, h("i", { class: cls || tone(p), style: `width:${Math.max(0, Math.min(100, p))}%` })); }
+function orNR(v, suffix = "") { return v === null || v === undefined || v === "" ? "not reported" : `${v}${suffix}`; }
+function badgeFor(status) {
+  const s = String(status || "").toLowerCase();
+  const cls = s === "running" ? "running" : (s === "stopped" || s === "exited" || s === "created") ? "stopped" : (s === "error" || s === "paused") ? "warn" : "";
+  return h("span", { class: `badge ${cls}` }, status || "unknown");
+}
+/* Only http and https links are made; the address comes from the server config, never from page text. */
+function httpLink(url, label) {
+  let u;
+  try { u = new URL(url); } catch (_) { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  return h("a", { href: u.href, target: "_blank", rel: "noopener noreferrer" }, label);
+}
+function matchesFilter(...fields) {
+  const q = $("filter").value.trim().toLowerCase();
+  return !q || fields.some(f => String(f ?? "").toLowerCase().includes(q));
+}
+function errorNotice(entry, label) {
+  if (!entry || !entry.error) return null;
+  const when = entry.at ? `Showing data from ${fmtTime(entry.at)}.` : "No data yet.";
+  return h("div", { class: "notice err", role: "alert" }, h("b", {}, `${label} could not be refreshed. `), `${entry.error}. ${when}`);
+}
+function staleTag(entry) { return entry && entry.error && entry.data ? h("span", { class: "old-badge" }, "old") : null; }
+
+/* ---------- network ---------- */
+function detailOf(body, status) {
+  const d = body && body.detail;
+  return typeof d === "string" ? d : `HTTP ${status}`;
+}
+async function getJson(url, opts = {}) {
+  const res = await fetch(url, { cache: "no-store", ...opts });
+  let body = null;
+  try { body = await res.json(); } catch (_) { body = null; }
+  if (!res.ok) throw new Error(detailOf(body, res.status));
+  return body;
+}
+async function load(key, url) {
+  const prev = store[key] || { data: null, error: null, at: null };
+  try {
+    store[key] = { data: await getJson(url), error: null, at: Date.now() };
+  } catch (err) {
+    store[key] = { data: prev.data, error: err.message, at: prev.at };
+  }
+}
+async function loadContainers() {
+  try {
+    const body = await getJson("/api/containers");
+    store.containers = { data: true, error: null, at: Date.now() };
+    for (const r of body.hosts || []) {
+      const prev = store.hosts[r.host] || { containers: [], at: null };
+      if (r.ok) store.hosts[r.host] = { ok: true, error: null, host_ip: r.host_ip, containers: r.containers || [], at: Date.now() };
+      else store.hosts[r.host] = { ok: false, error: r.error || "unknown error", host_ip: r.host_ip, containers: prev.containers, at: prev.at };
     }
-    function toggleSection(id) {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.classList.toggle("collapsed");
-      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll(".section.collapsed")].map(s => s.id)));
-    }
-    function barTone(pct, baseClass = "") { return pct >= 90 ? "crit" : pct >= 75 ? "warn" : baseClass; }
-    function toast(msg, kind = "ok") {
-      const el = document.getElementById("toast");
-      el.textContent = msg; el.className = "show " + kind;
-      clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.className = ""; }, 3500);
-    }
-    function openConfirm(title, message, btnLabel, btnClass, onConfirm) {
-      document.getElementById("confirm-title").textContent = title;
-      document.getElementById("confirm-message").textContent = message;
-      const okBtn = document.getElementById("confirm-ok-btn");
-      okBtn.textContent = btnLabel; okBtn.className = btnClass;
-      pendingConfirmFn = onConfirm;
-      okBtn.onclick = () => { const fn = pendingConfirmFn; closeConfirm(); if (fn) fn(); };
-      document.getElementById("confirm-modal").classList.add("open");
-    }
-    function closeConfirm() { document.getElementById("confirm-modal").classList.remove("open"); pendingConfirmFn = null; }
-    function openLogs(host, name) {
-      activeLogTarget = { host, name }; logsPaused = false;
-      document.getElementById("logs-pause-btn").textContent = "Pause";
-      document.getElementById("logs-title").textContent = `Logs: ${name}`;
-      document.getElementById("logs-subtitle").textContent = `${host} • Auto-refreshing every 3s`;
-      document.getElementById("logs-output").textContent = "Loading logs…";
-      document.getElementById("logs-modal").classList.add("open");
-      fetchLogs(); clearInterval(logsInterval);
-      logsInterval = setInterval(() => { if (!logsPaused) fetchLogs(); }, 3000);
-    }
-    function toggleLogsPause() {
-      logsPaused = !logsPaused;
-      document.getElementById("logs-pause-btn").textContent = logsPaused ? "Resume" : "Pause";
-      if (activeLogTarget) document.getElementById("logs-subtitle").textContent = `${activeLogTarget.host} • ${logsPaused ? "Paused" : "Auto-refreshing every 3s"}`;
-    }
-    function closeLogs() { document.getElementById("logs-modal").classList.remove("open"); clearInterval(logsInterval); logsInterval = null; activeLogTarget = null; }
-    async function fetchLogs() {
-      if (!activeLogTarget) return;
-      const { host, name } = activeLogTarget;
-      const tail = document.getElementById("logs-tail").value;
-      const pre = document.getElementById("logs-output");
-      const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
-      try {
-        const res = await fetch(`/api/containers/${encodeURIComponent(host)}/${encodeURIComponent(name)}/logs?tail=${tail}`);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-        pre.textContent = data.logs || "(No log output returned)";
-        if (nearBottom) pre.scrollTop = pre.scrollHeight;
-      } catch (err) { pre.textContent = `Error fetching logs: ${err.message}`; }
-    }
-    function fmtUptime(sec) {
-      if (!sec) return "—";
-      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
-      return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
-    }
-    function badgeClass(status) {
-      const s = (status || "").toLowerCase();
-      return s === "running" ? "running" : (s === "stopped" || s === "exited" || s === "created") ? "stopped" : s === "error" ? "error" : "other";
-    }
-    function requestVmAction(vmid, name, action, btn) {
-      if (action === "shutdown" || action === "reboot" || action === "stop") {
-        const label = action.charAt(0).toUpperCase() + action.slice(1);
-        openConfirm(`${label} VM "${name}"?`, `This will send a ${action} command to Proxmox VM ${vmid} (${name}).`, label, action === "reboot" ? "btn-restart" : "btn-stop", () => vmAction(vmid, name, action, btn));
-      } else { vmAction(vmid, name, action, btn); }
-    }
-    async function vmAction(vmid, name, action, btn) {
-      btn.disabled = true; toast(`${action.toUpperCase()} sent to ${name} (VM ${vmid})…`, "ok");
-      try {
-        const res = await fetch(`/api/vms/${vmid}/${action}`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-        toast(`${name}: ${action} accepted`, "ok"); setTimeout(refreshAll, 1500);
-      } catch (err) { toast(`Failed ${action} on ${name}: ${err.message}`, "err"); btn.disabled = false; }
-    }
-    function requestCtAction(host, name, action, btn) {
-      if (action === "stop" || action === "restart") {
-        const label = action.charAt(0).toUpperCase() + action.slice(1);
-        openConfirm(`${label} container "${name}"?`, `This will ${action} Podman container "${name}" on ${host}.`, label, action === "restart" ? "btn-restart" : "btn-stop", () => ctAction(host, name, action, btn));
-      } else { ctAction(host, name, action, btn); }
-    }
-    async function ctAction(host, name, action, btn) {
-      btn.disabled = true; toast(`${action.toUpperCase()} sent to ${name} on ${host}…`, "ok");
-      try {
-        const res = await fetch(`/api/containers/${encodeURIComponent(host)}/${encodeURIComponent(name)}/${action}`, { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-        toast(`${name}: ${action} complete`, "ok"); setTimeout(refreshAll, 1000);
-      } catch (err) { toast(`Failed ${action} on ${name}: ${err.message}`, "err"); btn.disabled = false; }
-    }
-    function renderKPIs() {
-      if (hostData) {
-        const cpuPct = Math.min(100, Math.round(hostData.cpu || 0));
-        const memPct = hostData.mem_total > 0 ? Math.min(100, Math.round((hostData.mem_used / hostData.mem_total) * 100)) : 0;
-        const diskPct = hostData.disk_total > 0 ? Math.min(100, Math.round((hostData.disk_used / hostData.disk_total) * 100)) : 0;
-        document.getElementById("node-subtitle").textContent = `Node: ${hostData.node} • VMs & Podman Containers`;
-        document.getElementById("host-summary").textContent = `CPU ${hostData.cpu}% • RAM ${memPct}% • Disk ${diskPct}%`;
-        document.getElementById("kpi-uptime").textContent = `Up ${fmtUptime(hostData.uptime)}`;
-        document.getElementById("kpi-cpu").textContent = `${hostData.cpu}%`;
-        const cpuBar = document.getElementById("kpi-cpu-bar"); cpuBar.style.width = `${cpuPct}%`; cpuBar.className = barTone(cpuPct, "");
-        document.getElementById("kpi-mem").textContent = `${memPct}%`;
-        document.getElementById("kpi-mem-sub").textContent = `${hostData.mem_used} / ${hostData.mem_total} GB`;
-        const memBar = document.getElementById("kpi-mem-bar"); memBar.style.width = `${memPct}%`; memBar.className = barTone(memPct, "mem");
-        document.getElementById("kpi-disk").textContent = `${diskPct}%`;
-        document.getElementById("kpi-disk-sub").textContent = `${hostData.disk_used} / ${hostData.disk_total} GB`;
-        const diskBar = document.getElementById("kpi-disk-bar"); diskBar.style.width = `${diskPct}%`; diskBar.className = barTone(diskPct, "disk");
-      }
-      const vmRun = vmsData.filter(v => v.status === "running").length;
-      document.getElementById("kpi-vms").textContent = `${vmRun} / ${vmsData.length}`;
-      document.getElementById("kpi-vms-bar").style.width = `${vmsData.length ? Math.round((vmRun / vmsData.length) * 100) : 0}%`;
-      const ctRun = ctsData.filter(c => c.status === "running").length;
-      document.getElementById("kpi-cts").textContent = `${ctRun} / ${ctsData.length}`;
-      document.getElementById("kpi-cts-bar").style.width = `${ctsData.length ? Math.round((ctRun / ctsData.length) * 100) : 0}%`;
-    }
-    function render() {
-      renderKPIs();
-      const q = document.getElementById("search").value.trim().toLowerCase();
-      const filteredVms = vmsData.filter(v => !q || v.name.toLowerCase().includes(q) || String(v.vmid).includes(q) || v.status.toLowerCase().includes(q));
-      document.getElementById("vm-count").textContent = `${filteredVms.filter(v => v.status === "running").length}/${filteredVms.length} running`;
-      document.getElementById("vm-grid").innerHTML = !filteredVms.length ? `<div class="empty">No matching VMs.</div>` : filteredVms.map(vm => {
-        const isRunning = vm.status === "running";
-        const memPct = vm.maxmem > 0 ? Math.min(100, Math.round((vm.mem / vm.maxmem) * 100)) : 0;
-        const cpuPct = Math.min(100, Math.round(vm.cpu || 0));
-        return `<div class="card"><div class="card-top"><div><div class="name">${vm.name}</div><div class="sub">VM ${vm.vmid} • Uptime ${fmtUptime(vm.uptime)}</div></div><span class="badge ${badgeClass(vm.status)}">${vm.status}</span></div><div class="stats"><div class="stat-row"><span>CPU</span><span>${vm.cpu}%</span></div><div class="bar"><div class="${barTone(cpuPct, "")}" style="width:${cpuPct}%"></div></div><div class="stat-row"><span>Memory</span><span>${vm.mem} / ${vm.maxmem} GB (${memPct}%)</span></div><div class="bar"><div class="${barTone(memPct, "mem")}" style="width:${memPct}%"></div></div></div><div class="actions"><button class="btn-start" ${isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'start', this)">Start</button><button class="btn-restart" ${!isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'reboot', this)">Reboot</button><button class="btn-stop" ${!isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'shutdown', this)">Shutdown</button></div></div>`;
-      }).join("");
-      const filteredCts = ctsData.filter(c => !q || c.name.toLowerCase().includes(q) || c.host.toLowerCase().includes(q) || (c.host_ip || "").toLowerCase().includes(q) || (c.image || "").toLowerCase().includes(q));
-      document.getElementById("ct-count").textContent = `${filteredCts.filter(c => c.status === "running").length}/${filteredCts.length} running`;
-      document.getElementById("ct-grid").innerHTML = !filteredCts.length ? `<div class="empty">No matching containers.</div>` : filteredCts.map(c => {
-        const isRunning = c.status === "running", isError = c.status === "error";
-        const ports = Array.isArray(c.ports) && c.ports.length ? c.ports.map(p => `${p.host_port}→${p.container_port}/${p.protocol}`).join(", ") : "host / internal";
-        const cpuPct = Math.min(100, Math.round(c.cpu || 0)), memPct = Math.min(100, Math.round(c.mem_pct || 0));
-        const memLabel = c.mem_usage ? `${c.mem_usage} (${c.mem_pct || 0}%)` : `${c.mem_pct || 0}%`;
-        return `<div class="card"><div class="card-top"><div><div class="name">${c.name}</div><div class="host-tag">Host: ${c.host}${c.host_ip ? ` (${c.host_ip})` : ""}</div></div><span class="badge ${badgeClass(c.status)}">${c.status}</span></div><div class="stats"><div class="sub">${isError ? (c.error || "Connection failed") : `${c.id} • ${c.image}`}</div>${isError ? "" : `<div class="stat-row"><span>CPU</span><span>${c.cpu ?? 0}%</span></div><div class="bar"><div class="${barTone(cpuPct, "")}" style="width:${cpuPct}%"></div></div><div class="stat-row"><span>Memory</span><span>${memLabel}</span></div><div class="bar"><div class="${barTone(memPct, "mem")}" style="width:${memPct}%"></div></div><div class="stat-row"><span>Ports</span><span>${ports}</span></div>`}</div>${isError ? "" : `<div class="actions"><button class="btn-start" ${isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'start', this)">Start</button><button class="btn-restart" ${!isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'restart', this)">Restart</button><button class="btn-stop" ${!isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'stop', this)">Stop</button><button class="btn-logs" onclick="openLogs('${c.host}', '${c.name}')">Logs</button></div>`}</div>`;
-      }).join("");
-    }
-    async function refreshAll() {
-      const dot = document.getElementById("status-dot"), text = document.getElementById("status-text");
-      try {
-        const [hr, vr, cr] = await Promise.all([fetch("/api/host"), fetch("/api/vms"), fetch("/api/containers")]);
-        if (!vr.ok) throw new Error(`VMs API HTTP ${vr.status}`);
-        if (!cr.ok) throw new Error(`Containers API HTTP ${cr.status}`);
-        hostData = hr.ok ? await hr.json() : null;
-        vmsData = await vr.json(); ctsData = await cr.json();
-        dot.className = "dot"; text.textContent = `Updated ${new Date().toLocaleTimeString()}`;
-        render();
-      } catch (err) { dot.className = "dot err"; text.textContent = "API Error"; toast(err.message, "err"); }
-    }
-    document.getElementById("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
-    document.getElementById("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeConfirm(); closeLogs(); } });
-    loadCollapsedState();
-    document.getElementById("search").addEventListener("input", render);
-    refreshAll();
-    setInterval(refreshAll, 10000);
-  </script>
+  } catch (err) {
+    // Keep the last good data and its time, so the rows are shown as old.
+    const prev = store.containers || { data: null, at: null };
+    store.containers = { data: prev.data, error: err.message, at: prev.at };
+  }
+}
+
+async function refreshAll() {
+  if (refreshing) return;
+  refreshing = true;
+  setStatus("busy", "Refreshing…");
+  await Promise.all([
+    load("host", "/api/host"), load("vms", "/api/vms"), load("disks", "/api/disks"),
+    load("storage", "/api/storage"), loadContainers(),
+  ]);
+  lastRefresh = Date.now();
+  renderAll();
+  refreshing = false;
+}
+function setStatus(kind, text) {
+  $("status-dot").className = "dot" + (kind === "ok" ? "" : " " + kind);
+  $("status-text").textContent = text;
+}
+function updateStatus() {
+  const sections = [store.host, store.vms, store.disks, store.storage, store.containers];
+  const hostErrs = Object.values(store.hosts).filter(x => !x.ok).length;
+  const failing = sections.filter(s => s && s.error).length + hostErrs;
+  const allFailed = sections.every(s => s && s.error && !s.data);
+  if (allFailed) setStatus("bad", "API error");
+  else if (failing) setStatus("warn", `Partly old · ${fmtTime(lastRefresh)}`);
+  else setStatus("ok", `Updated ${fmtTime(lastRefresh)}`);
+}
+
+/* ---------- rendering ---------- */
+function renderAll() {
+  renderAttention();
+  renderKpis();
+  renderDisks();
+  renderStorage();
+  renderVms();
+  renderContainers();
+  updateStatus();
+}
+
+function attentionItems() {
+  const items = [];
+  const host = store.host && store.host.data;
+  if (host && host.mem_total > 0) {
+    const p = pct(host.mem_used, host.mem_total);
+    if (p >= WARN_PCT) items.push(`${host.node} memory ${p}%`);
+  }
+  for (const vm of store.vms && store.vms.data || []) {
+    if (vm.status !== "running" || !vm.maxmem) continue;
+    const p = pct(vm.mem, vm.maxmem);
+    if (p >= WARN_PCT) items.push(`${vm.name} memory ${p}%`);
+  }
+  for (const s of store.storage && store.storage.data && store.storage.data.items || []) {
+    if (s.used_pct !== null && s.used_pct >= WARN_PCT) items.push(`${s.storage} ${Math.round(s.used_pct)}% full`);
+  }
+  for (const d of store.disks && store.disks.data && store.disks.data.items || []) {
+    if (d.health && /fail|bad|critical/i.test(d.health)) items.push(`disk ${d.device || "unknown"} health ${d.health}`);
+  }
+  for (const [name, r] of Object.entries(store.hosts)) {
+    if (!r.ok) items.push(`container host ${name} not answering`);
+  }
+  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"]]) {
+    if (store[key] && store[key].error) items.push(`${label} not refreshing`);
+  }
+  return items;
+}
+function renderAttention() {
+  const items = attentionItems();
+  const box = $("attention-block");
+  if (!items.length) {
+    clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, "Nothing needs attention right now.")));
+  } else {
+    clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, items.join(" · "))));
+  }
+}
+
+function renderKpis() {
+  const hostE = store.host, host = hostE && hostE.data;
+  const vms = store.vms && store.vms.data || [];
+  const cts = Object.values(store.hosts).flatMap(r => r.containers || []);
+  const cards = [];
+  const kpi = (label, value, sub, p, entry, extraClass) => {
+    cards.push(h("div", { class: `card kpi ${entry && entry.error ? "old" : ""}` },
+      h("div", { class: "lab row" }, h("span", {}, label), staleTag(entry)),
+      h("div", { class: "big" }, value),
+      h("div", { class: "sm" }, sub),
+      p === null ? null : bar(p, extraClass)));
+  };
+  if (host) {
+    const memP = pct(host.mem_used, host.mem_total), diskP = pct(host.disk_used, host.disk_total);
+    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), hostE);
+    kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, hostE);
+    kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, hostE);
+  } else {
+    kpi("Host CPU", "—", hostE && hostE.error ? hostE.error : "loading", null, hostE);
+    kpi("Host memory", "—", "loading", null, hostE);
+    kpi("System disk", "—", "loading", null, hostE);
+  }
+  const running = vms.filter(v => v.status === "running").length;
+  const vmP = vms.length ? Math.round((running / vms.length) * 100) : 0;
+  kpi("VMs", `${running} / ${vms.length}`, "running", vmP, store.vms, "g");
+  const ctRun = cts.filter(c => c.status === "running").length;
+  const ctP = cts.length ? Math.round((ctRun / cts.length) * 100) : 0;
+  kpi("Containers", `${ctRun} / ${cts.length}`, "running", ctP, store.containers, "g");
+  $("overview-sub").textContent = host ? `${host.node} · updated ${fmtTime(lastRefresh)}` : "";
+  clear($("kpis-body"), h("div", { class: "kpis" }, cards));
+}
+
+/* Disks */
+let diskRows = [];
+function renderDisks() {
+  const entry = store.disks;
+  clear($("disks-notice"), errorNotice(entry, "Disk list"));
+  const items = entry && entry.data ? entry.data.items : null;
+  $("disks-sub").textContent = items ? `${items.length} disk${items.length === 1 ? "" : "s"} reported by Proxmox` : "Read-only, from Proxmox";
+  if (!items) { clear($("disks-body"), entry && entry.error ? null : h("div", { class: "empty" }, "Loading disks…")); return; }
+  if (!items.length) { clear($("disks-body"), h("div", { class: "empty" }, "Proxmox reported no disks for this node.")); return; }
+  diskRows = items;
+  const rows = items.map((d, i) => {
+    const health = d.health ? String(d.health) : null;
+    const bad = health && /fail|bad|critical/i.test(health);
+    const good = health && /^(passed|ok)$/i.test(health.trim());
+    const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
+    return h("tr", { class: "clickable", tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${orNR(d.device)}` },
+      h("td", { "data-label": "Device", class: "mono" }, orNR(d.device)),
+      h("td", { "data-label": "Model" }, orNR(d.model)),
+      h("td", { "data-label": "Connection" }, orNR(d.type)),
+      h("td", { "data-label": "Size" }, d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
+      h("td", { "data-label": "Used for" }, orNR(d.used)),
+      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, health || "not reported")),
+      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`));
+  });
+  clear($("disks-body"), h("div", { class: "table-wrap" },
+    h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Wear"].map(t => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, rows))));
+  if (drawerDisk) {
+    // Keep the open panel in step with the latest data; close it if the disk is gone.
+    const again = items.findIndex(d => d.device === drawerDisk.device);
+    if (again >= 0) openDisk(again, true); else closeDisk();
+  }
+}
+function openDisk(i, silent) {
+  const d = diskRows[i];
+  if (!d) return;
+  drawerDisk = d;
+  const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", {}, v));
+  const drawer = $("disk-drawer");
+  clear(drawer,
+    h("div", { class: "row" }, h("h2", { id: "drawer-title" }, orNR(d.device)), h("button", { type: "button", onclick: closeDisk, "aria-label": "Close disk details" }, "Close")),
+    h("div", { class: "sm" }, "Details come from Proxmox. Nothing here is changed."),
+    kv("Device", orNR(d.device)), kv("Model", orNR(d.model)), kv("Serial", orNR(d.serial)),
+    kv("Connection", orNR(d.type)), kv("Size", d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
+    kv("Used for", orNR(d.used)), kv("Health", orNR(d.health)), kv("Wear", orNR(d.wear)),
+    h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "Temperature and SMART details"), h("span", { class: "tag" }, "PHASE 2")), "Not shown yet. Temperature, power-on hours and error counts come in a later release."));
+  drawer.hidden = false;
+  if (!silent) drawer.querySelector("button").focus();
+}
+function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
+
+/* Storage */
+function renderStorage() {
+  const entry = store.storage;
+  clear($("storage-notice"), errorNotice(entry, "Storage list"));
+  if (!entry || (!entry.data && !entry.error)) { clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
+  if (!entry.data) { clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
+  const items = entry.data.items || [];
+  $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} this token can see` : "Read-only, from Proxmox";
+  if (!items.length) {
+    clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
+    return;
+  }
+  clear($("storage-body"), items.map(s => {
+    const p = s.used_pct === null ? 0 : Math.round(s.used_pct);
+    return h("div", { class: "card pad" },
+      h("div", { class: "row" }, h("h3", { style: "font-size:16px" }, s.storage), h("span", { class: "badge" }, s.active ? (s.type || "active") : "inactive")),
+      h("div", { class: "row sm", style: "margin-top:9px" }, h("span", {}, s.content ? `holds ${s.content}` : "content not reported"), h("span", {}, s.used_pct === null ? "not reported" : `${p}%`)),
+      bar(p),
+      h("div", { class: "sm", style: "margin-top:6px" }, s.total_gb === null ? "size not reported" : `${orNR(s.used_gb)} / ${s.total_gb} GB`));
+  }));
+}
+
+/* VMs */
+function renderVms() {
+  const entry = store.vms;
+  clear($("vms-notice"), errorNotice(entry, "VM list"));
+  const all = entry && entry.data || null;
+  if (!all) { clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
+  const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status));
+  const running = all.filter(v => v.status === "running").length;
+  $("vm-sub").textContent = `${running} of ${all.length} running`;
+  if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
+  clear($("vms-body"), list.map(vm => {
+    const isRunning = vm.status === "running";
+    const memP = vm.maxmem > 0 ? Math.min(100, Math.round((vm.mem / vm.maxmem) * 100)) : 0;
+    const cpuP = Math.min(100, Math.round(vm.cpu || 0));
+    const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
+    return h("div", { class: "card vm" },
+      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
+      h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
+      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, `${vm.mem} / ${vm.maxmem} GB (${memP}%)`)), bar(memP, memP >= WARN_PCT ? "w" : ""),
+      h("div", { class: "btns" },
+        isRunning ? null : act("Start", "btn-start", "start", true),
+        isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
+        isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null));
+  }));
+}
+
+/* Containers */
+function renderContainers() {
+  const entry = store.containers;
+  clear($("ct-notice"), entry && entry.error ? errorNotice(entry, "Container list") : null);
+  const hostNames = Object.keys(store.hosts);
+  const hostBanners = hostNames.filter(n => !store.hosts[n].ok).map(n => {
+    const r = store.hosts[n];
+    return h("div", { class: "notice warn", role: "alert" }, h("b", {}, `${n} not answering. `), `${r.error}. ${r.at ? `Showing containers from ${fmtTime(r.at)} (old).` : "No data yet."}`);
+  });
+  if (!entry || (!entry.data && !entry.error)) { clear($("ct-body"), h("div", { class: "empty" }, "Loading containers…")); $("ct-sub").textContent = ""; return; }
+  const listFailed = !!entry.error;
+  const all = hostNames.flatMap(n => (store.hosts[n].containers || []).map(c => ({ ...c, _old: listFailed || !store.hosts[n].ok })));
+  const running = all.filter(c => c.status === "running").length;
+  $("ct-sub").textContent = hostNames.length ? `${running} of ${all.length} running · ${hostNames.length} host${hostNames.length === 1 ? "" : "s"}` : "No container hosts configured";
+  const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
+  const body = [];
+  if (!list.length) body.push(h("div", { class: "empty" }, all.length ? "No matching containers." : (hostNames.length ? "No containers found." : "No container hosts configured.")));
+  else body.push(h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
+    h("thead", {}, h("tr", {}, ["Name", "Runs on", "State", "CPU", "Memory", "Open", "Actions"].map(t => h("th", { scope: "col" }, t)))),
+    h("tbody", {}, list.map(c => containerRow(c)))
+  )));
+  clear($("ct-body"), hostBanners, body);
+}
+function containerRow(c) {
+  const isRunning = c.status === "running";
+  const links = (c.ports || []).filter(p => p.protocol === "tcp").map(p => httpLink(`http://${c.host_ip}:${p.host_port}/`, `:${p.host_port} ↗`)).filter(Boolean);
+  const portText = (c.ports || []).length ? (links.length ? links : (c.ports || []).map(p => `${p.host_port}/${p.protocol}`).join(", ")) : "internal only";
+  const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestCtAction(c, action, e.currentTarget) }, label);
+  return h("tr", { class: c._old ? "old" : "" },
+    h("td", { "data-label": "Name", class: "name-cell" }, h("b", {}, c.name), c._old ? h("span", { class: "old-badge" }, "old") : null, h("div", { class: "cell-sub" }, c.image || "")),
+    h("td", { "data-label": "Runs on" }, h("div", {}, c.host), h("div", { class: "cell-sub" }, c.host_ip || "")),
+    h("td", { "data-label": "State" }, badgeFor(c.status)),
+    h("td", { "data-label": "CPU" }, `${c.cpu ?? 0}%`),
+    h("td", { "data-label": "Memory" }, c.mem_usage ? `${c.mem_usage} (${c.mem_pct || 0}%)` : `${c.mem_pct || 0}%`),
+    h("td", { "data-label": "Open" }, portText),
+    h("td", { "data-label": "Actions", class: "actions-cell" },
+      act("Start", "btn-start", "start", !isRunning),
+      act("Restart", "btn-restart", "restart", isRunning),
+      act("Stop", "btn-stop", "stop", isRunning),
+      h("button", { type: "button", class: "btn-logs", onclick: () => openLogs(c.host, c.name) }, "Logs")));
+}
+
+/* ---------- confirm, actions, toast ---------- */
+function toast(msg, kind = "ok") {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = `show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ""; }, 3800);
+}
+function openConfirm(title, message, label, cls, fn) {
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  const ok = $("confirm-ok");
+  ok.textContent = label;
+  ok.className = cls;
+  confirmFn = fn;
+  $("confirm-modal").hidden = false;
+  $("confirm-cancel").focus();
+}
+function closeConfirm() { $("confirm-modal").hidden = true; confirmFn = null; }
+function requestVmAction(vm, action, btn) {
+  const go = () => vmAction(vm, action, btn);
+  if (action === "shutdown" || action === "reboot") {
+    const label = action === "reboot" ? "Reboot" : "Shut down";
+    openConfirm(`${label} VM "${vm.name}"?`, `This sends a ${action} to VM ${vm.vmid} (${vm.name}) through Proxmox.`, label, action === "reboot" ? "btn-restart" : "btn-stop", go);
+  } else go();
+}
+async function vmAction(vm, action, btn) {
+  btn.disabled = true;
+  toast(`${action} sent to ${vm.name} (VM ${vm.vmid})…`);
+  try {
+    await getJson(`/api/vms/${encodeURIComponent(vm.vmid)}/${action}`, { method: "POST" });
+    toast(`${vm.name}: ${action} accepted`);
+    setTimeout(refreshAll, 1500);
+  } catch (err) {
+    toast(`Failed ${action} on ${vm.name}: ${err.message}`, "err");
+    btn.disabled = false;
+  }
+}
+function requestCtAction(c, action, btn) {
+  const go = () => ctAction(c, action, btn);
+  if (action === "stop" || action === "restart") {
+    const label = action === "restart" ? "Restart" : "Stop";
+    openConfirm(`${label} container "${c.name}"?`, `This runs podman ${action} on ${c.name} (${c.host}).`, label, action === "restart" ? "btn-restart" : "btn-stop", go);
+  } else go();
+}
+async function ctAction(c, action, btn) {
+  btn.disabled = true;
+  toast(`${action} sent to ${c.name} on ${c.host}…`);
+  try {
+    await getJson(`/api/containers/${encodeURIComponent(c.host)}/${encodeURIComponent(c.name)}/${action}`, { method: "POST" });
+    toast(`${c.name}: ${action} complete`);
+    setTimeout(refreshAll, 1000);
+  } catch (err) {
+    toast(`Failed ${action} on ${c.name}: ${err.message}`, "err");
+    btn.disabled = false;
+  }
+}
+
+/* ---------- logs ---------- */
+function openLogs(host, name) {
+  logTarget = { host, name };
+  logsPaused = false;
+  $("logs-pause").textContent = "Pause";
+  $("logs-title").textContent = `Logs: ${name}`;
+  $("logs-sub").textContent = `${host} · refreshing every 3 s`;
+  $("logs-output").textContent = "Loading logs…";
+  $("logs-modal").hidden = false;
+  $("logs-close").focus();
+  fetchLogs();
+  clearInterval(logTimer);
+  logTimer = setInterval(() => { if (!logsPaused) fetchLogs(); }, LOG_REFRESH_MS);
+}
+function closeLogs() { $("logs-modal").hidden = true; clearInterval(logTimer); logTimer = null; logTarget = null; }
+function toggleLogsPause() {
+  logsPaused = !logsPaused;
+  $("logs-pause").textContent = logsPaused ? "Resume" : "Pause";
+  if (logTarget) $("logs-sub").textContent = `${logTarget.host} · ${logsPaused ? "paused" : "refreshing every 3 s"}`;
+}
+async function fetchLogs() {
+  if (!logTarget) return;
+  const { host, name } = logTarget;
+  const pre = $("logs-output");
+  const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
+  try {
+    const tail = $("logs-tail").value;
+    const data = await getJson(`/api/containers/${encodeURIComponent(host)}/${encodeURIComponent(name)}/logs?tail=${encodeURIComponent(tail)}`);
+    pre.textContent = data.logs || "(No log output returned)";
+    if (nearBottom) pre.scrollTop = pre.scrollHeight;
+  } catch (err) {
+    pre.textContent = `Could not read logs: ${err.message}`;
+  }
+}
+
+/* ---------- collapsible sections (state kept in localStorage) ---------- */
+const COLLAPSE_KEY = "homelab_collapsed_sections_v2";
+function savedCollapsed() { try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]"); } catch (_) { return []; } }
+function initSections() {
+  const saved = new Set(savedCollapsed());
+  document.querySelectorAll("section.block[id]").forEach(sec => {
+    const head = sec.querySelector(".head");
+    if (!head || head.querySelector(".collapse-btn")) return;
+    const btn = h("button", { type: "button", class: "collapse-btn", "aria-expanded": "true" }, "Hide");
+    btn.addEventListener("click", () => {
+      const nowCollapsed = !sec.classList.contains("collapsed");
+      sec.classList.toggle("collapsed", nowCollapsed);
+      btn.textContent = nowCollapsed ? "Show" : "Hide";
+      btn.setAttribute("aria-expanded", String(!nowCollapsed));
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll("section.block.collapsed[id]")].map(x => x.id)));
+    });
+    head.append(btn);
+    if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = "Show"; btn.setAttribute("aria-expanded", "false"); }
+  });
+}
+
+/* ---------- theme ---------- */
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+}
+function initTheme() {
+  const saved = localStorage.getItem("homelab_theme");
+  applyTheme(saved === "light" || saved === "dark" ? saved : null);
+}
+function toggleTheme() {
+  const current = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  const next = current === "light" ? "dark" : "light";
+  localStorage.setItem("homelab_theme", next);
+  applyTheme(next);
+}
+
+/* ---------- wiring ---------- */
+$("refresh-btn").addEventListener("click", refreshAll);
+$("theme-btn").addEventListener("click", toggleTheme);
+$("filter").addEventListener("input", () => { renderVms(); renderContainers(); });
+$("confirm-cancel").addEventListener("click", closeConfirm);
+$("confirm-ok").addEventListener("click", () => { const fn = confirmFn; closeConfirm(); if (fn) fn(); });
+$("logs-close").addEventListener("click", closeLogs);
+$("logs-pause").addEventListener("click", toggleLogsPause);
+$("logs-refresh").addEventListener("click", fetchLogs);
+$("logs-tail").addEventListener("change", fetchLogs);
+$("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
+$("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("confirm-modal").hidden) closeConfirm();
+  else if (!$("logs-modal").hidden) closeLogs();
+  else if (!$("disk-drawer").hidden) closeDisk();
+});
+initTheme();
+initSections();
+refreshAll();
+setInterval(refreshAll, REFRESH_MS);
+</script>
 </body>
 </html>
