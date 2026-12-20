@@ -337,6 +337,73 @@ def status_and_icon_checks(browser, url):
     ctx.close()
 
 
+def compact_checks(browser, url):
+    """Compact view, the address button, status shapes, and hidden groups."""
+    # C1. Compact tiles: one info button per link, status shapes, and the address on demand
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    compact = json.loads(json.dumps(BOOKMARKS))
+    compact["display"] = "compact"
+    install_routes(page, overrides={"/api/bookmarks": compact})
+    page.goto(url)
+    page.wait_for_selector("#links-view.compact a.tile")
+    total = sum(len(g["links"]) for g in compact["groups"])
+    check("compact: every link is shown", page.locator("a.tile").count() == total)
+    check("compact: one address button per link", page.locator(".tile-wrap button[aria-label^='Address of ']").count() == total)
+    check("compact: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("compact: the address is hidden until asked", not page.locator(".addrpop").first.is_visible())
+    info = page.get_by_role("button", name="Address of Example books", exact=True)
+    info.click()
+    pop = page.locator(".tile-wrap", has=info).locator(".addrpop")
+    check("compact: the address button shows the address", pop.is_visible() and pop.locator(".mono").inner_text().strip() == page.evaluate("shownAddress(bookmarks.groups.flatMap(g => g.links).find(l => l.name === 'Example books').url)"))
+    check("compact: the address button says it is open", info.get_attribute("aria-expanded") == "true")
+    page.screenshot(path=str(SHOTS / "compact-dark.png"), full_page=True)
+    check("compact: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # C2. Status shapes: circle online, square not answering, ring not checked
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/bookmarks": compact})
+    page.goto(url)
+    page.wait_for_selector("#links-view.compact a.tile")
+    check("compact: a down link has the square", tile(page, "Example downloads").locator(".dot.down i").count() == 1)
+    check("compact: an unchecked link has the ring", tile(page, "Example router").locator(".dot.off i").count() == 1)
+    check("compact: an online link has the circle", tile(page, "Example music").locator(".dot:not(.down):not(.off) i").count() == 1)
+    check("compact: status words for screen readers", "Not answering" in tile(page, "Example downloads").inner_text())
+    ctx.close()
+
+    # C3. Hidden group: its links are not shown, Manage groups leads to Settings
+    hidden = json.loads(json.dumps(BOOKMARKS))
+    hidden_name = hidden["groups"][0]["name"]
+    hidden_links = [link["name"] for link in hidden["groups"][0]["links"]]
+    hidden["groups"][0]["shown"] = False
+    shown_total = sum(len(g["links"]) for g in hidden["groups"][1:])
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    settings_reply = {"revision": "hidden-test", "data": hidden, "view": hidden, "has_previous": False, "error": None}
+    install_routes(page, overrides={"/api/bookmarks": hidden, "/api/bookmarks/settings": settings_reply})
+    page.goto(url)
+    page.wait_for_selector("a.tile")
+    check("hidden group: its links are not shown", page.locator("a.tile").count() == shown_total and not any(tile(page, n).count() for n in hidden_links))
+    check("hidden group: Manage groups link is there", page.get_by_role("link", name="Manage groups").count() == 1)
+    page.get_by_role("link", name="Manage groups").click()
+    page.wait_for_selector("#settings-view *")
+    switch = page.get_by_role("switch", name=f"Show {hidden_name} on Bookmarks")
+    check("hidden group: Settings shows the Shown switch off", switch.count() == 1 and switch.is_checked() is False)
+    check("hidden group: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # C4. All groups hidden says so
+    everything_hidden = json.loads(json.dumps(BOOKMARKS))
+    for g in everything_hidden["groups"]:
+        g["shown"] = False
+    everything_hidden["services"] = []  # services are not in a group, so they would still be shown
+    ctx, page, errors = new_page(browser, 390, 844, theme="light")
+    install_routes(page, overrides={"/api/bookmarks": everything_hidden})
+    page.goto(url)
+    page.wait_for_selector("#links-view")
+    check("all groups hidden: the page says so", "All groups are hidden" in page.locator("#links-view").text_content())
+    ctx.close()
+
+
 class RealApp:
     """The real app in a new empty folder, with fast status checks. Nothing outside this computer is contacted."""
 
@@ -942,6 +1009,7 @@ def main():
         ctx.close()
 
         bookmarks_checks(browser, url)
+        compact_checks(browser, url)
         smarthome_checks(browser, url)
         settings_checks(browser, url)
         browser.close()
