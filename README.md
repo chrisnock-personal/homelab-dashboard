@@ -109,7 +109,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_TOKEN_SECRET` | API token secret |
 | `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only for a self-signed certificate you cannot fix. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
-| `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** below). The link is explicit and never matched by name. |
+| `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |

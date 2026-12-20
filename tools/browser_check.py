@@ -759,7 +759,12 @@ def main():
         page.goto(metrics_url)
         page.wait_for_selector("text=vm_example_a")
         check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
-        check("dark: attention lists high memory", "vm_example_c memory 100%" in page.inner_text("#attention-block"))
+        attention = page.inner_text("#attention-block")
+        check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
+        check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c" not in attention)
+        check("dark: old guest reading gives no memory warning", "vm_example_d" not in attention)
+        check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
+        check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
         check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
         link = page.locator("a[href^='http://192.0.2.10:11434']").first
         check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")

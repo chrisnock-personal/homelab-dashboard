@@ -6,10 +6,13 @@ import zlib
 HOST = {"node": "pve-node", "cpu": 2.5, "mem_used": 20.8, "mem_total": 30.8, "disk_used": 23.5, "disk_total": 93.9, "uptime": 185000}
 
 VMS = [
-    {"vmid": 101, "name": "vm_example_a", "status": "stopped", "cpu": 0, "mem": 0, "maxmem": 8, "uptime": 0},
-    {"vmid": 110, "name": "vm_example_b", "status": "running", "cpu": 1.4, "mem": 4.74, "maxmem": 8, "uptime": 4000},
-    {"vmid": 111, "name": "vm_example_c", "status": "running", "cpu": 1.5, "mem": 8.0, "maxmem": 8, "uptime": 180000},
-    {"vmid": 112, "name": "vm_example_d", "status": "running", "cpu": 3.6, "mem": 1.9, "maxmem": 2, "uptime": 170000},
+    {"vmid": 101, "name": "vm_example_a", "status": "stopped", "cpu": 0, "mem": 0, "maxmem": 8, "uptime": 0, "mem_source": "proxmox", "mem_stale": False, "mem_age": None},
+    # guest reading, really low on memory: warns in Needs attention
+    {"vmid": 110, "name": "vm_example_b", "status": "running", "cpu": 1.4, "mem": 7.6, "maxmem": 8, "uptime": 4000, "mem_source": "guest", "mem_stale": False, "mem_age": 12},
+    # Proxmox figure near 100%, includes cache: labelled, no warning, no amber bar
+    {"vmid": 111, "name": "vm_example_c", "status": "running", "cpu": 1.5, "mem": 8.0, "maxmem": 8, "uptime": 180000, "mem_source": "proxmox", "mem_stale": False, "mem_age": None},
+    # old guest reading, kept after a failed read: marked old, no warning
+    {"vmid": 112, "name": "vm_example_d", "status": "running", "cpu": 3.6, "mem": 1.1, "maxmem": 2, "uptime": 170000, "mem_source": "guest", "mem_stale": True, "mem_age": 1500},
 ]
 
 DISKS = [
