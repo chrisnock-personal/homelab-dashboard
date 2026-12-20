@@ -121,3 +121,27 @@ def test_totals_per_person(store):
     totals = total_by_person(week_of(store, MON, MON))
     assert totals["p1"] == {"due": 7, "done": 1, "points": 3, "points_due": 21}
     assert totals["p2"]["points"] == 0
+
+
+def test_an_edit_keeps_a_weekly_chores_weekday(store):
+    thursday = date(2026, 12, 3)  # a Thursday
+    chore = add(store, thursday, title="Bins", repeat="weekly")
+    store.edit(chore["id"], {"points": 4}, today=date(2026, 12, 22))
+    later = week_of(store, date(2026, 12, 24), date(2026, 12, 22))
+    assert [i["date"] for i in later] == ["2026-12-24"]  # still a Thursday, not a Monday
+    assert [i["date"] for i in week_of(store, date(2026, 12, 14), date(2026, 12, 22))] == ["2026-12-17"]
+
+
+def test_a_past_one_off_chore_cannot_be_moved_into_this_week(store):
+    chore = add(store, date(2026, 12, 16), title="Post form")  # one-off on a Wednesday
+    with pytest.raises(PeopleError) as err:
+        store.edit(chore["id"], {"title": "Post form (late)"}, today=MON)
+    assert err.value.status == 400
+    assert not week_of(store, MON, MON)  # it did not reappear this Monday
+    assert [i["date"] for i in week_of(store, date(2026, 12, 14), MON)] == ["2026-12-16"]
+
+
+def test_a_one_off_edited_this_week_stays_on_its_weekday(store):
+    chore = add(store, date(2026, 12, 23), title="Dentist")  # Wednesday next week
+    store.edit(chore["id"], {"points": 2}, today=MON)
+    assert [i["date"] for i in week_of(store, date(2026, 12, 23), MON)] == ["2026-12-23"]

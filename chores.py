@@ -80,7 +80,8 @@ def occurs_on(chore: dict[str, Any], day: date) -> bool:
     if chore["repeat"] == "once":
         return day == start
     if chore["repeat"] == "weekly":
-        return day.weekday() == start.weekday()
+        anchor = date.fromisoformat(chore.get("anchor") or chore["start"])  # the weekday never changes on edit
+        return day.weekday() == anchor.weekday()
     return True
 
 
@@ -132,11 +133,13 @@ class ChoreStore:
                 "due": clean_due(fields.get("due")),
                 "repeat": clean_repeat(fields.get("repeat", "once")),
                 "start": parse_day(fields.get("start") or today.isoformat(), "Start").isoformat(),
+                "anchor": None,
                 "until": None,
                 "done": {},
             }
             if not chore["person_id"]:
                 raise PeopleError(400, "Pick who the chore is for.")
+            chore["anchor"] = chore["start"]
             items.append(chore)
             self._write(items)
             return chore
@@ -147,7 +150,10 @@ class ChoreStore:
             items = self._read()
             old = self._find(items, chore_id)
             this_monday = monday_of(today)
-            new = {**old, "done": {}}
+            anchor = date.fromisoformat(old.get("anchor") or old["start"])
+            if old["repeat"] == "once" and date.fromisoformat(old["start"]) < this_monday:
+                raise PeopleError(400, "A one-off chore from a past week can't be changed. Add a new one instead.")
+            new = {**old, "done": {}, "anchor": anchor.isoformat()}
             for key in ("title", "person_id", "points", "due", "repeat"):
                 if key in fields:
                     new[key] = fields[key]
@@ -157,9 +163,12 @@ class ChoreStore:
             new["repeat"] = clean_repeat(new["repeat"])
             if not new["person_id"]:
                 raise PeopleError(400, "Pick who the chore is for.")
-            # The new version starts this Monday, or at its old start if that is later (a once-chore in the future).
+            # The new version starts this Monday (or at the anchor if that is later). A once-chore keeps its weekday this week.
             new["id"] = secrets.token_hex(6)
-            new["start"] = max(this_monday, date.fromisoformat(old["start"])).isoformat()
+            if new["repeat"] == "once":
+                new["start"] = (this_monday + timedelta(days=anchor.weekday())).isoformat()
+            else:
+                new["start"] = max(this_monday, anchor).isoformat()
             new["until"] = None
             # Ticks from this week onwards move to the new version; earlier ticks stay on the old one.
             moved = {d: v for d, v in old.get("done", {}).items() if date.fromisoformat(d) >= this_monday}

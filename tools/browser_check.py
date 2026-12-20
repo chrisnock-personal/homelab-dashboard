@@ -176,7 +176,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -730,7 +730,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -741,7 +741,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -907,9 +907,9 @@ def family_checks(browser, url):
         "people": [{"id": "p1", "name": "Sam", "colour": "#cc6633", "admin": True},
                    {"id": "p2", "name": "Mia", "colour": "#3366cc", "admin": False}],
         "items": [
-            {"id": "c1", "title": "Bins", "person_id": "p1", "points": 3, "due": "by 8pm", "repeat": "weekly",
+            {"chore_id": "c1", "title": "Bins", "person_id": "p1", "points": 3, "due": "by 8pm", "repeat": "weekly",
              "date": week, "done": {"by": "p1", "at": "2026-12-14T18:00:00+00:00"}, "editable_today": True},
-            {"id": "c2", "title": "Homework", "person_id": "p2", "points": 5, "due": None, "repeat": "daily",
+            {"chore_id": "c2", "title": "Homework", "person_id": "p2", "points": 5, "due": None, "repeat": "daily",
              "date": week, "done": None, "editable_today": True},
         ],
         "totals": {"p1": {"due": 1, "done": 1, "points": 3, "points_due": 3},
