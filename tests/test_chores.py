@@ -151,3 +151,11 @@ def test_editing_a_future_one_off_keeps_its_date(store):
     chore = add(store, date(2027, 1, 7), title="Dentist")  # a future one-off
     store.edit(chore["id"], {"points": 2}, today=date(2026, 12, 22))
     assert [i["date"] for i in week_of(store, date(2027, 1, 7), date(2026, 12, 22))] == ["2027-01-07"]
+
+def test_an_edit_of_a_deleted_chore_does_not_bring_it_back(store):
+    chore = add(store, date(2026, 12, 7), title="Holiday rota", repeat="weekly")
+    store.delete(chore["id"], today=MON)
+    with pytest.raises(PeopleError) as err:
+        store.edit(chore["id"], {"points": 9}, today=date(2026, 12, 28))
+    assert err.value.status == 409
+    assert not week_of(store, date(2026, 12, 28), date(2026, 12, 28))
