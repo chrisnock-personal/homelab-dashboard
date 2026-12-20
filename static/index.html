@@ -1755,8 +1755,10 @@ function openEventForm(ev, day) {
   const adding = !ev;
   const title = field("Title", ev ? ev.title : "", { required: true, maxlength: 80 });
   const mine = !isAdmin();
-  const who = h("select", { "aria-label": "For" }, cal.people.filter(p => !mine || p.id === session.person.id)
-    .map(p => h("option", { value: p.id, selected: ev ? p.id === ev.person_id : (session.person && p.id === session.person.id) }, p.name)));
+  const shownPeople = cal.people.filter(p => !mine || p.id === session.person.id);
+  // A former member's event keeps its owner: show them in the picker so editing does not reassign it.
+  if (ev && !cal.people.some(p => p.id === ev.person_id)) shownPeople.push({ id: ev.person_id, name: "Former member" });
+  const who = h("select", { "aria-label": "For" }, shownPeople.map(p => h("option", { value: p.id, selected: ev ? p.id === ev.person_id : (session.person && p.id === session.person.id) }, p.name)));
   const first = h("input", { type: "date", value: ev ? ev.date : day, required: true });
   const last = h("input", { type: "date", value: ev ? ev.end_date : day, required: true });
   const allDay = h("input", { type: "checkbox", checked: ev ? ev.all_day : false });

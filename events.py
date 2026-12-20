@@ -45,7 +45,9 @@ def normalise(fields: dict[str, Any], old: Optional[dict[str, Any]] = None) -> d
     last = parse_day(end_day, "End date")
     if last < first or (last - first).days > MAX_SPAN_DAYS:
         raise PeopleError(400, f"An event ends on or after its first day and lasts at most {MAX_SPAN_DAYS} days.")
-    all_day = bool(merged.get("all_day", False))
+    all_day = merged.get("all_day", False)
+    if not isinstance(all_day, bool):
+        raise PeopleError(400, "All day must be yes or no.")
     begin = None if all_day else clean_time(merged.get("start"), "Start time")
     finish = None if all_day else clean_time(merged.get("end"), "End time")
     if not all_day and begin is None:

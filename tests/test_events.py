@@ -113,3 +113,16 @@ def test_month_text_is_checked():
     assert parse_month(None, date(2026, 12, 20)) == date(2026, 12, 1)
     with pytest.raises(PeopleError):
         parse_month("2026-13", date(2026, 12, 1))
+
+
+@pytest.mark.parametrize("value", ["false", "true", 0, 1, None])
+def test_all_day_must_be_a_real_yes_or_no(value):
+    with pytest.raises(PeopleError) as err:
+        normalise({"title": "Dentist", "person_id": "p1", "date": "2026-12-22", "all_day": value, "start": "09:00"})
+    assert err.value.status == 400
+
+
+def test_an_edit_keeps_a_former_members_event_with_its_owner(store):
+    event = add(store, person_id="gone-member")
+    changed = store.edit(event["id"], {"title": "Still theirs"})
+    assert changed["person_id"] == "gone-member"
