@@ -292,6 +292,19 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .modal-backdrop{align-items:flex-end;padding:0}
   .modal{border-radius:14px 14px 0 0;max-width:none}
 }
+
+.person-button { white-space: nowrap; }
+#signin-dialog { max-width: 22rem; width: calc(100% - 2rem); text-align: center; }
+.person-tiles { display: grid; gap: .6rem; margin: 1rem 0; }
+.person-tile { display: flex; align-items: center; gap: .7rem; text-align: left; font-size: 1rem; padding: .6rem .8rem; }
+.avatar { display: inline-grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 50%; color: #fff; font-weight: 700; flex: none; }
+.pin-dots { display: flex; justify-content: center; gap: .9rem; margin: 1rem 0; }
+.pin-dots .dot { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid currentColor; }
+.pin-dots .dot.on { background: currentColor; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.keypad button { font-size: 1.25rem; padding: .7rem 0; }
+.keypad .blank { visibility: hidden; }
+.tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
 </style>
 </head>
 <body>
@@ -323,6 +336,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
   <div class="tools">
+    <button type="button" id="person-button" class="person-button">Sign in</button>
     <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
     <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
     <input type="search" id="smarthome-search" data-view="home" placeholder="Search rooms and devices  ( / )" aria-label="Search rooms and devices" hidden>
@@ -371,6 +385,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 <main id="settings-view" data-view="settings" hidden></main>
 
 <dialog id="form-dialog" aria-labelledby="form-title"></dialog>
+<dialog id="signin-dialog" class="signin" aria-labelledby="signin-title"></dialog>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
@@ -1271,6 +1286,7 @@ async function loadSettings() {
   } catch (err) {
     settingsError = err;
   }
+  await loadPeopleIfAdmin();
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
@@ -1370,6 +1386,7 @@ function renderSettings() {
     h("span", { class: "sm" }, "Write {name} in an address to use one. When a machine moves, change its address once, here."),
     hosts.length ? h("div", { class: "card" }, hosts.map(([name, address], i) => plainRow("machine", i, hosts.length, name, address, () => openMachineForm(name),
       (to, key) => quickChange(d => { const all = Object.entries(d.hosts); swap(all, i, to); d.hosts = Object.fromEntries(all); }, `${name} moved`, key), () => deleteMachine(name)))) : null));
+  if (isAdmin()) body.push(peopleBlock());
   clear(view, body);
 }
 function linkRow(g, i, url, shown, count) {
@@ -1385,6 +1402,156 @@ function plainRow(kind, i, count, name, address, edit, move, remove) {
   return h("div", { class: "srow plain" }, h("b", {}, name), h("span", { class: "mono" }, address), h("span", { class: "acts" },
     moveButtons(kind, name, i, count, move), button("Edit", `Edit ${kind} ${name}`, edit, null, `edit:${kind}:${i}`),
     button("Delete", `Delete ${kind} ${name}`, () => openConfirm(`Delete ${kind} "${name}"?`, "This removes it from the dashboard only.", "Delete", "btn-stop", remove), "btn-stop")));
+}
+
+/* Who is signed in on this device. The server decides what each person may change; hiding a tab is not a check. */
+let session = { setup_needed: false, person: null }, people = [];
+const isAdmin = () => !!(session.person && session.person.admin);
+const sendJson = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function paintPerson() {
+  const button = $("person-button");
+  button.textContent = session.person ? `${session.person.name} · Switch person` : "Sign in";
+}
+async function loadSession() {
+  try { session = await getJson("/api/session"); }
+  catch (_) { session = { setup_needed: false, person: null }; }
+  paintPerson();
+  if (session.setup_needed) openSetup();
+  if (currentView === "settings") loadSettings();
+}
+async function loadPeopleIfAdmin() {
+  if (!isAdmin()) { people = []; return; }
+  try { people = (await getJson("/api/people")).items; }
+  catch (_) { people = []; }
+}
+function afterSignIn() {
+  paintPerson();
+  loadSettings();
+}
+function personButton() {
+  if (!session.person) return openSignIn();
+  getJson("/api/session", sendJson("DELETE", {})).catch(() => {}).finally(() => {
+    session = { setup_needed: false, person: null };
+    paintPerson();
+    loadSettings();
+    openSignIn();
+  });
+}
+/* Pick a person, then enter the 4-digit PIN by keypad or keyboard. Tiles show initials and names, never colour alone. */
+function openSignIn() {
+  const dialog = $("signin-dialog");
+  let who = null, pin = "";
+  const problem = h("div", { class: "notice err", role: "alert", hidden: true });
+  let people_cache = [];
+  const close = () => { if (dialog.open) dialog.close(); };
+  const dots = () => h("div", { class: "pin-dots", "aria-label": `PIN, ${pin.length} of 4 digits entered` },
+    [0, 1, 2, 3].map(i => h("span", { class: `dot${i < pin.length ? " on" : ""}` })));
+  const fail = (msg) => { pin = ""; clear(problem, msg); problem.hidden = false; render(); };
+  const submit = async () => {
+    try {
+      const reply = await getJson("/api/session", sendJson("POST", { id: who.id, pin }));
+      session = { setup_needed: false, person: reply.person };
+      close();
+      afterSignIn();
+    } catch (err) { fail(err.message); }
+  };
+  const press = (d) => {
+    if (d === "back") pin = pin.slice(0, -1);
+    else if (pin.length < 4) pin += d;
+    problem.hidden = true;
+    if (pin.length === 4) return submit();
+    render();
+  };
+  const render = () => {
+    if (who === null) {
+      clear(dialog, h("form", { method: "dialog", onsubmit: e => e.preventDefault() },
+        h("h2", { id: "signin-title" }, "Who is using this device?"),
+        h("div", { class: "person-tiles" }, people_cache.length ? people_cache.map(p => h("button", { type: "button", class: "person-tile", "aria-label": `Sign in as ${p.name}`,
+          onclick: () => { who = p; pin = ""; render(); dialog.querySelector(".keypad button")?.focus(); } },
+          h("span", { class: "avatar", style: `background:${p.colour}`, "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()), p.name)) : h("div", { class: "empty" }, "Nobody is set up yet. An admin adds people in Settings."))));
+      return;
+    }
+    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "blank", "0", "back"];
+    clear(dialog, h("form", { method: "dialog", onsubmit: e => e.preventDefault() },
+      h("h2", { id: "signin-title" }, `Enter PIN for ${who.name}`),
+      problem, dots(),
+      h("div", { class: "keypad" }, keys.map(k => k === "blank" ? h("span", { class: "blank" }) : h("button", { type: "button",
+        "aria-label": k === "back" ? "Delete last digit" : `Digit ${k}`, onclick: () => press(k === "back" ? "back" : k) }, k === "back" ? "⌫" : k))),
+      h("p", {}, h("button", { type: "button", onclick: () => { who = null; pin = ""; render(); } }, "Back"))));
+  };
+  /* Keys go to the document: the keypad is redrawn on each press, which would drop focus from a key on the dialog. */
+  const onKey = (e) => {
+    if (!dialog.open || who === null) return;
+    if (/^[0-9]$/.test(e.key)) { e.preventDefault(); press(e.key); }
+    else if (e.key === "Backspace") { e.preventDefault(); press("back"); }
+    else if (e.key === "Enter" && pin.length === 4) { e.preventDefault(); submit(); }
+  };
+  document.addEventListener("keydown", onKey);
+  dialog.onclose = () => { document.removeEventListener("keydown", onKey); clear(dialog); };
+  getJson("/api/people/public").then(reply => { people_cache = reply.items; render(); }).catch(err => {
+    clear(dialog, h("div", { class: "notice err", role: "alert" }, err.message));
+  });
+  clear(dialog, h("div", { class: "empty" }, "Loading…"));
+  dialog.showModal();
+  render();
+}
+/* First start, with no admin yet: the one-time code is in the server log. */
+function openSetup() {
+  const code = field("Setup code", "", { required: true, placeholder: "XXXX-XXXX", autocomplete: "one-time-code", spellcheck: "false" },
+    h("span", {}, "Copy it from the server log."));
+  const name = field("Your name", "", { required: true, maxlength: 30 });
+  const colour = field("Colour", "#336699", { required: true, pattern: "#[0-9a-fA-F]{6}" });
+  const pin = field("PIN (4 digits)", "", { required: true, inputmode: "numeric", pattern: "[0-9]{4}", maxlength: 4, type: "password", autocomplete: "new-password" },
+    h("span", {}, "You will use it to sign in."));
+  openForm("Set up the first admin", [code.row, name.row, colour.row, pin.row], async () => {
+    const reply = await getJson("/api/setup", sendJson("POST", { code: code.input.value, name: name.input.value, colour: colour.input.value, pin: pin.input.value }));
+    session = { setup_needed: false, person: reply.person };
+    afterSignIn();
+    toast(`Signed in as ${reply.person.name}`);
+  });
+}
+/* Admin-only People list, shown in Settings for admins. */
+function peopleBlock() {
+  const rows = people.map(p => h("div", { class: "srow plain person-row" },
+    h("span", { class: "avatar", style: `background:${p.colour}`, "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()),
+    h("b", {}, p.name), h("span", { class: "tag" }, p.admin ? "Admin" : "Member"),
+    h("span", { class: "acts" },
+      button("Edit", `Edit ${p.name}`, () => openPersonForm(p)),
+      button("Reset PIN", `Reset PIN for ${p.name}`, () => openPinForm(p)),
+      button("Remove", `Remove ${p.name}`, () => openConfirm(`Remove ${p.name}?`, "Their past events and chores stay, marked with their name. They are signed out.", "Remove", "btn-stop", () => removePerson(p)), "btn-stop"))));
+  return h("section", { class: "block", id: "people" }, settingsHead("People", button("Add person", null, () => openPersonForm(), "primary", "add-person")),
+    h("span", { class: "sm" }, "Everyone signs in with a 4-digit PIN. Admins can change Settings and People; members cannot. Colour always comes with the name."),
+    people.length ? h("div", { class: "card" }, rows) : h("div", { class: "empty" }, "No people yet."));
+}
+function openPersonForm(p) {
+  const adding = !p;
+  const name = field("Name", p ? p.name : "", { required: true, maxlength: 30 });
+  const colour = field("Colour", p ? p.colour : "#336699", { required: true, pattern: "#[0-9a-fA-F]{6}" });
+  const pin = field("PIN (4 digits)", "", { required: true, inputmode: "numeric", pattern: "[0-9]{4}", maxlength: 4, type: "password", autocomplete: "new-password" });
+  const admin = h("input", { type: "checkbox", checked: !!(p && p.admin) });
+  const rows = [name.row, colour.row, adding ? pin.row : null, h("label", { class: "check" }, admin, "Admin (can change Settings and People)")];
+  openForm(adding ? "Add person" : `Edit ${p.name}`, rows, async () => {
+    if (adding) await getJson("/api/people", sendJson("POST", { name: name.input.value, colour: colour.input.value, pin: pin.input.value, admin: admin.checked }));
+    else await getJson(`/api/people/${p.id}`, sendJson("PATCH", { name: name.input.value, colour: colour.input.value, admin: admin.checked }));
+    await loadPeopleIfAdmin();
+    renderSettings();
+  });
+}
+function openPinForm(p) {
+  const pin = field("New PIN (4 digits)", "", { required: true, inputmode: "numeric", pattern: "[0-9]{4}", maxlength: 4, type: "password", autocomplete: "new-password" },
+    h("span", {}, `${p.name} is signed out and signs in with the new PIN.`));
+  openForm(`Reset PIN for ${p.name}`, [pin.row], async () => {
+    await getJson(`/api/people/${p.id}/pin`, sendJson("POST", { pin: pin.input.value }));
+    toast(`PIN reset for ${p.name}`);
+  });
+}
+async function removePerson(p) {
+  try {
+    await getJson(`/api/people/${p.id}`, sendJson("DELETE", {}));
+    toast(`${p.name} removed`);
+    await loadPeopleIfAdmin();
+    renderSettings();
+  } catch (err) { toast(err.message, "err"); }
 }
 
 /* Forms. Text goes in as typed; the server checks it, and its message is shown in the form. */
@@ -1962,7 +2129,9 @@ document.addEventListener("keydown", (e) => {
   else if (!$("disk-drawer").hidden) closeDisk();
 });
 initTheme();
+$("person-button").addEventListener("click", personButton);
 initSections();
+loadSession();
 loadSmartHome();
 showView();
 addEventListener("hashchange", showView);

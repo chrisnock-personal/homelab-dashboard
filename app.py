@@ -46,6 +46,9 @@ from bookmarks import (
     status_key,
 )
 import history
+from people import (
+    PeopleError, PeopleStore, SetupCode, SignInGuard, Sessions, PIN_RE, SESSION_DAYS,
+)
 from smarthome import (
     POWER_WAIT_SECONDS,
     SETTLE_SECONDS,
@@ -65,6 +68,8 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
 BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
+PEOPLE_FILE = BASE_DIR / "people.json"
+SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -454,6 +459,7 @@ def create_app(
     ssh_runner: Optional[Callable[..., str]] = None,
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
+    people_file: Path = PEOPLE_FILE,
     status_checker: Optional[StatusChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -485,6 +491,52 @@ def create_app(
     @app.exception_handler(StoreError)
     async def store_error(_: Request, exc: StoreError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(PeopleError)
+    async def people_error(_: Request, exc: PeopleError):
+        return JSONResponse({"detail": exc.message}, status_code=exc.status)
+
+    people = PeopleStore(people_file)
+    sessions = Sessions()
+    guard = SignInGuard()
+    try:
+        needs_setup = not people.has_admin()
+    except PeopleError as exc:
+        log.error("%s", exc.message)
+        needs_setup = False  # never create an admin over a file that could not be read
+    setup = SetupCode() if needs_setup else None
+    if setup is not None:
+        log.warning(
+            "No admin yet. To set one up, enter this one-time setup code on the dashboard: %s "
+            "(valid until the first admin is made or the server restarts).",
+            setup.code,
+        )
+
+    def signed_in(request: Request) -> Optional[dict[str, Any]]:
+        person_id = sessions.lookup(request.cookies.get(SESSION_COOKIE))
+        if not person_id:
+            return None
+        person = people.get(person_id)
+        if person is None:
+            sessions.drop_person(person_id)
+        return person
+
+    def require_admin(request: Request) -> dict[str, Any]:
+        """Every Settings, People, bookmark-save, backup and icon-upload request goes through here."""
+        person = signed_in(request)
+        if person is None:
+            raise PeopleError(401, "Sign in as an admin to change settings.")
+        if not person["admin"]:
+            raise PeopleError(403, "Only admins can change settings and people.")
+        return person
+
+    def setup_open() -> bool:
+        """True only while the one-time code is still usable and no admin exists (an admin may be added while running)."""
+        return setup is not None and setup.code is not None and not people.has_admin()
+
+    def set_session(response: JSONResponse, token: str) -> JSONResponse:
+        response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict", path="/")
+        return response
 
     def pve_call(method: str, path: str, hint: str) -> Any:
         if not settings.pve_configured:
@@ -713,8 +765,9 @@ def create_app(
         return view
 
     @app.get("/api/bookmarks/settings")
-    def bookmarks_for_settings():
-        """The file as written, with {names} not filled in, and the revision a save must send back."""
+    def bookmarks_for_settings(request: Request):
+        """The file as written, with {names} not filled in, and the revision a save must send back. Admins only."""
+        require_admin(request)
         return store.for_settings()
 
     async def changed(action: Callable[..., None], *args: Any) -> dict[str, Any]:
@@ -724,28 +777,33 @@ def create_app(
 
     @app.put("/api/bookmarks")
     async def save_bookmarks(request: Request):
-        """Body: {"revision": "...", "data": {the whole bookmarks file}}."""
+        """Body: {"revision": "...", "data": {the whole bookmarks file}}. Admins only."""
+        require_admin(request)
         body = await read_json(request, MAX_BOOKMARKS_BYTES)
         return await changed(store.save, body.get("data"), body.get("revision"))
 
     @app.get("/api/bookmarks/backup")
-    def download_backup():
+    def download_backup(request: Request):
+        require_admin(request)
         name = f"homelab-bookmarks-{datetime.now():%Y-%m-%d}.json"
         headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
         return JSONResponse(store.backup(), headers=headers)
 
     @app.post("/api/bookmarks/restore")
     async def restore_backup(request: Request, revision: str):
-        """Body: a backup file. Also the way out when bookmarks.json is damaged; the damaged file is kept aside."""
+        """Body: a backup file. Also the way out when bookmarks.json is damaged; the damaged file is kept aside. Admins only."""
+        require_admin(request)
         return await changed(store.restore, await read_json(request, MAX_BACKUP_BYTES), revision)
 
     @app.post("/api/bookmarks/previous")
-    async def use_previous_version(revision: str):
+    async def use_previous_version(request: Request, revision: str):
+        require_admin(request)
         return await changed(store.use_previous, revision)
 
     @app.post("/api/icons")
     async def upload_icon(request: Request):
-        """Body: the image itself. The server picks the file name from its content."""
+        """Body: the image itself. The server picks the file name from its content. Admins only."""
+        require_admin(request)
         return {"icon": await run_in_threadpool(store.add_icon, await read_limited(request, MAX_ICON_BYTES))}
 
     @app.get("/api/icons/{name}")
@@ -755,6 +813,92 @@ def create_app(
             raise HTTPException(status_code=404, detail="No such icon")
         headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable"}
         return Response(found[0], media_type=found[1], headers=headers)
+
+    @app.get("/api/session")
+    def get_session(request: Request):
+        """Who is signed in on this device (None if nobody). setup_needed is true only while no admin exists."""
+        return {"setup_needed": setup_open(), "person": signed_in(request)}
+
+    @app.get("/api/people/public")
+    def public_people():
+        """Names and colours only, for the sign-in picker. No PINs, no hashes."""
+        return {"items": [{"id": p["id"], "name": p["name"], "colour": p["colour"]} for p in people.list()]}
+
+    @app.post("/api/session")
+    async def sign_in(request: Request):
+        """Body: {"id": "...", "pin": "1234"}. Wrong PINs slow down further tries for that person."""
+        body = await read_json(request, 2048)
+        person_id, pin = body.get("id"), body.get("pin")
+        if not isinstance(person_id, str) or not person_id:
+            raise PeopleError(400, "Pick a person first.")
+        # Unknown ids are refused without being recorded, so the guard only ever holds real people.
+        if await run_in_threadpool(people.get, person_id) is None:
+            raise PeopleError(401, "Wrong PIN.")
+        ok = await run_in_threadpool(
+            guard.try_pin, person_id,
+            lambda: isinstance(pin, str) and bool(PIN_RE.match(pin)) and people.verify(person_id, pin),
+        )
+        if not ok:
+            raise PeopleError(401, "Wrong PIN.")
+        person = await run_in_threadpool(people.get, person_id)
+        if person is None:
+            raise PeopleError(401, "Wrong PIN.")
+        return set_session(JSONResponse({"person": person}), sessions.create(person_id))
+
+    @app.delete("/api/session")
+    def sign_out(request: Request):
+        """Switch person: this device is signed out."""
+        sessions.drop(request.cookies.get(SESSION_COOKIE))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+        return response
+
+    @app.post("/api/setup")
+    async def first_admin(request: Request):
+        """Makes the first admin. Needs the one-time code from the server log, and only works while no admin exists."""
+        body = await read_json(request, 2048)
+        if not setup_open():
+            raise PeopleError(409, "The first admin is already set up.")
+        if not setup.check(body.get("code")):
+            raise PeopleError(403, "The setup code is wrong or used up. Copy it again from the server log, or restart the server for a new one.")
+        person = await run_in_threadpool(people.add, body.get("name"), body.get("colour"), body.get("pin"), True)
+        setup.used()
+        return set_session(JSONResponse({"person": person}), sessions.create(person["id"]))
+
+    @app.get("/api/people")
+    def list_people(request: Request):
+        require_admin(request)
+        return {"items": people.list()}
+
+    @app.post("/api/people")
+    async def add_person(request: Request):
+        require_admin(request)
+        body = await read_json(request, 4096)
+        return {"person": people.add(body.get("name"), body.get("colour"), body.get("pin"), body.get("admin", False))}
+
+    @app.patch("/api/people/{person_id}")
+    async def edit_person(person_id: str, request: Request):
+        require_admin(request)
+        body = await read_json(request, 4096)
+        changes = {k: body[k] for k in ("name", "colour", "admin") if k in body}
+        return {"person": people.update(person_id, changes)}
+
+    @app.post("/api/people/{person_id}/pin")
+    async def reset_pin(person_id: str, request: Request):
+        """An admin resets a forgotten PIN. The person is signed out everywhere, so they sign in with the new one."""
+        require_admin(request)
+        body = await read_json(request, 4096)
+        people.set_pin(person_id, body.get("pin"))
+        sessions.drop_person(person_id)
+        return {"ok": True}
+
+    @app.delete("/api/people/{person_id}")
+    def remove_person(person_id: str, request: Request):
+        """Removes the person and signs them out. Their past events and chores stay, marked with their name."""
+        require_admin(request)
+        people.remove(person_id)
+        sessions.drop_person(person_id)
+        return {"ok": True}
 
     @app.get("/api/smarthome")
     async def get_smarthome():

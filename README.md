@@ -2,7 +2,7 @@
 
 A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Smart home tab for Home Assistant, and the rest is on the Metrics tab.
 
-**Warning: there is no sign-in.** Anyone who can reach the port can stop VMs and containers. Run it only on a trusted network, and never expose it to the internet.
+**Warning: the PIN is not a security boundary.** Sign-in only separates admins (who change Settings and People) from members. Anyone who can reach the port can still stop VMs and containers and use the Smart home controls. Run it only on a trusted network, and never expose it to the internet.
 
 ![Dark overview with sample data](docs/screenshots/overview-dark.png)
 
@@ -85,7 +85,7 @@ What a device can do depends on its Home Assistant type: lights and switches on 
 
 If Home Assistant is unreachable, refuses the token, or the file has a mistake, the tab says which, the controls are off, and the other tabs keep working. State is fetched by the server, with a short timeout and a brief cache, so several open browsers do not multiply requests.
 
-**Anyone on your network can use these controls.** There is no login yet.
+**Anyone on your network can use these controls.** Signing in with a PIN does not guard them; it only limits Settings and People to admins.
 
 ## Over-time charts
 
@@ -95,6 +95,18 @@ Click a Host card (CPU, memory or disk) or a VM row to open its history. Buttons
 - The host's disk chart shows **I/O wait** (%), because Proxmox does not keep a host disk rate. VM disk and network are MB/s, 1 MB = 1,000,000 bytes.
 - A gap means no data, not zero. A stopped VM shows "no data" for its charts.
 - No new permission: the same read token and Sys.Audit as the other figures.
+
+## Sign-in and People
+
+People sign in with a 4-digit PIN on this device. The choice stays until **Switch person**.
+
+- **Admins** change Settings and People: bookmarks, icons, backups, restore, and the People list.
+- **Members** use the dashboard and its VM, container and Smart home controls, but cannot change Settings or People.
+- A PIN keeps out people who only glance at the screen. It is not a password. After 5 wrong PINs for a person, tries wait 1 minute, doubling up to 15 minutes, which slows guessing.
+- PINs are stored as salted hashes in `people.json` (the previous copy is `people.json.bak`). They are never shown or logged.
+- Removing a person signs them out. Their events and chores stay, marked with their name.
+- **First start:** with no admin, the dashboard prints a one-time setup code in the server log. Enter it on the dashboard to make the first admin. The code stops working once an admin exists.
+- **All admin PINs lost:** on the server, in the install folder, run `python3 people_admin.py list` to see names, then `python3 people_admin.py reset-pin "Name"` (or `make-admin "Name"`). The PIN is typed at a hidden prompt. Restart the dashboard afterwards so old sign-ins end.
 
 ## Setup
 Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
@@ -188,9 +200,9 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 3. Or check out the previous commit on `main` and redeploy the same way.
 
 ## Limits and not yet done
-- No sign-in, no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
+- PIN sign-in only separates admins from members. There are no passwords and no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
-- The Smart home tab has no login: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
+- The Smart home tab has no PIN gate: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
 - Temperature and SMART details are phase 2 (the panel shows a placeholder).
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.

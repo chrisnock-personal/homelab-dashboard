@@ -16,6 +16,7 @@ import functools
 import http.server
 from urllib.parse import urlparse
 
+import httpx
 import uvicorn
 from playwright.sync_api import sync_playwright
 
@@ -26,6 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import Settings, create_app  # noqa: E402
 from bookmarks import StatusChecker, load_bookmarks, status_key  # noqa: E402
+from people import PeopleStore  # noqa: E402
 
 
 def sample_bookmarks():
@@ -69,6 +71,8 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/storage": S.STORAGE, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
+        "/api/session": {"setup_needed": False, "person": None},
+        "/api/people/public": {"items": [{"id": "p1", "name": "Sam", "colour": "#cc6633"}, {"id": "p2", "name": "Mia", "colour": "#3366cc"}]},
     }
     replies.update(overrides)
 
@@ -475,7 +479,8 @@ class RealApp:
             view = load_bookmarks(self.file)
             return {k for k in map(status_key, [*(link for g in view["groups"] for link in g["links"]), *view["services"]]) if k}
 
-        app = create_app(settings, bookmarks_file=self.file, status_checker=StatusChecker(targets, interval=0.3))
+        app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
+                         status_checker=StatusChecker(targets, interval=0.3))
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
         self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -483,6 +488,10 @@ class RealApp:
         self.thread.start()
         while not self.server.started:
             time.sleep(0.05)
+        # One admin, signed in, so Settings and People work as they would for the owner.
+        person = PeopleStore(pathlib.Path(self.folder.name) / "people.json").add("Owner", "#336699", "1234", True)
+        reply = httpx.post(f"{self.url}/api/session", json={"id": person["id"], "pin": "1234"}, headers={"Origin": self.url})
+        self.token = reply.cookies["homelab_session"]
 
     def data(self):
         return json.loads(self.file.read_text(encoding="utf-8"))
@@ -493,6 +502,12 @@ class RealApp:
         self.folder.cleanup()
 
 
+def signed_in_page(site, browser, *args, **kw):
+    ctx, page, errors = new_page(browser, *args, **kw)
+    ctx.add_cookies([{"name": "homelab_session", "value": site.token, "url": site.url}])
+    return ctx, page, errors
+
+
 def settings_checks(browser, web_url):
     site = RealApp()
     png = list(S.ICONS.values())
@@ -500,7 +515,7 @@ def settings_checks(browser, web_url):
     closed = socket.create_server(("127.0.0.1", 0))
     closed_port = closed.getsockname()[1]
     closed.close()
-    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
     dialog = page.locator("#form-dialog")
 
     def save(text="saved"):
@@ -685,10 +700,10 @@ def settings_checks(browser, web_url):
     for theme in ("dark", "light"):
         for size, width, height in (("", 1280, 900), ("-phone", 390, 844)):
             name = f"settings{size}-{theme}"
-            ctx, page, errors = new_page(browser, width, height, theme=theme)
+            ctx, page, errors = signed_in_page(site, browser, width, height, theme=theme)
             page.goto(site.url + "#settings")
             page.wait_for_selector(".srow")
-            check(f"{name}: every link, service and machine has a row", page.locator(".srow").count() == 11 + 2 + 3)
+            check(f"{name}: every link, service and machine has a row", page.locator(".srow:not(.person-row)").count() == 11 + 2 + 3)
             check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
             page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
             page.get_by_role("button", name="Edit Example music").click()
@@ -881,6 +896,38 @@ def memory_gap(page, name):
         const label = stat.firstElementChild.getBoundingClientRect(), value = stat.lastElementChild.getBoundingClientRect();
         return {gap: value.left - label.right, sameLine: Math.abs(value.top - label.top) < 4};
     }""", name)
+
+
+def signin_checks(browser, url):
+    """Sign-in dialog with the mock server: people tiles, keypad PIN entry, and the signed-out Settings message."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/session": {"setup_needed": False, "person": None},
+        "/api/bookmarks/settings": (403, "Only admins can change settings and people."),
+    })
+    page.goto(url)
+    page.wait_for_selector("#person-button")
+    check("sign-in: header offers Sign in", page.inner_text("#person-button") == "Sign in")
+    page.click("#person-button")
+    dialog = page.locator("#signin-dialog")
+    dialog.wait_for()
+    dialog.get_by_role("button", name="Sign in as Sam").wait_for()
+    check("sign-in: person tiles show names", dialog.get_by_role("button", name="Sign in as Sam").count() == 1 and dialog.get_by_role("button", name="Sign in as Mia").count() == 1)
+    dialog.get_by_role("button", name="Sign in as Sam").click()
+    check("sign-in: PIN pad appears with four dots", dialog.locator(".pin-dots .dot").count() == 4)
+    page.keyboard.type("1")
+    check("sign-in: keyboard digit fills a dot", dialog.locator(".pin-dots .dot.on").count() == 1)
+    page.keyboard.press("Backspace")
+    check("sign-in: Backspace removes it", dialog.locator(".pin-dots .dot.on").count() == 0)
+    # Mock answers every POST with ok; a wrong PIN is refused by the real server, so the mock returns the refusal here.
+    page.route("**/api/session", lambda route, req: route.fulfill(status=401, json={"detail": "Wrong PIN."}) if req.method == "POST" else route.continue_())
+    for digit in "9999":
+        page.keyboard.type(digit)
+    page.wait_for_function("document.querySelector('#signin-dialog .notice')?.textContent.includes('Wrong PIN')")
+    check("sign-in: wrong PIN says so and clears the dots", dialog.locator(".pin-dots .dot.on").count() == 0)
+    unexpected = [e for e in errors if "status of 401" not in e]  # the wrong-PIN answer is expected
+    check("sign-in: no console errors besides the expected wrong-PIN answer", not unexpected, "; ".join(unexpected[:3]))
+    ctx.close()
 
 
 def main():
@@ -1227,6 +1274,7 @@ def main():
         compact_checks(browser, url)
         smarthome_checks(browser, url)
         settings_checks(browser, url)
+        signin_checks(browser, url)
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]
