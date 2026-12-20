@@ -4,6 +4,7 @@ Reads a Proxmox VE node (host status, VMs, disks, storage) and runs Podman
 commands on remote hosts over SSH. The only write actions are VM power
 actions and container start/stop/restart. There is no sign-in: anyone who
 can reach the port can use them, so run this on a trusted network only.
+It also serves the links in bookmarks.json, read-only.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query
@@ -29,6 +30,7 @@ log = logging.getLogger("homelab-dashboard")
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
+BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -276,11 +278,117 @@ def query_container_host(name: str, target: str, run_ssh: Callable[..., str]) ->
     return result
 
 
+class BookmarksError(Exception):
+    """bookmarks.json has a mistake. The message is shown on the page after the file name."""
+
+
+def _mistake(where: str, problem: str) -> BookmarksError:
+    return BookmarksError(f"has a mistake in {where}: {problem}")
+
+
+def _text(item: dict[str, Any], key: str, where: str, required: bool = True) -> str:
+    value = item.get(key)
+    if value is None and not required:
+        return ""
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise _mistake(where, f'"{key}" must be text')
+    return value.strip()
+
+
+def _objects(parent: dict[str, Any], key: str, where: str, required: bool = True) -> list[dict[str, Any]]:
+    value = parent.get(key)
+    if value is None and not required:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise _mistake(where, f'"{key}" must be a list of {{ }} items')
+    return value
+
+
+def _fill_hosts(text: str, hosts: dict[str, str], where: str) -> str:
+    def lookup(match: re.Match[str]) -> str:
+        if match[1] not in hosts:
+            raise _mistake(where, f'"{match[1][:60]}" is not listed under "hosts"')
+        return hosts[match[1]]
+
+    return re.sub(r"\{([^{}]*)\}", lookup, text)
+
+
+def _check_link_url(url: str, where: str) -> None:
+    try:
+        parts = urlsplit(url)
+        valid = bool(parts.hostname) and (parts.port is None or parts.port > 0)
+    except ValueError:
+        valid = False
+    # Browsers read a backslash as a slash and drop tabs, so neither may hide where a link goes.
+    if not valid or parts.scheme not in ("http", "https") or re.search(r"[\s\\{}\x00-\x1f\x7f]", url):
+        raise _mistake(where, "the address must be a full http:// or https:// address")
+    if "@" in parts.netloc:
+        raise _mistake(where, "the address must not contain a user name or password")
+
+
+def _default_mark(name: str) -> str:
+    words = re.findall(r"\w+", name)
+    if len(words) > 1:
+        return (words[0][0] + words[1][0]).upper()
+    word = words[0] if words else name
+    return word[0].upper() + word[1:2]
+
+
+def load_bookmarks(path: Path) -> dict[str, Any]:
+    """Read and check the bookmarks file. No file means no bookmarks; a mistake raises BookmarksError."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {"groups": [], "services": []}
+    except OSError:
+        raise BookmarksError("cannot be read by the server (check its permissions)")
+    except json.JSONDecodeError as exc:
+        raise BookmarksError(f"is not valid JSON (line {exc.lineno})")
+    except (ValueError, RecursionError):
+        raise BookmarksError("is not valid JSON")
+    if not isinstance(data, dict):
+        raise BookmarksError('must be one { } object with a "groups" list')
+
+    hosts = data.get("hosts") or {}
+    if not isinstance(hosts, dict) or not all(isinstance(v, str) and v.strip() for v in hosts.values()):
+        raise _mistake('"hosts"', "it must be a { } object of names and addresses")
+    hosts = {name: address.strip() for name, address in hosts.items()}
+
+    groups = []
+    for number, raw_group in enumerate(_objects(data, "groups", "the top level"), 1):
+        group_name = _text(raw_group, "name", f"group {number}")
+        links = []
+        for position, raw in enumerate(_objects(raw_group, "links", f'group "{group_name[:60]}"'), 1):
+            name = _text(raw, "name", f'group "{group_name[:60]}", link {position}')
+            where = f'link "{name[:60]}"'
+            url = _fill_hosts(_text(raw, "url", where), hosts, where)
+            _check_link_url(url, where)
+            mark = _text(raw, "mark", where, required=False) or _default_mark(name)
+            if len(mark) > 3:
+                raise _mistake(where, '"mark" can have at most 3 characters')
+            links.append({"name": name, "note": _text(raw, "note", where, required=False), "url": url, "mark": mark})
+        groups.append({"name": group_name, "links": links})
+
+    services = []
+    for number, raw in enumerate(_objects(data, "services", "the top level", required=False), 1):
+        name = _text(raw, "name", f"service {number}")
+        where = f'service "{name[:60]}"'
+        services.append(
+            {
+                "name": name,
+                "note": _text(raw, "note", where, required=False),
+                "address": _fill_hosts(_text(raw, "address", where), hosts, where),
+            }
+        )
+    return {"groups": groups, "services": services}
+
+
 def create_app(
     settings: Optional[Settings] = None,
     *,
     ssh_runner: Optional[Callable[..., str]] = None,
     pve_transport: Optional[httpx.BaseTransport] = None,
+    bookmarks_file: Path = BOOKMARKS_FILE,
 ) -> FastAPI:
     settings = settings or load_settings()
     run_ssh = ssh_runner or _run_ssh
@@ -422,6 +530,15 @@ def create_app(
         except SshError as exc:
             raise HTTPException(status_code=504 if exc.timed_out else 502, detail=str(exc))
         return {"host": host_name, "container": container_name, "tail": tail, "logs": out}
+
+    @app.get("/api/bookmarks")
+    def get_bookmarks():
+        """Read-only. The file is read on every request, so an edit needs no restart."""
+        try:
+            return load_bookmarks(bookmarks_file)
+        except BookmarksError as exc:
+            detail = f"bookmarks.json {exc}. Fix the file and reload. The Metrics tab is not affected."
+            raise HTTPException(status_code=500, detail=detail)
 
     if STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

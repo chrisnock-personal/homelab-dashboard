@@ -1,14 +1,16 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. A second tab holds bookmarks to your other services.
 
 **Warning: there is no sign-in.** Anyone who can reach the port can stop VMs and containers. Run it only on a trusted network, and never expose it to the internet.
 
 ![Dark overview with sample data](docs/screenshots/overview-dark.png)
 
-Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [phone-dark.png](docs/screenshots/phone-dark.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
+Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [dark](docs/screenshots/phone-dark.png), [light](docs/screenshots/phone-light.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
 
 ## What it shows
+The page has two tabs. The plain address opens **Metrics**, described here. `/#bookmarks` opens [Bookmarks](#bookmarks).
+
 - **Needs attention** strip: memory at 90% or more, storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
 - **Host overview**: CPU, memory, system disk, VM and container counts.
 - **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported".
@@ -18,6 +20,30 @@ Screenshots use sample data with placeholder names and 192.0.2.x addresses. Ligh
 - Filter for VMs and containers. The page refreshes every 10 seconds. Sections can be hidden and the choice is remembered.
 
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
+
+## Bookmarks
+![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)
+
+Also: [light](docs/screenshots/bookmarks-light.png), [phone dark](docs/screenshots/bookmarks-phone-dark.png), [phone light](docs/screenshots/bookmarks-phone-light.png).
+
+Links come from `bookmarks.json` next to `app.py`. Start from the example, then edit it:
+
+```sh
+cp bookmarks.example.json bookmarks.json
+```
+
+The file is read each time the tab opens, so reload the page after an edit; no restart is needed. Git ignores it. Without the file the tab says "No bookmarks yet". A mistake in it shows a message on that tab that says what to fix. Metrics keeps working either way.
+
+| Field | Meaning |
+|---|---|
+| `hosts` | Optional. Names for addresses, for example `"media": "192.0.2.20"`. Write `{media}` in a `url` or `address` to use it, so moving a machine is a one-line edit. A name that is not listed is an error. |
+| `groups[]` | `name` and `links`. Shown in file order. |
+| `groups[].links[]` | `name` and `url`, plus optional `note` (what it is for) and `mark` (1 to 3 characters; made from the name if you leave it out). |
+| `services[]` | Optional. `name`, `address` and optional `note`, for services without a web page. Shown as text, not links. |
+
+Only full `http://` and `https://` addresses work, without a user name or password in them. Anyone who can open the dashboard can read the list, so do not put secrets in it.
+
+Keys: `/` goes to search, `Enter` opens the first match, `Esc` clears.
 
 ## Setup
 Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
@@ -56,10 +82,22 @@ Give the API token only what each panel needs.
 Wear and health are shown only where Proxmox returns them. Wear is shown as Proxmox reports it; check its meaning on your hardware. Serial numbers are shown in the disk panel.
 
 ## Deploy
-1. Copy `app.py`, `static/`, `requirements.txt` and the `.env` to `/opt/homelab-dashboard/`.
+1. Copy `app.py`, `static/`, `requirements.txt`, the `.env` and, if you use it, your `bookmarks.json` to `/opt/homelab-dashboard/`. Upgrades do not touch `bookmarks.json`.
 2. Create the venv there: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 3. Install the unit: `cp homelab-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-dashboard`.
-4. Check: `systemctl status homelab-dashboard` and open `http://<server>:8000/`.
+4. The service listens on `127.0.0.1:8000`, so other machines cannot reach it directly. Put a reverse proxy on the same machine in front of it. For example, in an nginx `server` block:
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:8000;
+   }
+   ```
+
+5. Check: `systemctl status homelab-dashboard`, `curl http://127.0.0.1:8000/` on the server, then open the proxy's address in a browser.
+
+The proxy adds no sign-in unless you set one up, so the warning at the top still applies.
+
+**Upgrading without a reverse proxy:** the unit used to listen on every network address (`0.0.0.0`). With the new unit, `http://<server>:8000/` stops answering from other machines. Set up a proxy first, or change `--host` in your copy of the unit if you accept the risk.
 
 **Upgrading from an earlier version:** `PVE_VERIFY_SSL` now defaults to `true` (the old default was `false`). Before you restart, check your `.env`. If Proxmox uses a self-signed certificate and you have not fixed that, set `PVE_VERIFY_SSL=false` explicitly, or the dashboard will lose its Proxmox connection.
 
@@ -70,11 +108,13 @@ Wear and health are shown only where Proxmox returns them. Wear is shown as Prox
 
 ## Limits and not yet done
 - No sign-in, no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
+- Bookmarks are plain links: no up/down check, and no editing in the page.
 - Temperature and SMART details are phase 2 (the panel shows a placeholder).
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
 - `app.py`: API (FastAPI). `static/index.html`: the whole page (no build step, no external scripts).
+- `bookmarks.example.json`: sample bookmarks, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.

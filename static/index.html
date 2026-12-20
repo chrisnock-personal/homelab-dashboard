@@ -28,8 +28,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,tr
 header.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;padding:12px 28px;background:var(--surface);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:10px}
 .brand h1{font-size:19px}
-nav.sections{display:flex;gap:4px;flex-wrap:wrap}
-nav.sections a{padding:7px 12px;border-radius:8px;color:var(--text2);font-weight:500}
+nav.tabs{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--border);border-radius:11px}
+nav.tabs a{padding:6px 18px;border-radius:8px;color:var(--text2);font-weight:600;text-align:center}
+nav.tabs a:hover{text-decoration:none;color:var(--text)}
+nav.tabs a[aria-current=page]{background:var(--accent);color:var(--on)}
+nav.sections{display:flex;gap:4px;flex-wrap:wrap;flex-basis:100%;order:5;align-items:center;margin:-4px 0;border-top:1px solid var(--border);padding-top:8px}
+nav.sections .jump{font-size:12px;color:var(--muted);margin-right:6px}
+nav.sections a{padding:3px 10px;font-size:13px;border-radius:8px;color:var(--text2);font-weight:500}
 nav.sections a:hover{background:var(--surface2);text-decoration:none;color:var(--text)}
 .tools{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .tools input[type=search]{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:7px 11px;width:210px;font-size:13px}
@@ -38,7 +43,7 @@ nav.sections a:hover{background:var(--surface2);text-decoration:none;color:var(-
 .dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.busy{background:var(--accent)}
 
 main{max-width:1280px;margin:0 auto;padding:22px 24px 48px;display:flex;flex-direction:column;gap:26px}
-section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:90px}
+section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125px}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
 .head-l{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .head h2{font-size:18px}
@@ -119,12 +124,43 @@ table.tbl{width:100%;border-collapse:collapse}
 .collapse-btn{padding:3px 10px;font-size:12px;font-weight:600}
 .empty{padding:18px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--border);border-radius:12px}
 
-@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.links{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:12px}
+a.tile{display:flex;gap:13px;align-items:flex-start;padding:14px 15px;background:var(--surface);border:1px solid var(--border);border-radius:14px;color:var(--text);position:relative;min-width:0}
+a.tile:hover{text-decoration:none;border-color:var(--accent)}
+a.tile:focus-visible{background:var(--surface2)}
+.mark{flex:0 0 40px;height:40px;border-radius:10px;background:var(--surface2);color:var(--accent);display:flex;align-items:center;justify-content:center;font:600 14px Sora,Inter,system-ui,sans-serif}
+a.tile:focus-visible .mark{background:var(--surface)}
+.tile .txt{min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.tile b{font-size:15px;padding-right:18px}
+.tile .why{font-size:13px;color:var(--text2)}
+.tile .addr{color:var(--muted);margin-top:3px;font-size:12px}
+.tile .out{position:absolute;top:11px;right:13px;color:var(--muted)}
+.apis{background:var(--surface);border:1px solid var(--border);border-radius:14px}
+.apis div{display:grid;grid-template-columns:200px 1fr auto;gap:12px;padding:10px 15px;border-top:1px solid var(--border);font-size:13px;overflow-wrap:anywhere}
+.apis div:first-child{border-top:0}
+.apis .why{color:var(--text2)}
+.hint{font-size:12px;color:var(--muted)}
+kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:0 5px;font:11px ui-monospace,monospace}
+.blank{border:1px dashed var(--border);border-radius:14px;padding:34px 22px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center;color:var(--text2)}
+.blank h2{color:var(--text);font-size:18px}
+.blank pre{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;font:12.5px/1.55 ui-monospace,monospace;color:var(--text);max-width:100%;overflow:auto}
+
+@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}}
 @media (max-width:720px){
-  header.top{padding:10px 14px}
+  header.top{padding:10px 14px;gap:10px;position:static}
+  section.block{scroll-margin-top:12px}
+  .brand{flex:1}
+  nav.tabs{order:3;width:100%}
+  nav.tabs a{flex:1;padding:9px}
+  nav.sections{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;margin:0}
   main{padding:16px 12px 40px;gap:22px}
-  .tools{margin-left:0;width:100%}
-  .tools input[type=search]{flex:1 1 100%;width:100%}
+  .tools{margin-left:0;width:100%;order:4}
+  .tools input[type=search]{flex:1 1 150px;width:auto;min-width:150px}
+  .tools .pill{order:3}
+  .links{grid-template-columns:1fr;gap:8px}
+  a.tile{padding:11px 13px}
+  .apis div{grid-template-columns:1fr;gap:2px}
+  .hint{display:none}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi:last-child:nth-child(odd){grid-column:1/-1}
   .kpi .big{font-size:24px}
@@ -151,18 +187,20 @@ table.tbl{width:100%;border-collapse:collapse}
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="sections" aria-label="Sections">
-    <a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
+  <nav class="tabs" aria-label="Views"><a href="#metrics" id="tab-metrics">Metrics</a><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a></nav>
+  <nav class="sections" aria-label="Sections" data-view="metrics">
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
   <div class="tools">
-    <input type="search" id="filter" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers">
-    <span class="pill" id="status"><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
+    <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers">
+    <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links" hidden>
+    <span class="pill" id="status" data-view="metrics"><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
     <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
-    <button type="button" id="refresh-btn">Refresh</button>
+    <button type="button" id="refresh-btn" data-view="metrics">Refresh</button>
   </div>
 </header>
 
-<main id="top">
+<main id="top" data-view="metrics">
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
     <div class="head"><div class="head-l"><h2>Host overview</h2></div><span class="sm" id="overview-sub"></span></div>
@@ -193,6 +231,8 @@ table.tbl{width:100%;border-collapse:collapse}
     <div id="ct-body"></div>
   </section>
 </main>
+
+<main id="links-view" data-view="bookmarks" hidden></main>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
@@ -270,11 +310,11 @@ function badgeFor(status) {
   return h("span", { class: `badge ${cls}` }, status || "unknown");
 }
 /* Only http and https links are made; the address comes from the server config, never from page text. */
-function httpLink(url, label) {
+function httpLink(url, label, cls) {
   let u;
   try { u = new URL(url); } catch (_) { return null; }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  return h("a", { href: u.href, target: "_blank", rel: "noopener noreferrer" }, label);
+  return h("a", { href: u.href, target: "_blank", rel: "noopener noreferrer", class: cls }, label);
 }
 function matchesFilter(...fields) {
   const q = $("filter").value.trim().toLowerCase();
@@ -663,6 +703,90 @@ async function fetchLogs() {
   }
 }
 
+/* ---------- bookmarks (kept apart from the Metrics data, so neither can break the other) ---------- */
+const BOOKMARKS_EXAMPLE = { groups: [{ name: "Home", links: [{ name: "Example app", note: "What it is for", url: "http://192.0.2.10:8080" }] }] };
+let bookmarks = null, bookmarksError = null;
+async function loadBookmarks() {
+  try {
+    const body = await getJson("/api/bookmarks");
+    if (!body || !body.groups || !body.services) throw new Error("The server sent an unexpected reply");
+    bookmarks = body;
+    bookmarksError = null;
+  } catch (err) {
+    bookmarksError = err.message;
+  }
+  renderBookmarks();
+}
+function shownAddress(url) { return url.replace(/^https?:\/\//i, "").replace(/\/$/, ""); }
+function linkTile(l) {
+  return httpLink(l.url, [
+    h("span", { class: "mark", "aria-hidden": "true" }, l.mark),
+    h("span", { class: "txt" }, h("b", {}, l.name), l.note ? h("span", { class: "why" }, l.note) : null, h("span", { class: "addr mono" }, shownAddress(l.url))),
+    h("span", { class: "out", "aria-hidden": "true" }, "↗")], "tile");
+}
+function linkSection(title, side, body) {
+  return h("section", { class: "block" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, title)), h("span", { class: "sm" }, side)), body);
+}
+function renderBookmarks() {
+  const view = $("links-view");
+  if (bookmarksError) {
+    clear(view, h("div", { class: "notice err", role: "alert" }, h("b", {}, "Bookmarks could not be loaded. "), bookmarksError.replace(/\.?$/, ".")));
+    return;
+  }
+  if (!bookmarks) { clear(view, h("div", { class: "empty" }, "Loading bookmarks…")); return; }
+  const q = $("link-search").value.trim().toLowerCase();
+  const matches = (...fields) => fields.some(f => f.toLowerCase().includes(q));
+  const groups = bookmarks.groups.filter(g => g.links.length);
+  const broken = [], body = [];
+  for (const g of groups) {
+    const tiles = g.links.filter(l => matches(l.name, l.note, shownAddress(l.url))).map(l => linkTile(l) || (broken.push(l.name), null)).filter(Boolean);
+    const total = g.links.length;
+    if (tiles.length) body.push(linkSection(g.name, q ? `${tiles.length} of ${total}` : `${total} link${total === 1 ? "" : "s"}`, h("div", { class: "links" }, tiles)));
+  }
+  const services = bookmarks.services.filter(s => matches(s.name, s.note, s.address));
+  if (services.length) {
+    body.push(linkSection("Background services", "No web page, address only", h("div", { class: "apis" },
+      services.map(s => h("div", {}, h("b", {}, s.name), h("span", { class: "why" }, s.note), h("span", { class: "mono" }, s.address))))));
+  }
+  if (broken.length) body.unshift(h("div", { class: "notice warn", role: "alert" }, `Not shown, because the browser cannot open the address: ${broken.join(", ")}. Fix it in bookmarks.json and reload.`));
+  if (!groups.length) {
+    body.unshift(h("div", { class: "blank" }, h("h2", {}, "No bookmarks yet"),
+      h("span", {}, "Add links to ", h("span", { class: "mono" }, "bookmarks.json"), " on the dashboard server, then reload this page."),
+      h("pre", {}, JSON.stringify(BOOKMARKS_EXAMPLE, null, 2))));
+  } else {
+    if (!body.length) body.push(h("div", { class: "blank" }, h("h2", {}, "No links match"), h("span", {}, "Try a name, a purpose or part of an address. ", h("kbd", {}, "Esc"), " clears the search.")));
+    body.push(h("div", { class: "hint" }, "Links open in a new tab. ", h("kbd", {}, "/"), " search · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
+  }
+  clear(view, body);
+}
+function searchKey(e) {
+  if (e.isComposing) return;
+  if (e.key === "Escape") { $("link-search").value = ""; renderBookmarks(); }
+  else if (e.key === "Enter" && $("link-search").value.trim()) {
+    const first = document.querySelector("#links-view a.tile");
+    if (first) first.click();
+  }
+}
+
+/* ---------- tabs: /#bookmarks opens Bookmarks, any other address opens Metrics ---------- */
+let currentView = null;
+function showView() {
+  const next = location.hash === "#bookmarks" ? "bookmarks" : "metrics";
+  if (next === currentView) return;
+  const switched = currentView !== null;
+  currentView = next;
+  closeConfirm(); closeLogs(); closeDisk();
+  document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
+  for (const name of ["metrics", "bookmarks"]) {
+    if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
+  }
+  if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
+  if (!switched) return;
+  // The browser could not scroll to a section that was still hidden, so do it now.
+  const section = next === "metrics" && $(location.hash.slice(1));
+  if (section) section.scrollIntoView(); else scrollTo(0, 0);
+}
+
 /* ---------- collapsible sections (state kept in localStorage) ---------- */
 const COLLAPSE_KEY = "homelab_collapsed_sections_v2";
 function savedCollapsed() { try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]"); } catch (_) { return []; } }
@@ -703,6 +827,8 @@ function toggleTheme() {
 $("refresh-btn").addEventListener("click", refreshAll);
 $("theme-btn").addEventListener("click", toggleTheme);
 $("filter").addEventListener("input", () => { renderVms(); renderContainers(); });
+$("link-search").addEventListener("input", renderBookmarks);
+$("link-search").addEventListener("keydown", searchKey);
 $("confirm-cancel").addEventListener("click", closeConfirm);
 $("confirm-ok").addEventListener("click", () => { const fn = confirmFn; closeConfirm(); if (fn) fn(); });
 $("logs-close").addEventListener("click", closeLogs);
@@ -712,6 +838,11 @@ $("logs-tail").addEventListener("change", fetchLogs);
 $("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
 $("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && currentView === "bookmarks" && e.target !== $("link-search") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    $("link-search").focus();
+    return;
+  }
   if (e.key !== "Escape") return;
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
@@ -719,6 +850,8 @@ document.addEventListener("keydown", (e) => {
 });
 initTheme();
 initSections();
+showView();
+addEventListener("hashchange", showView);
 refreshAll();
 setInterval(refreshAll, REFRESH_MS);
 </script>

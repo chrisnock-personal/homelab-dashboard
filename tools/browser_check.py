@@ -1,7 +1,7 @@
 """Opens the page in headless Chromium with sample data and checks it. Writes screenshots to docs/screenshots/.
 
 Usage (from the repo root):  python3 tools/browser_check.py
-Needs: pip install playwright && python3 -m playwright install chromium
+Needs: pip install -r requirements-dev.txt && python3 -m playwright install chromium
 """
 import json
 import pathlib
@@ -16,6 +16,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sample_data as S  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from app import load_bookmarks  # noqa: E402
+
+BOOKMARKS = load_bookmarks(ROOT / "bookmarks.example.json")
 SHOTS = ROOT / "docs" / "screenshots"
 results = []
 
@@ -38,6 +42,7 @@ def install_routes(page, overrides=None, actions=None):
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/containers": S.HOSTS,
+        "/api/bookmarks": BOOKMARKS,
     }
     replies.update(overrides)
 
@@ -70,6 +75,140 @@ def new_page(browser, width, height, theme=None):
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: errors.append(str(e)))
     return ctx, page, errors
+
+
+def overflow_of(page):
+    return page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+
+def bookmarks_checks(browser, url):
+    links_url = url + "#bookmarks"
+    total = sum(len(g["links"]) for g in BOOKMARKS["groups"])
+
+    # B1. Both tabs, both themes, desktop and phone. overview-dark, overview-light and phone-dark come from checks 1 to 3.
+    for theme in ("dark", "light"):
+        for size, width, height in (("", 1280, 900), ("-phone", 390, 844)):
+            name = f"bookmarks{size}-{theme}"
+            ctx, page, errors = new_page(browser, width, height, theme=theme)
+            install_routes(page)
+            page.goto(links_url)
+            page.wait_for_selector("a.tile")
+            check(f"{name}: every link is shown", page.locator("a.tile").count() == total)
+            check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+            ctx.close()
+    ctx, page, errors = new_page(browser, 390, 844, theme="light")
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("text=vm_example_a")
+    page.screenshot(path=str(SHOTS / "phone-light.png"), full_page=True)
+    ctx.close()
+
+    # B2. Addresses, tab switch, jump links, Back button
+    ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("#vms-body .card")
+    check("plain address opens Metrics", page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
+    page.keyboard.press("/")
+    check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
+    page.locator("#disks-body tbody tr").first.click()
+    page.click("#tab-bookmarks")
+    page.wait_for_selector("a.tile")
+    check("tab click opens Bookmarks at /#bookmarks", page.url.endswith("#bookmarks") and not page.is_visible("#top"))
+    check("open disk panel closes with the tab switch", not page.is_visible("#disk-drawer"))
+    check("Bookmarks hides Metrics controls", not any(page.is_visible(s) for s in ("nav.sections", "#filter", "#status", "#refresh-btn")))
+    page.go_back()
+    page.wait_for_selector("#top")
+    check("Back returns to Metrics with its controls", page.is_visible("#top") and all(page.is_visible(s) for s in ("nav.sections", "#filter", "#status", "#refresh-btn")))
+    page.locator("nav.sections a", has_text="Containers").click()
+    check("Jump to link stays on Metrics", page.is_visible("#top") and page.url.endswith("#containers"))
+    page.click("#tab-bookmarks")
+    page.go_back()
+    page.wait_for_timeout(200)
+    box = page.locator("#containers").bounding_box()
+    check("Back to a section link shows that section below the header", 100 <= box["y"] < 800, f"y={box['y']}")
+    for width in (1280, 900, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.locator("nav.sections a", has_text="Disks").click()
+        page.wait_for_timeout(100)
+        gap = page.evaluate("""() => {
+            const header = document.querySelector("header.top"), stuck = getComputedStyle(header).position === "sticky";
+            return document.querySelector("#disks h2").getBoundingClientRect().top - (stuck ? header.offsetHeight : 0);
+        }""")
+        check(f"{width}px: Jump to shows the section heading, not under the header", 0 <= gap < 60, f"gap {gap:.0f}px")
+    check("tabs: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # B3. Link attributes, search and keyboard
+    ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
+    install_routes(page)
+    ctx.route("http://192.0.2.20:8080/**", lambda route: route.fulfill(body="opened"))
+    page.goto(links_url)
+    page.wait_for_selector("a.tile")
+    attrs = page.eval_on_selector_all("a.tile", "els => els.map(a => [a.target, a.rel, new URL(a.href).protocol])")
+    check("links open in a new tab with noopener noreferrer", all(a[:2] == ["_blank", "noopener noreferrer"] and a[2] in ("http:", "https:") for a in attrs))
+    page.keyboard.press("/")
+    check("/ focuses the search box without typing it", page.evaluate("document.activeElement.id") == "link-search" and page.input_value("#link-search") == "")
+    page.keyboard.type("BOOK")
+    check("search matches name and purpose, any letter case", page.locator("a.tile").count() == 1 and "Example books" in page.inner_text("a.tile"))
+    check("search shows how many match", "1 of 5" in page.inner_text("#links-view"))
+    with ctx.expect_page() as opened:
+        page.keyboard.press("Enter")
+    opened.value.wait_for_url("http://192.0.2.20:8080/")
+    check("Enter opens the first match in a new tab", opened.value.evaluate("window.opener === null") and page.url.endswith("#bookmarks"))
+    opened.value.close()
+    page.keyboard.press("Tab")
+    check("Tab from the search box reaches Theme, then the first link", page.evaluate("document.activeElement.id") == "theme-btn")
+    page.keyboard.press("Tab")
+    check("focused link has a visible ring", page.evaluate("document.activeElement.matches('a.tile') && getComputedStyle(document.activeElement).outlineStyle") == "solid")
+    page.fill("#link-search", "192.0.2.30")
+    check("search finds addresses, in links and background services", page.locator("a.tile").count() == 1 and page.locator(".apis div").count() == 2)
+    page.fill("#link-search", "no such thing")
+    check("no match says so", "No links match" in page.inner_text("#links-view"))
+    page.focus("#link-search")
+    page.keyboard.press("Escape")
+    check("Esc clears the search", page.input_value("#link-search") == "" and page.locator("a.tile").count() == total)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    check("Enter with an empty search opens nothing", len(ctx.pages) == 1)
+    check("search: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # B4. No bookmarks yet, and a broken file. Metrics keeps working in both.
+    broken = (500, "bookmarks.json is not valid JSON (line 7). Fix the file and reload. The Metrics tab is not affected.")
+    for label, reply, text in (
+        ("no file", {"groups": [], "services": []}, "No bookmarks yet"),
+        ("broken file", broken, "Bookmarks could not be loaded. bookmarks.json is not valid JSON (line 7). Fix the file"),
+        ("odd reply", {"hello": 1}, "unexpected reply"),
+    ):
+        ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
+        install_routes(page, overrides={"/api/bookmarks": reply})
+        page.goto(links_url)
+        page.wait_for_selector(f"#links-view >> text={text.split('.')[0]}")
+        check(f"{label}: Bookmarks says so", text in page.inner_text("#links-view"))
+        page.click("#tab-metrics")
+        page.wait_for_selector("#vms-body .card")
+        check(f"{label}: Metrics is not affected", page.locator("#vms-body .card").count() == 4 and "Updated" in page.inner_text("#status"))
+        ctx.close()
+
+    # B5. Text from the file is shown as text, and only http(s) links are made
+    evil = "<img src=x onerror=\"window.__xss=1\">"
+    hostile = {"groups": [{"name": evil, "links": [
+        {"name": evil, "note": evil, "url": "http://192.0.2.1/" + "long" * 60, "mark": "<b>"},
+        {"name": "Script link", "note": "", "url": "javascript:window.__xss=1", "mark": "SL"}]}],
+        "services": [{"name": evil, "note": evil, "address": evil}]}
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/bookmarks": hostile})
+    page.goto(links_url)
+    page.wait_for_selector("a.tile")
+    check("hostile bookmark text is literal", page.locator("#links-view img").count() == 0 and "<img src=x" in page.inner_text("a.tile"))
+    check("hostile bookmark runs no script", page.evaluate("window.__xss === undefined"))
+    check("a non-http address gets no link and is named", page.locator("a.tile").count() == 1 and "Script link" in page.inner_text("#links-view .notice"))
+    check("long text does not widen the phone page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    ctx.close()
 
 
 def main():
@@ -245,6 +384,7 @@ def main():
         check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
         ctx.close()
 
+        bookmarks_checks(browser, url)
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]
