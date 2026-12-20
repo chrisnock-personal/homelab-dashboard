@@ -746,6 +746,16 @@ def smarthome_checks(browser, url):
         ctx.close()
 
 
+def memory_gap(page, name):
+    """Gap in px between the Memory label and its value on one VM card, and whether they share a line."""
+    return page.evaluate("""(name) => {
+        const card = [...document.querySelectorAll('#vms-body .card')].find(c => c.textContent.includes(name));
+        const stat = [...card.querySelectorAll('.stat')].find(s => s.firstElementChild.textContent === 'Memory');
+        const label = stat.firstElementChild.getBoundingClientRect(), value = stat.lastElementChild.getBoundingClientRect();
+        return {gap: value.left - label.right, sameLine: Math.abs(value.top - label.top) < 4};
+    }""", name)
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -765,6 +775,10 @@ def main():
         check("dark: old guest reading gives no memory warning", "vm_example_d" not in attention)
         check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
         check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
+        check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="old, read").count() == 1
+              and "from inside the VM" not in page.inner_text("#vms-body"))
+        gap = memory_gap(page, "vm_example_b")
+        check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
         check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
         link = page.locator("a[href^='http://192.0.2.10:11434']").first
         check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")
@@ -790,6 +804,8 @@ def main():
         page.wait_for_selector("text=vm_example_a")
         overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("phone: no horizontal page overflow", overflow <= 0, f"overflow {overflow}px")
+        gap = memory_gap(page, "vm_example_b")
+        check("phone: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
         page.screenshot(path=str(SHOTS / "phone-dark.png"), full_page=True)
         check("phone: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()

@@ -73,7 +73,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
-.vm .stat{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-top:6px}
+.vm .stat{display:flex;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--muted);margin-top:6px}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:10px;border-top:1px solid var(--border)}
 .btns button{flex:1;min-width:84px}
 .btn-start{color:var(--good)!important;border-color:rgba(79,195,141,.45)!important}
@@ -658,14 +658,15 @@ function renderVms() {
     const fromVm = vm.mem_source === "guest";
     const ageMin = vm.mem_age ? Math.max(1, Math.round(vm.mem_age / 60)) : 0;
     const memText = fromVm
-      ? `${vm.mem} / ${vm.maxmem} GB (${memP}%) in use, from inside the VM${vm.mem_stale ? ` · old, read ${ageMin} min ago` : ""}`
+      ? `${vm.mem} / ${vm.maxmem} GB (${memP}%)`
       : `${vm.mem} / ${vm.maxmem} GB (includes cache)`;
+    const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm" }, `old, read ${ageMin} min ago`) : null;
     const cpuP = Math.min(100, Math.round(vm.cpu || 0));
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
     return h("div", { class: "card vm" },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
-      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"),
+      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
       h("div", { class: "btns" },
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
