@@ -21,7 +21,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**14, 8, 1
 MAX_NAME = 30
@@ -30,7 +30,7 @@ PIN_RE = re.compile(r"^[0-9]{4}$")
 LOCK_AFTER = 5          # wrong PINs before a person is locked out for a while
 LOCK_FIRST = 60         # seconds, then doubles on each further wrong PIN
 LOCK_MAX = 900          # at most 15 minutes
-SESSION_DAYS = 180      # idle lifetime of a sign-in on a device
+SESSION_DAYS = 180      # lifetime of a sign-in on a device, counted from sign-in (use does not extend it)
 SETUP_TRIES = 10        # wrong setup codes before the code stops working
 
 
@@ -247,20 +247,20 @@ class SignInGuard:
         self._fails: dict[str, tuple[int, float]] = {}
         self._lock = threading.Lock()
 
-    def wait_seconds(self, person_id: str) -> int:
+    def try_pin(self, person_id: str, check: Callable[[], bool]) -> bool:
+        """Checks one PIN try. The lock covers the lockout test, the check and the record, so parallel tries cannot skip the limit."""
         with self._lock:
             count, until = self._fails.get(person_id, (0, 0.0))
-        return max(0, int(until - time.time())) if count >= LOCK_AFTER else 0
-
-    def failed(self, person_id: str) -> None:
-        with self._lock:
-            count = self._fails.get(person_id, (0, 0.0))[0] + 1
-            wait = min(LOCK_MAX, LOCK_FIRST * 2 ** (count - LOCK_AFTER)) if count >= LOCK_AFTER else 0
-            self._fails[person_id] = (count, time.time() + wait)
-
-    def succeeded(self, person_id: str) -> None:
-        with self._lock:
-            self._fails.pop(person_id, None)
+            wait = max(0, int(until - time.time())) if count >= LOCK_AFTER else 0
+            if wait:
+                raise PeopleError(429, f"Too many wrong PINs. Try again in {wait} seconds.")
+            if check():
+                self._fails.pop(person_id, None)
+                return True
+            count += 1
+            delay = min(LOCK_MAX, LOCK_FIRST * 2 ** (count - LOCK_AFTER)) if count >= LOCK_AFTER else 0
+            self._fails[person_id] = (count, time.time() + delay)
+            return False
 
 
 class SetupCode:

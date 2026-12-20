@@ -198,3 +198,26 @@ def test_recovery_tool_resets_a_pin_and_gives_admin_back(tmp_path, people_path, 
     monkeypatch.setattr(people_admin.getpass, "getpass", lambda prompt="": next(mismatch))
     assert people_admin.main(["--file", str(people_path), "reset-pin", "Owner"]) == 1
     assert store.verify(owner["id"], "1111")
+
+
+def test_parallel_wrong_pins_cannot_skip_the_limit(tmp_path, people_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from people import LOCK_AFTER
+
+    app = make_app(tmp_path, people_path)
+    owner = add_person(admin_client(people_path, app), "Owner", ADMIN_PIN, admin=True)
+
+    def attempt(_):
+        return TestClient(app, base_url=SITE).post("/api/session", json={"id": owner["id"], "pin": "0000"}).status_code
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        codes = list(pool.map(attempt, range(40)))
+    assert codes.count(401) == LOCK_AFTER and codes.count(429) == 40 - LOCK_AFTER
+    assert sign_in(app, owner["id"], ADMIN_PIN)[1].status_code == 429
+
+
+def test_unknown_ids_get_a_plain_refusal_every_time(tmp_path, people_path):
+    app = make_app(tmp_path, people_path)
+    add_person(admin_client(people_path, app), "Owner", ADMIN_PIN, admin=True)
+    for n in range(12):  # never 429: unknown ids are not recorded, so they cannot fill the guard
+        assert sign_in(app, f"nobody{n}", "0000")[1].status_code == 401

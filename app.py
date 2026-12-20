@@ -831,15 +831,16 @@ def create_app(
         person_id, pin = body.get("id"), body.get("pin")
         if not isinstance(person_id, str) or not person_id:
             raise PeopleError(400, "Pick a person first.")
-        wait = guard.wait_seconds(person_id)
-        if wait:
-            raise PeopleError(429, f"Too many wrong PINs. Try again in {wait} seconds.")
-        ok = isinstance(pin, str) and bool(PIN_RE.match(pin)) and await run_in_threadpool(people.verify, person_id, pin)
-        if not ok:
-            guard.failed(person_id)
+        # Unknown ids are refused without being recorded, so the guard only ever holds real people.
+        if await run_in_threadpool(people.get, person_id) is None:
             raise PeopleError(401, "Wrong PIN.")
-        guard.succeeded(person_id)
-        person = people.get(person_id)
+        ok = await run_in_threadpool(
+            guard.try_pin, person_id,
+            lambda: isinstance(pin, str) and bool(PIN_RE.match(pin)) and people.verify(person_id, pin),
+        )
+        if not ok:
+            raise PeopleError(401, "Wrong PIN.")
+        person = await run_in_threadpool(people.get, person_id)
         if person is None:
             raise PeopleError(401, "Wrong PIN.")
         return set_session(JSONResponse({"person": person}), sessions.create(person_id))
