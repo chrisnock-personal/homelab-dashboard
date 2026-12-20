@@ -145,3 +145,12 @@ def test_a_one_off_edited_this_week_stays_on_its_weekday(store):
     chore = add(store, date(2026, 12, 23), title="Dentist")  # Wednesday next week
     store.edit(chore["id"], {"points": 2}, today=MON)
     assert [i["date"] for i in week_of(store, date(2026, 12, 23), MON)] == ["2026-12-23"]
+
+
+def test_an_edit_of_a_deleted_chore_does_not_bring_it_back(store):
+    chore = add(store, date(2026, 12, 7), title="Holiday rota", repeat="weekly")
+    store.delete(chore["id"], today=MON)
+    with pytest.raises(PeopleError) as err:
+        store.edit(chore["id"], {"points": 9}, today=date(2026, 12, 28))
+    assert err.value.status == 409
+    assert not week_of(store, date(2026, 12, 28), date(2026, 12, 28))

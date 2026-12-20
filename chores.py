@@ -150,6 +150,8 @@ class ChoreStore:
             items = self._read()
             old = self._find(items, chore_id)
             this_monday = monday_of(today)
+            if old.get("until") and date.fromisoformat(old["until"]) < this_monday:
+                raise PeopleError(409, "This chore has already ended, so it cannot be changed. Add a new one instead.")
             anchor = date.fromisoformat(old.get("anchor") or old["start"])
             if old["repeat"] == "once" and date.fromisoformat(old["start"]) < this_monday:
                 raise PeopleError(400, "A one-off chore from a past week can't be changed. Add a new one instead.")
