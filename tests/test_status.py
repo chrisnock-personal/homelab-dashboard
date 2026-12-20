@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import bookmarks as bm
 from app import create_app
 from conftest import SITE, pve_settings
+from people import PeopleStore
 
 
 @contextlib.asynccontextmanager
@@ -174,7 +175,15 @@ def app_with(path, probe, **options):
     def targets():
         view = bm.load_bookmarks(path)
         return {k for k in map(bm.status_key, [x for g in view["groups"] for x in g["links"]] + view["services"]) if k}
-    return create_app(pve_settings(), bookmarks_file=path, status_checker=bm.StatusChecker(targets, probe=probe, **options))
+    return create_app(pve_settings(), bookmarks_file=path, people_file=path.parent / "people.json",
+                      status_checker=bm.StatusChecker(targets, probe=probe, **options))
+
+
+def signed_in_admin(client, path):
+    """Adds the one admin and signs this client in (admin-only routes need it)."""
+    person = PeopleStore(path.parent / "people.json").add("Owner", "#336699", "1234", True)
+    assert client.post("/api/session", json={"id": person["id"], "pin": "1234"}).status_code == 200
+    return client
 
 
 def link(name, **more):
@@ -190,6 +199,7 @@ def test_page_loads_never_wait_for_or_cause_a_check(path):
         await asyncio.sleep(60)
 
     with TestClient(app_with(path, stuck), base_url=SITE) as client:
+        signed_in_admin(client, path)
         assert wait_for(lambda: calls)
         start = time.monotonic()
         for _ in range(30):
@@ -207,6 +217,7 @@ def test_a_saved_address_is_checked_soon_and_old_ones_are_not_checked_again(path
         return True
 
     with TestClient(app_with(path, ok), base_url=SITE) as client:
+        signed_in_admin(client, path)
         def statuses():
             return [x["status"] for x in client.get("/api/bookmarks").json()["groups"][0]["links"]]
         assert wait_for(lambda: statuses() == ["online"])

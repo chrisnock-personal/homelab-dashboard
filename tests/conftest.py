@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 import app as app_module
+from people import PeopleStore
 from app import Settings, SshError, create_app
 from fastapi.testclient import TestClient
 
@@ -101,14 +102,33 @@ def pve_routes():
     return healthy_routes()
 
 
+ADMIN_PIN = "1234"
+
+
+def admin_client(people_file, app):
+    """A client already signed in as the one admin (PIN 1234), so admin-only routes can be tested as an admin."""
+    person = PeopleStore(people_file).add("Owner", "#336699", ADMIN_PIN, True)
+    client = TestClient(app, base_url=SITE)
+    response = client.post("/api/session", json={"id": person["id"], "pin": ADMIN_PIN})
+    assert response.status_code == 200, response.text
+    return client
+
+
 @pytest.fixture
-def client_factory(pve_routes):
+def people_file(tmp_path):
+    return tmp_path / "people.json"
+
+
+@pytest.fixture
+def client_factory(pve_routes, people_file):
     def make(settings=None, ssh=None, transport=None):
-        return TestClient(create_app(
+        app = create_app(
             settings or pve_settings(),
             ssh_runner=ssh or fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
             pve_transport=transport or make_pve_transport(pve_routes),
-        ), base_url=SITE)
+            people_file=people_file,
+        )
+        return admin_client(people_file, app)
     return make
 
 
@@ -118,7 +138,8 @@ def path(tmp_path):
 
 
 @pytest.fixture
-def client(path):
-    return TestClient(create_app(
+def client(path, people_file):
+    app = create_app(
         pve_settings(), ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
-        pve_transport=make_pve_transport(healthy_routes()), bookmarks_file=path), base_url=SITE)
+        pve_transport=make_pve_transport(healthy_routes()), bookmarks_file=path, people_file=people_file)
+    return admin_client(people_file, app)
