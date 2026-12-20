@@ -165,8 +165,10 @@ class ChoreStore:
                 raise PeopleError(400, "Pick who the chore is for.")
             # The new version starts this Monday (or at the anchor if that is later). A once-chore keeps its weekday this week.
             new["id"] = secrets.token_hex(6)
-            if new["repeat"] == "once":
-                new["start"] = (this_monday + timedelta(days=anchor.weekday())).isoformat()
+            if new["repeat"] == "once" and old["repeat"] != "once":
+                new["start"] = (this_monday + timedelta(days=anchor.weekday())).isoformat()  # switched to once: keep its weekday
+            elif new["repeat"] == "once":
+                new["start"] = old["start"]  # already a one-off: keep its date, even in the future
             else:
                 new["start"] = max(this_monday, anchor).isoformat()
             new["until"] = None

@@ -145,3 +145,9 @@ def test_a_one_off_edited_this_week_stays_on_its_weekday(store):
     chore = add(store, date(2026, 12, 23), title="Dentist")  # Wednesday next week
     store.edit(chore["id"], {"points": 2}, today=MON)
     assert [i["date"] for i in week_of(store, date(2026, 12, 23), MON)] == ["2026-12-23"]
+
+
+def test_editing_a_future_one_off_keeps_its_date(store):
+    chore = add(store, date(2027, 1, 7), title="Dentist")  # a future one-off
+    store.edit(chore["id"], {"points": 2}, today=date(2026, 12, 22))
+    assert [i["date"] for i in week_of(store, date(2027, 1, 7), date(2026, 12, 22))] == ["2027-01-07"]
