@@ -47,6 +47,7 @@ from bookmarks import (
 )
 import history
 from chores import ChoreStore, monday_of, parse_day, total_by_person
+from events import EventStore, expand, month_grid, parse_month
 from people import (
     PeopleError, PeopleStore, SetupCode, SignInGuard, Sessions, PIN_RE, SESSION_DAYS,
 )
@@ -71,6 +72,7 @@ SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
 BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
 PEOPLE_FILE = BASE_DIR / "people.json"
 CHORES_FILE = BASE_DIR / "chores.json"
+EVENTS_FILE = BASE_DIR / "events.json"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 
@@ -463,6 +465,7 @@ def create_app(
     bookmarks_file: Path = BOOKMARKS_FILE,
     people_file: Path = PEOPLE_FILE,
     chores_file: Path = CHORES_FILE,
+    events_file: Path = EVENTS_FILE,
     status_checker: Optional[StatusChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -980,6 +983,63 @@ def create_app(
         name = f"homelab-chores-{datetime.now():%Y-%m-%d}.json"
         headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
         return JSONResponse({"version": 1, "chores": chores.raw()}, headers=headers)
+
+    events = EventStore(events_file)
+
+    def event_owner_or_admin(request: Request, event_id: str) -> dict[str, Any]:
+        """Members may change only events for themselves; admins any. The server checks it, not the page."""
+        person = signed_in(request)
+        if person is None:
+            raise PeopleError(401, "Sign in to change an event.")
+        if person["admin"]:
+            return person
+        if events.find(event_id)["person_id"] != person["id"]:
+            raise PeopleError(403, "Members can change only their own events.")
+        return person
+
+    @app.get("/api/calendar")
+    def get_calendar(month: Optional[str] = None):
+        """One six-week grid, Monday first. Everyone can read it; changes need a sign-in."""
+        today = date.today()
+        first = parse_month(month, today)
+        grid_start, grid_end = month_grid(first)
+        stored = events.in_range(grid_start, grid_end)
+        return {"month": first.strftime("%Y-%m"), "today": today.isoformat(), "grid_start": grid_start.isoformat(),
+                "days": expand(stored, grid_start, grid_end), "people": people.list()}
+
+    @app.post("/api/calendar/events")
+    async def add_event(request: Request):
+        person = signed_in(request)
+        if person is None:
+            raise PeopleError(401, "Sign in to add an event.")
+        body = await read_json(request, 4096)
+        if not person["admin"] and body.get("person_id") != person["id"]:
+            raise PeopleError(403, "Members can add events only for themselves.")
+        known_person(body.get("person_id"))
+        return {"event": await run_in_threadpool(events.add, body, person["id"])}
+
+    @app.patch("/api/calendar/events/{event_id}")
+    async def edit_event(event_id: str, request: Request):
+        person = event_owner_or_admin(request, event_id)
+        body = await read_json(request, 4096)
+        if not person["admin"] and "person_id" in body and body["person_id"] != person["id"]:
+            raise PeopleError(403, "Members can give events only to themselves.")
+        if "person_id" in body:
+            known_person(body["person_id"])
+        return {"event": await run_in_threadpool(events.edit, event_id, body)}
+
+    @app.delete("/api/calendar/events/{event_id}")
+    def remove_event(event_id: str, request: Request):
+        event_owner_or_admin(request, event_id)
+        events.delete(event_id)
+        return {"ok": True}
+
+    @app.get("/api/calendar/backup")
+    def download_events(request: Request):
+        require_admin(request)
+        name = f"homelab-calendar-{datetime.now():%Y-%m-%d}.json"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+        return JSONResponse({"version": 1, "events": events.raw()}, headers=headers)
 
     @app.get("/api/smarthome")
     async def get_smarthome():
