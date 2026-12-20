@@ -41,6 +41,7 @@ BUILTIN_ICONS = (
     "games", "home", "music", "play", "tv", "film", "book", "download", "library", "pulse",
     "phone", "server", "router", "terminal", "dashboard", "homelab",
 )
+DISPLAYS = ("comfortable", "compact")
 BACKINGS = ("light", "dark", "fill")
 ICON_FILE_RE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|webp)")
 ICON_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
@@ -147,6 +148,9 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
     if not isinstance(hosts, dict) or not all(isinstance(v, str) and v.strip() for v in hosts.values()):
         raise _mistake('"hosts"', "it must be a { } object of names and addresses")
     hosts = {name: address.strip() for name, address in hosts.items()}
+    display = data.get("display", "comfortable")
+    if display not in DISPLAYS:
+        raise _mistake('"display"', f'it must be one of {", ".join(DISPLAYS)}')
 
     groups = []
     for number, raw_group in enumerate(_objects(data, "groups", "the top level"), 1):
@@ -175,7 +179,10 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
                     "check": _check_flag(raw, where),
                 }
             )
-        groups.append({"name": group_name, "links": links})
+        shown = raw_group.get("shown", True)
+        if not isinstance(shown, bool):
+            raise _mistake(f'group "{group_name[:60]}"', '"shown" must be true or false')
+        groups.append({"name": group_name, "shown": shown, "links": links})
 
     services = []
     for number, raw in enumerate(_objects(data, "services", "the top level", required=False), 1):
@@ -189,7 +196,7 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
                 "check": _check_flag(raw, where),
             }
         )
-    return {"groups": groups, "services": services}
+    return {"display": display, "groups": groups, "services": services}
 
 
 def _read(path: Path) -> Optional[bytes]:

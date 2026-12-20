@@ -30,7 +30,8 @@ def test_host_names_are_filled_in_for_links_and_services(path, client):
     path.write_text(json.dumps(data))
     reply = client.get("/api/bookmarks")
     assert reply.status_code == 200 and reply.json() == {
-        "groups": [{"name": "Media", "links": [
+        "display": "comfortable",
+        "groups": [{"name": "Media", "shown": True, "links": [
             {"name": "Player", "note": "Films", "url": "http://192.0.2.20:32400/web", "mark": "Pl",
              "icon": None, "icon_dark": None, "backing": None, "status": "unchecked"}]}],
         "services": [{"name": "Speech", "note": "Text", "address": "192.0.2.20:8090", "status": "unchecked"}]}
@@ -149,3 +150,47 @@ def test_real_bookmarks_are_ignored_by_git():
 def test_service_listens_on_this_machine_only():
     unit = (ROOT / "homelab-dashboard.service").read_text()
     assert "--host 127.0.0.1" in unit and "0.0.0.0" not in unit
+
+
+# ---------- display setting and hidden groups ----------
+
+def test_display_is_comfortable_unless_the_file_says_compact(path, client):
+    path.write_text(json.dumps(one_link()))
+    assert client.get("/api/bookmarks").json()["display"] == "comfortable"
+    path.write_text(json.dumps({**one_link(), "display": "compact"}))
+    assert client.get("/api/bookmarks").json()["display"] == "compact"
+
+
+def test_a_group_can_be_hidden_and_keeps_its_links(path, client):
+    data = one_link()
+    data["groups"][0]["shown"] = False
+    path.write_text(json.dumps(data))
+    view = client.get("/api/bookmarks").json()
+    assert view["groups"][0]["shown"] is False
+    assert [link["name"] for link in view["groups"][0]["links"]] == ["Player"]
+
+
+@pytest.mark.parametrize("data", [
+    {**one_link(), "display": "large"},
+    {**one_link(), "display": True},
+])
+def test_an_unknown_display_is_an_error_naming_the_setting(path, data):
+    assert '"display"' in error_for(path, data)
+
+
+@pytest.mark.parametrize("shown", ["no", 0, None])
+def test_shown_must_be_true_or_false(path, shown):
+    data = one_link()
+    data["groups"][0]["shown"] = shown
+    assert '"shown"' in error_for(path, data)
+
+
+def test_display_and_shown_are_saved_as_written(path, client):
+    path.write_text(json.dumps(one_link()))
+    data = json.loads(path.read_text())
+    data.update(display="compact")
+    data["groups"][0]["shown"] = False
+    path.write_text(json.dumps(data))
+    saved = json.loads(path.read_text())
+    assert saved["display"] == "compact" and saved["groups"][0]["shown"] is False
+
