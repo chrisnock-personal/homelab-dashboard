@@ -29,7 +29,7 @@ header.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-it
 .brand{display:flex;align-items:center;gap:10px}
 .brand h1{font-size:19px}
 nav.tabs{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--border);border-radius:11px}
-nav.tabs a{padding:6px 18px;border-radius:8px;color:var(--text2);font-weight:600;text-align:center}
+nav.tabs a{padding:6px 14px;border-radius:8px;color:var(--text2);font-weight:600;text-align:center}
 nav.tabs a:hover{text-decoration:none;color:var(--text)}
 nav.tabs a[aria-current=page]{background:var(--accent);color:var(--on)}
 nav.sections{display:flex;gap:4px;flex-wrap:wrap;flex-basis:100%;order:5;align-items:center;margin:-4px 0;border-top:1px solid var(--border);padding-top:8px}
@@ -254,7 +254,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   section.block{scroll-margin-top:12px}
   .brand{flex:1}
   nav.tabs{order:3;width:100%}
-  nav.tabs a{flex:1;padding:9px}
+  nav.tabs a{flex:1;min-width:0;padding:9px 4px;font-size:.92em}
   nav.sections{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;margin:0}
   main{padding:16px 12px 40px;gap:22px}
   .tools{margin-left:0;width:100%;order:4}
@@ -304,6 +304,10 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .keypad button { font-size: 1.25rem; padding: .7rem 0; }
 .keypad .blank { visibility: hidden; }
+.family-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .6rem; margin: .8rem 0; }
+.family-name { display: flex; align-items: center; gap: .5rem; }
+.family-row { align-items: center; }
+.fam-title { flex: 1; min-width: 10rem; }
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
 </style>
 </head>
@@ -331,7 +335,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
@@ -382,6 +386,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 
 <main id="home-view" data-view="home" hidden></main>
 
+<main id="family-view" data-view="family" hidden></main>
 <main id="settings-view" data-view="settings" hidden></main>
 
 <dialog id="form-dialog" aria-labelledby="form-title"></dialog>
@@ -1554,6 +1559,108 @@ async function removePerson(p) {
   } catch (err) { toast(err.message, "err"); }
 }
 
+/* ---------- Family tab: chores for the week. The server checks who may tick, add and edit; the page only hides what is not allowed. ---------- */
+let family = null, familyError = null, familyWeek = null, familyFilter = "all", familySaving = false;
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function shiftWeek(week, weeks) {
+  const d = new Date(week + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + 7 * weeks);
+  return d.toISOString().slice(0, 10);
+}
+function weekLabel(week) {
+  const a = new Date(week + "T00:00:00Z"), b = new Date(week + "T00:00:00Z"); b.setUTCDate(b.getUTCDate() + 6);
+  const fmt = d => d.toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+  return `${fmt(a)} to ${fmt(b)}`;
+}
+async function loadFamily(week) {
+  try {
+    family = await getJson(week ? `/api/chores?week=${week}` : "/api/chores");
+    familyWeek = family.week;
+    familyError = null;
+  } catch (err) { familyError = err; }
+  renderFamily();
+}
+function personName(id) { const p = family && family.people.find(x => x.id === id); return p ? p.name : "Former member"; }
+function initialOf(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
+function avatarFor(id) {
+  const p = family && family.people.find(x => x.id === id);
+  return h("span", { class: "avatar", style: `background:${p ? p.colour : "#6b7280"}`, "aria-hidden": "true" }, initialOf(p ? p.name : "?"));
+}
+function canTick(item) {
+  if (!session.person) return false;
+  if (!item.editable_today) return false;
+  return isAdmin() || session.person.id === item.person_id;
+}
+async function toggleChore(item, on) {
+  if (familySaving) return;
+  familySaving = true;
+  try {
+    const url = `/api/chores/${item.chore_id}/done?date=${item.date}`;
+    await getJson(url, on ? { method: "POST" } : { method: "DELETE" });
+    toast(on ? `${item.title} done` : `${item.title} undone`);
+  } catch (err) { toast(err.message, "err"); }
+  familySaving = false;
+  loadFamily(familyWeek);
+}
+function renderFamily() {
+  const view = $("family-view");
+  if (familyError && !family) { clear(view, conflictOrError(familyError)); return; }
+  if (!family) { clear(view, h("div", { class: "empty" }, "Loading the week…")); return; }
+  const people = family.people, shown = familyFilter === "all" ? family.items : family.items.filter(i => i.person_id === familyFilter);
+  const head = h("section", { class: "block" }, settingsHead("Family", [
+    h("button", { type: "button", onclick: () => loadFamily(shiftWeek(familyWeek, -1)) }, "← Previous week"),
+    h("button", { type: "button", onclick: () => loadFamily() , disabled: family.is_current_week }, "This week"),
+    h("button", { type: "button", onclick: () => loadFamily(shiftWeek(familyWeek, 1)) }, "Next week →"),
+    isAdmin() ? button("Add chore", null, () => openChoreForm(), "primary", "add-chore") : null]),
+    h("p", { class: "sm", "aria-live": "polite" }, `${weekLabel(familyWeek)}${family.is_current_week ? " (this week)" : ""}. Changes to a chore apply from this week onwards; past weeks stay as they were. Ticks can be made only on the day a chore is due.`),
+    h("label", {}, "Show ", h("select", { onchange: (e) => { familyFilter = e.target.value; renderFamily(); } },
+      h("option", { value: "all", selected: familyFilter === "all" }, "Everyone"),
+      people.map(p => h("option", { value: p.id, selected: familyFilter === p.id }, p.name)))));
+  const cards = h("div", { class: "family-cards" }, people.map(p => {
+    const t = family.totals[p.id] || { due: 0, done: 0, points: 0, points_due: 0 };
+    const pct = t.due ? Math.round(100 * t.done / t.due) : 0;
+    return h("div", { class: "card family-card" },
+      h("div", { class: "family-name" }, h("span", { class: "avatar", style: `background:${p.colour}`, "aria-hidden": "true" }, initialOf(p.name)), h("b", {}, p.name), p.admin ? h("span", { class: "tag" }, "Admin") : null),
+      h("p", { class: "sm" }, `${t.done} of ${t.due} done · ${t.points} of ${t.points_due} points`),
+      h("div", { class: "bar", role: "progressbar", "aria-label": `${p.name} chores done`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+        h("i", { style: `width:${pct}%` })));
+  }));
+  const rows = shown.length ? h("div", { class: "card" }, shown.map(item => {
+    const who = personName(item.person_id), done = item.done;
+    const check = h("input", { type: "checkbox", checked: !!done, disabled: !canTick(item), "aria-label": `${item.title} on ${DAY_NAMES[(new Date(item.date + "T00:00:00Z").getUTCDay() + 6) % 7]} for ${who}`,
+      onchange: (e) => toggleChore(item, e.target.checked) });
+    return h("div", { class: "srow family-row" }, check, avatarFor(item.person_id),
+      h("span", { class: "fam-title" }, h("b", {}, item.title), " ", h("span", { class: "sm" }, `${who} · ${item.points} pts${item.due ? " · " + item.due : ""}`)),
+      h("span", { class: "sm" }, done ? `Done by ${personName(done.by)}` : item.editable_today ? "Due today" : ""),
+      isAdmin() ? h("span", { class: "acts" },
+        button("Edit", `Edit ${item.title} for ${who}`, () => openChoreForm(item)),
+        button("Delete", `Delete ${item.title} for ${who}`, () => openConfirm(`Delete "${item.title}"?`, "It is removed from this week onwards. Past weeks keep it.", "Delete", "btn-stop",
+          () => deleteChore(item.chore_id)), "btn-stop")) : null);
+  })) : h("div", { class: "empty" }, "No chores due this week.");
+  const backup = isAdmin() ? h("p", {}, h("a", { class: "button", href: "/api/chores/backup", download: "" }, "Download chores backup")) : null;
+  clear(view, head, cards, rows, backup);
+}
+async function deleteChore(id) {
+  try { await getJson(`/api/chores/${id}`, sendJson("DELETE", {})); toast("Chore removed from this week onwards"); }
+  catch (err) { toast(err.message, "err"); }
+  loadFamily(familyWeek);
+}
+function openChoreForm(item) {
+  const adding = !item;
+  const title = field("Title", item ? item.title : "", { required: true, maxlength: 60 });
+  const who = h("select", { "aria-label": "For" }, family.people.map(p => h("option", { value: p.id, selected: item ? p.id === item.person_id : false }, p.name)));
+  const points = field("Points", item ? String(item.points) : "1", { required: true, inputmode: "numeric", pattern: "[0-9]{1,3}" });
+  const due = field("Due tag (optional)", item && item.due ? item.due : "", { maxlength: 20, placeholder: "by Tue" });
+  const repeat = h("select", { "aria-label": "Repeat" }, ["once", "daily", "weekly"].map(r => h("option", { value: r, selected: item ? r === item.repeat : r === "once" }, r)));
+  const rows = [title.row, h("label", {}, "For ", who), points.row, due.row, h("label", {}, "Repeat ", repeat),
+    h("p", { class: "sm" }, "Points are only points. An edit changes this week onwards.")];
+  openForm(adding ? "Add chore" : `Edit ${item.title}`, rows, async () => {
+    const body = { title: title.input.value, person_id: who.value, points: Number(points.input.value), due: due.input.value, repeat: repeat.value };
+    if (adding) await getJson("/api/chores", sendJson("POST", body));
+    else await getJson(`/api/chores/${item.chore_id}`, sendJson("PATCH", body));
+    await loadFamily(familyWeek);
+  });
+}
+
 /* Forms. Text goes in as typed; the server checks it, and its message is shown in the form. */
 function closeForm() { if ($("form-dialog").open) $("form-dialog").close(); }
 function field(label, value, options = {}, help) {
@@ -2002,17 +2109,18 @@ function linkedSection() {
   return el && $("top").contains(el) ? el : null;
 }
 function showView() {
-  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : "bookmarks";
+  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
-  for (const name of ["metrics", "bookmarks", "home", "settings"]) {
+  for (const name of ["metrics", "bookmarks", "home", "family", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
   if (next === "home") { renderSmartHome(); loadSmartHome(); }
   if (next === "settings") { renderSettings(); loadSettings(); }
+  if (next === "family") { renderFamily(); loadFamily(); }
   // The browser could not scroll to a section that was still hidden, so do it now.
   if (linkedSection()) linkedSection().scrollIntoView(); else scrollTo(0, 0);
 }

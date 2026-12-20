@@ -176,7 +176,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -730,7 +730,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -741,7 +741,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -896,6 +896,39 @@ def memory_gap(page, name):
         const label = stat.firstElementChild.getBoundingClientRect(), value = stat.lastElementChild.getBoundingClientRect();
         return {gap: value.left - label.right, sameLine: Math.abs(value.top - label.top) < 4};
     }""", name)
+
+
+def family_checks(browser, url):
+    """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    week = "2026-12-14"
+    chores = {
+        "week": week, "today": week, "is_current_week": True,
+        "people": [{"id": "p1", "name": "Sam", "colour": "#cc6633", "admin": True},
+                   {"id": "p2", "name": "Mia", "colour": "#3366cc", "admin": False}],
+        "items": [
+            {"chore_id": "c1", "title": "Bins", "person_id": "p1", "points": 3, "due": "by 8pm", "repeat": "weekly",
+             "date": week, "done": {"by": "p1", "at": "2026-12-14T18:00:00+00:00"}, "editable_today": True},
+            {"chore_id": "c2", "title": "Homework", "person_id": "p2", "points": 5, "due": None, "repeat": "daily",
+             "date": week, "done": None, "editable_today": True},
+        ],
+        "totals": {"p1": {"due": 1, "done": 1, "points": 3, "points_due": 3},
+                   "p2": {"due": 1, "done": 0, "points": 0, "points_due": 5}},
+    }
+    install_routes(page, overrides={"/api/chores": chores})
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.click("#tab-family")
+    page.wait_for_selector("#family-view .family-cards")
+    cards = page.locator("#family-view .family-card")
+    check("family: one card per person", cards.count() == 2)
+    check("family: card shows done count", "1 of 1 done" in cards.nth(0).inner_text())
+    boxes = page.locator("#family-view .family-row input[type=checkbox]")
+    check("family: signed-out ticks are disabled", boxes.count() == 2 and all(boxes.nth(i).is_disabled() for i in range(boxes.count())))
+    check("family: visitor sees no Add chore button", page.locator("#family-view button", has_text="Add chore").count() == 0)
+    check("family: week switcher present", page.locator("#family-view button", has_text="Next week").count() == 1)
+    check("family: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
 
 
 def signin_checks(browser, url):
@@ -1275,6 +1308,7 @@ def main():
         smarthome_checks(browser, url)
         settings_checks(browser, url)
         signin_checks(browser, url)
+        family_checks(browser, url)
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]
