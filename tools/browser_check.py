@@ -60,12 +60,13 @@ def serve_static():
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/index.html"
 
 
-def install_routes(page, overrides=None, actions=None):
+def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
+        "/api/smarthome": {"configured": False},
     }
     replies.update(overrides)
 
@@ -78,8 +79,13 @@ def install_routes(page, overrides=None, actions=None):
         if "/logs" in path:
             return route.fulfill(json={"host": "x", "container": "x", "tail": 150, "logs": S.LOGS})
         if request.method == "POST":
+            body = request.post_data_json if request.post_data else None
             if actions is not None:
-                actions.append((request.method, path))
+                actions.append((request.method, path, body))
+            if path.startswith("/api/smarthome/"):
+                if action_delay:
+                    time.sleep(action_delay)
+                return route.fulfill(json=S.smart_action(path.rsplit("/", 1)[1], body or {}))
             return route.fulfill(json={"ok": True})
         value = replies.get(path)
         if isinstance(value, tuple):
@@ -156,7 +162,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -570,6 +576,166 @@ def settings_checks(browser, web_url):
     site.stop()
 
 
+SMART_REPLY = {"configured": True, "home": S.SMART_HOME, "error": None}
+
+
+def smarthome_checks(browser, url):
+    home_url = url + "#home"
+
+    # H1. The tab appears only when Home Assistant is configured, and in the right place
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": {"configured": False}})
+    page.goto(url)
+    page.wait_for_selector("a.tile")
+    check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"])
+    page.goto(home_url)
+    page.wait_for_selector("#home-view .blank")
+    check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+    page.goto(url)
+    page.wait_for_selector("#tab-home:visible")
+    check("Smart home comes after Metrics and before Settings",
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Settings"])
+    for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
+        page.goto(url + tail)
+        page.wait_for_selector(f"{view} *")
+        check(f"/{tail} opens the right tab", page.is_visible(view) and page.get_attribute("#tab-" + ("home" if tail == "#home" else "metrics" if tail == "#metrics" else "bookmarks"), "aria-current") == "page"
+              and page.locator("nav.tabs [aria-current]").count() == 1)
+    ctx.close()
+
+    # H2. Summary and rooms
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Lounge"]')
+    check("five summary cards", page.locator(".glance .box").count() == 5)
+    glance = page.inner_text(".glance")
+    check("needs a look counts what does not answer and names the room",
+          "3 things" in glance and "TV (Lounge)" in glance and "Lights (Hallway)" in glance, glance[:200])
+    check("who is home, the alarm and the weather", "Alex" in glance and "Off" in glance and "5.7°" in glance and "Partly cloudy" in glance and "99.2 Mbit/s" in glance, glance[:240])
+    check("every room is shown", page.locator("[data-room]").count() == 6)
+    check("room temperature", "15°" in page.inner_text('[data-room="Lounge"] h3') and "°C" not in page.inner_text('[data-room="Lounge"] h3'))
+    check("room humidity is shown", "Humidity" in page.inner_text('[data-room="Lounge"]') and "48%" in page.inner_text('[data-room="Lounge"]'))
+    check("a room without humidity shows no empty line", "Humidity" not in page.inner_text('[data-room="Guest room"]'))
+    check("unavailable reads Not responding, with no switch",
+          "Not responding" in page.inner_text('[data-room="Hallway"]') and page.locator('[data-room="Hallway"] [data-sm-key="switch:hall-lights"]').count() == 0)
+    check("a media player that does not answer has no play button, in red",
+          "Not responding" in page.inner_text('[data-room="Lounge"]')
+          and page.locator('[data-room="Lounge"] [data-sm-key="play:lounge-tv"]').count() == 0
+          and page.locator('[data-room="Lounge"] b.bad').count() >= 1)
+    check("a scene that was never used can still be pressed", page.is_enabled('[data-sm-key="scene:hall-scene-night"]'))
+    check("listed sensors are shown, not dropped", "CO2" in page.inner_text('[data-room="Lounge"]')
+          and "Motion" in page.inner_text('[data-room="Hallway"]'))
+    check("heating shows its target and what it is doing", "set 18.5°, idle" in page.inner_text('[data-room="Bedroom"]')
+          and "set 19.4°, heating" in page.inner_text('[data-room="Hallway"]'))
+    check("unknown volume shows no percentage", "Unknown" in page.inner_text('[data-room="Kitchen"]')
+          and "%" not in page.inner_text('[data-room="Kitchen"]'))
+    check("the alarm has no control", page.locator('[data-sm-key*="alarm"]').count() == 0)
+    page.fill("#smarthome-search", "Office")
+    page.wait_for_timeout(100)
+    check("search keeps only matching rooms", page.locator("[data-room]").all_inner_texts() and page.locator("[data-room]").count() == 1
+          and page.locator("[data-room]").first.get_attribute("data-room") == "Office")
+    page.fill("#smarthome-search", "")
+    page.wait_for_timeout(100)
+    check("clearing the search brings every room back", page.locator("[data-room]").count() == 6)
+    check("whole house column", "Using now" in page.inner_text("#home-view") and page.locator("a.ha-link").count() == 1)
+    check("smart home: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # H2b. Nobody's location is known: one clear answer, not "Unknown" and "Everyone is out"
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    unknown_people = {**S.SMART_HOME, "people": [S._reading("alex", "Alex", "unknown"), S._reading("sam", "Sam", "unknown")]}
+    install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": unknown_people, "error": None}})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Lounge"]')
+    home_card = page.locator(".glance .box").nth(1).inner_text()
+    check("an unknown location does not also say everyone is out",
+          "Unknown" in home_card and "Everyone is out" not in home_card and "Location unknown" in home_card, home_card)
+    check("unknown people: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # H3. Controls: one action, the reported state, quick presses, no double press
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    actions = []
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY}, actions=actions)
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Lounge"]')
+    page.click('[data-sm-key="switch:lounge-lamp"]')
+    page.wait_for_function("document.querySelector('[data-sm-key=\"switch:lounge-lamp\"]')?.getAttribute('aria-checked') === 'false'")
+    check("a lamp switch sends off and then shows what Home Assistant reports",
+          [a[1:] for a in actions] == [("/api/smarthome/lounge-lamp", {"action": "off"})], str(actions))
+    actions.clear()
+    page.click('[data-sm-key="scene:hall-scene-bright"]')
+    page.wait_for_timeout(150)
+    check("a scene sends activate", [a[1:] for a in actions] == [("/api/smarthome/hall-scene-bright", {"action": "activate"})], str(actions))
+    actions.clear()
+    page.click('[data-sm-key="mode:lounge-air-con:cool"]')
+    page.wait_for_timeout(150)
+    check("air con mode sends set_mode with the chosen mode",
+          [a[1:] for a in actions] == [("/api/smarthome/lounge-air-con", {"action": "set_mode", "value": "cool"})], str(actions))
+    actions.clear()
+    for _ in range(3):
+        page.click('[data-sm-key="warmer:hall-heating"]')
+    page.wait_for_timeout(900)
+    check("three quick + presses send one final temperature",
+          [a[2] for a in actions] == [{"action": "set_temperature", "value": 21.0}], str(actions))
+    actions.clear()
+    page.evaluate("""() => { const b = document.querySelector('[data-sm-key="switch:lounge-lamp"]'); b.click(); b.click(); }""")
+    page.wait_for_timeout(250)
+    check("a control cannot be pressed twice while an action runs", len([a for a in actions if a[1] == "/api/smarthome/lounge-lamp"]) == 1, str(actions))
+    check("controls: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # H3b. A temperature press made while a mode press runs is sent afterwards, not lost
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    actions = []
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY}, actions=actions, action_delay=0.8)
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Hallway"]')
+    page.click('[data-sm-key="warmer:hall-heating"]')
+    page.click('[data-sm-key="mode:hall-heating:off"]')
+    page.wait_for_timeout(2500)
+    check("a temperature press waits for a running mode press instead of being lost",
+          [a[2] for a in actions] == [{"action": "set_mode", "value": "off"}, {"action": "set_temperature", "value": 20.0}], str(actions))
+    check("quick presses: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # H4. Both themes and phone width
+    for theme in ("dark", "light"):
+        for size, width, height in (("", 1280, 900), ("-phone", 390, 844)):
+            ctx, page, errors = new_page(browser, width, height, theme=theme)
+            install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+            page.goto(home_url)
+            page.wait_for_selector('[data-room="Lounge"]')
+            name = f"smart-home{size}-{theme}"
+            check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+            ctx.close()
+
+    # H5. Failure states say which, turn controls off, and leave Metrics working
+    for kind, message, words in (
+        ("refused", "Home Assistant refused the token. Make a new one and put it in HA_TOKEN", "refused the token"),
+        ("settings", "HA_URL is not a valid web address. Check the address and port in .env", "mistake in the settings"),
+        ("config", 'smarthome.json item 1 "name" must be text', "file has a mistake"),
+        ("unreachable", "Home Assistant is unreachable", "cannot be reached"),
+    ):
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": None, "error": {"kind": kind, "message": message}}})
+        page.goto(home_url)
+        page.wait_for_selector("#home-view .notice")
+        check(f"{kind}: says what is wrong and shows no controls",
+              words in page.inner_text("#home-view") and page.locator("[data-sm-key]").count() == 0, page.inner_text("#home-view")[:160])
+        page.click("#tab-metrics")
+        page.wait_for_selector("#top:visible")
+        check(f"{kind}: the Metrics tab still works", page.is_visible("#top"))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -640,7 +806,7 @@ def main():
         page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
         page.click("#confirm-ok")
         page.wait_for_timeout(300)
-        check("confirmed reboot sends one POST to the VM path", any(m == "POST" and p.endswith("/api/vms/110/reboot") for m, p in actions), str(actions))
+        check("confirmed reboot sends one POST to the VM path", any(a[0] == "POST" and a[1].endswith("/api/vms/110/reboot") for a in actions), str(actions))
         ctx.close()
 
         # 6. Logs viewer: pause and line count
@@ -745,6 +911,7 @@ def main():
         ctx.close()
 
         bookmarks_checks(browser, url)
+        smarthome_checks(browser, url)
         settings_checks(browser, url)
         browser.close()
     srv.shutdown()
