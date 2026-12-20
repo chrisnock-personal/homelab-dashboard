@@ -119,6 +119,21 @@ table.tbl{width:100%;border-collapse:collapse}
 .export-menu button{text-align:left;background:none;border:0;color:var(--text);font:inherit;font-size:13.5px;padding:9px 11px;border-radius:7px;cursor:pointer;white-space:nowrap}
 .export-menu button:hover,.export-menu button:focus-visible{background:var(--surface);outline:none}
 .export-menu button:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.card.clickable{cursor:pointer}
+.card.clickable:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.seg button{background:var(--bg);border:0;color:var(--text);font:inherit;font-size:13.5px;padding:6px 11px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on)}
+.history-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;overflow:auto;min-height:0}
+.hchart{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px;margin:0;min-width:0}
+.hchart figcaption{font-size:14px;margin-bottom:6px}
+.hstats{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--text2);margin-bottom:6px}
+.hchart svg{width:100%;height:auto;display:block}
+.hgrid{stroke:var(--border);stroke-width:1}
+.htick{fill:var(--muted);font-size:11px}
+.hline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+.hdot{fill:var(--accent)}
+.hgap{height:180px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13.5px;border:1px dashed var(--border);border-radius:8px}
 #logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:62vh}
 #toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(100vw - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
 #toast.show{opacity:1;transform:none}
@@ -272,6 +287,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   table.tbl td.actions-cell button{flex:1 1 auto;margin-left:0}
   .drawer{width:100vw}
   .logs-export{position:static}
+  .history-body{grid-template-columns:1fr}
   .export-menu{position:fixed;left:12px;right:12px;bottom:12px;top:auto;min-width:0}
   .modal-backdrop{align-items:flex-end;padding:0}
   .modal{border-radius:14px 14px 0 0;max-width:none}
@@ -393,6 +409,25 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
       </div>
     </div>
     <pre id="logs-output">Loading logs…</pre>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="history-modal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="logs-head">
+      <div><h3 id="history-title">History</h3><div class="sm" id="history-sub"></div></div>
+      <div class="logs-controls">
+        <div class="seg" role="group" aria-label="Time range" id="history-range">
+          <button type="button" data-range="hour" aria-pressed="true">1 h</button>
+          <button type="button" data-range="day" aria-pressed="false">24 h</button>
+          <button type="button" data-range="week" aria-pressed="false">7 d</button>
+        </div>
+        <button type="button" id="history-pause">Pause</button>
+        <button type="button" id="history-csv">Download CSV</button>
+        <button type="button" id="history-close">Close</button>
+      </div>
+    </div>
+    <div id="history-body" class="history-body"></div>
   </div>
 </div>
 
@@ -573,8 +608,9 @@ function renderKpis() {
   const vms = store.vms && store.vms.data || [];
   const cts = Object.values(store.hosts).flatMap(r => r.containers || []);
   const cards = [];
-  const kpi = (label, value, sub, p, entry, extraClass) => {
-    cards.push(h("div", { class: `card kpi ${entry && entry.error ? "old" : ""}` },
+  const kpi = (label, value, sub, p, entry, extraClass, openable) => {
+    const open = openable ? { class: `card kpi clickable ${entry && entry.error ? "old" : ""}`, tabindex: "0", "aria-label": `${label}: open history`, onclick: (e) => openHistory("host", null, e.currentTarget), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("host", null, e.currentTarget); } } } : { class: `card kpi ${entry && entry.error ? "old" : ""}` };
+    cards.push(h("div", open,
       h("div", { class: "lab row" }, h("span", {}, label), staleTag(entry)),
       h("div", { class: "big" }, value),
       h("div", { class: "sm" }, sub),
@@ -582,9 +618,9 @@ function renderKpis() {
   };
   if (host) {
     const memP = pct(host.mem_used, host.mem_total), diskP = pct(host.disk_used, host.disk_total);
-    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), hostE);
-    kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, hostE);
-    kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, hostE);
+    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), hostE, "", true);
+    kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, hostE, "", true);
+    kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, hostE, "", true);
   } else {
     kpi("Host CPU", "—", hostE && hostE.error ? hostE.error : "loading", null, hostE);
     kpi("Host memory", "—", "loading", null, hostE);
@@ -695,7 +731,9 @@ function renderVms() {
     const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm" }, `old, read ${ageMin} min ago`) : null;
     const cpuP = Math.min(100, Math.round(vm.cpu || 0));
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
-    return h("div", { class: "card vm" },
+    return h("div", { class: "card vm clickable", tabindex: "0", "aria-label": `${vm.name}: open history`,
+        onclick: (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); },
+        onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
       h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
@@ -705,6 +743,166 @@ function renderVms() {
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null));
   }));
 }
+
+/* ---------- over-time charts: Proxmox's saved history, one shared pop-up ---------- */
+const HISTORY_REFRESH_MS = 5000;
+const RANGE_WORDS = { hour: "1 hour", day: "24 hours", week: "7 days" };
+let historyTarget = null, historyWindow = "hour", historyPaused = false, historyTimer = null, historyData = null, historyOpener = null;
+function openHistory(kind, vm, opener) {
+  historyTarget = kind === "host" ? { kind: "host", title: "Host history" } : { kind: "vm", vmid: vm.vmid, title: `History: ${vm.name}` };
+  historyOpener = opener || null;
+  historyPaused = false;
+  historyData = null;
+  $("history-pause").textContent = "Pause";
+  $("history-title").textContent = historyTarget.title;
+  $("history-sub").textContent = "Loading…";
+  clear($("history-body"));
+  markRange();
+  $("history-modal").hidden = false;
+  $("history-close").focus();
+  fetchHistory();
+  startHistoryTimer();
+}
+function closeHistory() {
+  stopHistoryTimer();
+  $("history-modal").hidden = true;
+  const back = historyOpener;
+  historyTarget = null;
+  historyData = null;
+  historyOpener = null;
+  if (back && back.isConnected) back.focus();
+}
+function markRange() {
+  for (const b of document.querySelectorAll("#history-range button")) b.setAttribute("aria-pressed", String(b.dataset.range === historyWindow));
+}
+function setHistoryRange(range) {
+  historyWindow = range;
+  markRange();
+  fetchHistory();
+}
+function startHistoryTimer() {
+  stopHistoryTimer();
+  historyTimer = setInterval(() => { if (!historyPaused && !document.hidden) fetchHistory(); }, HISTORY_REFRESH_MS);
+}
+function stopHistoryTimer() { clearInterval(historyTimer); historyTimer = null; }
+function toggleHistoryPause() {
+  historyPaused = !historyPaused;
+  $("history-pause").textContent = historyPaused ? "Resume" : "Pause";
+  if (historyPaused) stopHistoryTimer(); else { fetchHistory(); startHistoryTimer(); }
+  renderHistoryHead();
+}
+function historyUrl() {
+  const q = `?range=${encodeURIComponent(historyWindow)}`;
+  return historyTarget.kind === "host" ? `/api/history/host${q}` : `/api/history/vms/${encodeURIComponent(historyTarget.vmid)}${q}`;
+}
+async function fetchHistory() {
+  if (!historyTarget) return;
+  const target = historyTarget, window_ = historyWindow;
+  try {
+    const data = await getJson(historyUrl());
+    if (historyTarget !== target || historyWindow !== window_) return;
+    historyData = data;
+    renderHistory();
+  } catch (err) {
+    if (historyTarget !== target) return;
+    clear($("history-body"), h("div", { class: "notice err", role: "alert" }, `Could not read the history: ${err.message}`));
+    $("history-sub").textContent = "";
+  }
+}
+function renderHistoryHead() {
+  const d = historyData;
+  const name = d ? d.name : (historyTarget && historyTarget.kind === "vm" ? "VM" : "Host");
+  const state = historyPaused ? "paused" : `live every ${HISTORY_REFRESH_MS / 1000} s`;
+  $("history-sub").textContent = `${name} · last ${RANGE_WORDS[historyWindow]} · ${state} · times in UTC`;
+}
+function fmtVal(v, unit) { return v === null || v === undefined ? "no data" : `${v} ${unit}`; }
+function renderHistory() {
+  const d = historyData;
+  renderHistoryHead();
+  const notes = [];
+  if (d.subject === "vm" && d.status !== "running") notes.push(h("div", { class: "notice" }, `${d.name} is ${d.status}, so there is no data for the chart while it is off.`));
+  const charts = d.metrics.map(m => chartCard(m));
+  clear($("history-body"), notes, charts);
+}
+function chartCard(m) {
+  const now = m.current_source === "live" ? "now" : (m.current_source === "saved" ? "latest saved" : "now");
+  return h("figure", { class: "hchart" },
+    h("figcaption", {}, h("b", {}, m.label), h("span", { class: "sm" }, ` (${m.unit})`)),
+    h("div", { class: "hstats" },
+      h("span", {}, `${now} `, h("b", {}, fmtVal(m.current, m.unit))),
+      h("span", {}, "average ", h("b", {}, fmtVal(m.average, m.unit))),
+      h("span", {}, "peak ", h("b", {}, fmtVal(m.peak, m.unit)))),
+    chartSvg(m),
+    h("div", { class: "sm" }, `${m.label}: ${now} ${fmtVal(m.current, m.unit)}, average ${fmtVal(m.average, m.unit)}, peak ${fmtVal(m.peak, m.unit)}, over the last ${RANGE_WORDS[historyWindow]}.`));
+}
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function chartSvg(m) {
+  const pts = m.points.filter(p => p.t !== undefined);
+  const known = pts.filter(p => p.v !== null);
+  if (!known.length) return h("div", { class: "hgap" }, "no data");
+  const W = 600, H = 180, L = 46, R = 10, T = 10, B = 24;
+  const tMin = pts[0].t, tMax = pts[pts.length - 1].t > tMin ? pts[pts.length - 1].t : tMin + 1;
+  const top = m.unit === "%" ? 100 : Math.max(1, (m.peak || 0) * 1.1);
+  const x = (t) => L + ((t - tMin) / (tMax - tMin)) * (W - L - R);
+  const y = (v) => T + (1 - Math.min(v, top) / top) * (H - T - B);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${m.label} over time`, preserveAspectRatio: "none" });
+  for (const frac of [0, 0.5, 1]) {
+    const yy = y(top * frac);
+    svg.append(svgEl("line", { x1: L, x2: W - R, y1: yy, y2: yy, class: "hgrid" }));
+    svg.append(svgEl("text", { x: L - 6, y: yy + 4, "text-anchor": "end", class: "htick" }, `${Math.round(top * frac * 10) / 10}`));
+  }
+  const stamp = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  svg.append(svgEl("text", { x: L, y: H - 6, class: "htick" }, stamp(tMin)));
+  svg.append(svgEl("text", { x: W - R, y: H - 6, "text-anchor": "end", class: "htick" }, stamp(pts[pts.length - 1].t)));
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) svg.append(svgEl("polyline", { points: run.map(p => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" "), class: "hline" }));
+    else if (run.length === 1) svg.append(svgEl("circle", { cx: x(run[0].t).toFixed(1), cy: y(run[0].v).toFixed(1), r: 2.5, class: "hdot" }));
+    run = [];
+  };
+  for (const p of pts) { if (p.v === null) flush(); else run.push(p); }
+  flush();
+  return svg;
+}
+function csvCell(v) {
+  let s = v === null || v === undefined ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // a leading character that spreadsheets run as a formula
+  return `"${s.replace(/"/g, '""')}"`;
+}
+function historyCsv() {
+  const d = historyData;
+  if (!d || !d.metrics.length) return;
+  const rows = [
+    ["Name", d.name],
+    ["Range", RANGE_WORDS[historyWindow]],
+    ["Time zone", "UTC (times are ISO 8601)"],
+    [],
+    ["time_utc", ...d.metrics.map(m => `${m.label} (${m.unit})`)],
+  ];
+  d.metrics[0].points.forEach((p, i) => {
+    rows.push([new Date(p.t * 1000).toISOString(), ...d.metrics.map(m => (m.points[i] && m.points[i].v !== null ? m.points[i].v : ""))]);
+  });
+  const text = rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const fileName = `history-${safeFilePart(d.name)}-${historyWindow}-${stamp}.csv`;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Saved ${fileName}`);
+}
+
+for (const b of document.querySelectorAll("#history-range button")) b.addEventListener("click", () => setHistoryRange(b.dataset.range));
+$("history-pause").addEventListener("click", toggleHistoryPause);
+$("history-csv").addEventListener("click", historyCsv);
+$("history-close").addEventListener("click", closeHistory);
 
 /* Containers */
 function renderContainers() {
@@ -1740,6 +1938,11 @@ document.addEventListener("click", (e) => {
 });
 $("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
 $("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
+document.addEventListener("visibilitychange", () => {
+  if (!historyTarget) return;
+  if (document.hidden) stopHistoryTimer();
+  else if (!historyPaused) { fetchHistory(); startHistoryTimer(); }
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && currentView === "bookmarks" && e.target !== $("link-search") && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
@@ -1752,6 +1955,8 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key !== "Escape") return;
+  if (!$("logs-export-menu").hidden) { closeExportMenu(true); return; }
+  if (!$("history-modal").hidden) { closeHistory(); return; }
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
   else if (!$("disk-drawer").hidden) closeDisk();

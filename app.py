@@ -45,6 +45,7 @@ from bookmarks import (
     parse_json,
     status_key,
 )
+import history
 from smarthome import (
     POWER_WAIT_SECONDS,
     SETTLE_SECONDS,
@@ -605,6 +606,26 @@ def create_app(
                 )
             out_rows.append(row)
         return out_rows
+
+    @app.get("/api/history/host")
+    def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range")):
+        """Read-only. Host CPU, memory, I/O wait and network over the chosen window, from Proxmox's history."""
+        avg = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=AVERAGE", HINT_SYS_AUDIT) or []
+        mx = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=MAX", HINT_SYS_AUDIT) or []
+        status = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT) or {}
+        return history.build_history("host", settings.pve_node, "online", window, avg, mx, history.host_live(status))
+
+    @app.get("/api/history/vms/{vmid}")
+    def vm_history(vmid: int, window: Literal["hour", "day", "week"] = Query("hour", alias="range")):
+        """Read-only. One VM's CPU, memory, disk and network over the chosen window."""
+        if vmid < 1:
+            raise HTTPException(status_code=400, detail="VM ID must be a positive number")
+        base = f"/nodes/{{node}}/qemu/{vmid}"
+        avg = pve_call("GET", f"{base}/rrddata?timeframe={window}&cf=AVERAGE", HINT_SYS_AUDIT) or []
+        mx = pve_call("GET", f"{base}/rrddata?timeframe={window}&cf=MAX", HINT_SYS_AUDIT) or []
+        status = pve_call("GET", f"{base}/status/current", HINT_SYS_AUDIT) or {}
+        name = status.get("name") or f"vm-{vmid}"
+        return history.build_history("vm", name, status.get("status") or "unknown", window, avg, mx, history.vm_live(status))
 
     @app.get("/api/disks")
     def list_disks():

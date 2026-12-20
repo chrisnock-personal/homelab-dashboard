@@ -4,6 +4,7 @@ Usage (from the repo root):  python3 tools/browser_check.py
 Needs: pip install -r requirements-dev.txt && python3 -m playwright install chromium
 """
 import json
+from urllib.parse import parse_qs
 import pathlib
 import re
 import socket
@@ -76,6 +77,15 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         if path.startswith("/api/icons/"):
             image = S.ICONS.get(path.rsplit("/", 1)[1])
             return route.fulfill(body=image, content_type="image/png") if image else route.fulfill(status=404, json={"detail": "not found"})
+        if path.startswith("/api/history/"):
+            window = (parse_qs(urlparse(request.url).query).get("range") or ["hour"])[0]
+            if path == "/api/history/host":
+                return route.fulfill(json=S.history("host", "pve-node", "online", window))
+            vmid = int(path.rsplit("/", 1)[1])
+            vm = next((v for v in S.VMS if v["vmid"] == vmid), None)
+            if vm is None:
+                return route.fulfill(status=502, json={"detail": "Proxmox returned HTTP 500"})
+            return route.fulfill(json=S.history("vm", vm["name"], vm["status"], window))
         if "/logs" in path:
             return route.fulfill(json={"host": "x", "container": "x", "tail": 150, "logs": S.LOGS})
         if request.method == "POST":
@@ -1006,6 +1016,10 @@ def main():
         page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
         check("export: Copy says the logs were copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
         check("export: no console errors", not errors, "; ".join(errors)[:200])
+        export.click()
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+        page.keyboard.press("Escape")
+        check("export: Esc with focus outside the menu closes only the menu", not page.is_visible("#logs-export-menu") and page.is_visible("#logs-modal"))
         page.click("#logs-close")
         check("logs close", not page.is_visible("#logs-modal"))
         ctx.close()
@@ -1037,6 +1051,91 @@ def main():
         check("export: the menu fits a phone", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, str(box))
         page.keyboard.press("Escape")
         check("export on a phone: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal"))
+        ctx.close()
+
+        # 8. Over-time charts: one pop-up from a host card or a VM row
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("text=vm_example_a")
+        page.locator(".card.kpi.clickable", has_text="Host CPU").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        check("history: host card opens one pop-up with four charts", page.locator("#history-body .hchart").count() == 4, str(page.locator("#history-body .hchart").count()))
+        check("history: title and 1 h range shown", page.inner_text("#history-title") == "Host history" and page.get_attribute("#history-range [data-range=hour]", "aria-pressed") == "true")
+        check("history: a gap draws a break, not a zero", page.locator("#history-body polyline").count() >= 4)
+        page.click("#history-range [data-range=day]")
+        page.wait_for_function("document.querySelector('#history-range [data-range=day]').getAttribute('aria-pressed') === 'true'")
+        check("history: 24 h range is chosen", page.get_attribute("#history-range [data-range=day]", "aria-pressed") == "true")
+        check("history: stats line names current, average and peak", all(w in page.inner_text("#history-body .hstats") for w in ["average", "peak"]))
+        check("history: pop-up says it refreshes live, in UTC", "live every 5 s" in page.inner_text("#history-sub") and "UTC" in page.inner_text("#history-sub"))
+        with page.expect_download() as info:
+            page.click("#history-csv")
+        dl = info.value
+        name = dl.suggested_filename
+        text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
+        check("history CSV: safe dated file name", re.fullmatch(r"history-pve-node-day-\d{12}\.csv", name) is not None, name)
+        check("history CSV: units and time zone in the header", '"Time zone","UTC (times are ISO 8601)"' in text and '"CPU (%)"' in text and '"Network (MB/s)"' in text)
+        check("history CSV: times in ISO UTC", re.search(r'(?m)^"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z"', text) is not None)
+        check("history CSV: a gap is an empty cell", re.search(r'(?m)^"[^"]+",.*"",""\r?$', text) is not None)
+        check("history CSV: formulas are neutralised", page.evaluate("csvCell('=1+1')") == '"\'=1+1"' and page.evaluate("csvCell('@x')") == '"\'@x"')
+        page.click("#history-pause")
+        check("history: Pause stops live refresh and says so", page.inner_text("#history-pause") == "Resume" and "paused" in page.inner_text("#history-sub"))
+        page.click("#history-pause")
+        page.keyboard.press("Escape")
+        check("history: Esc closes the pop-up", page.is_hidden("#history-modal"))
+        check("history: focus returns to the host card", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "Host CPU: open history")
+        check("history: no console errors on the desktop path", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("text=vm_example_c")
+        page.locator("#vms-body .card", has_text="vm_example_a").locator("button", has_text="Start").click()
+        page.wait_for_timeout(400)
+        check("history: a button inside a VM row keeps its own job", page.is_hidden("#history-modal"))
+        if page.is_visible("#confirm-modal"):
+            page.keyboard.press("Escape")
+        page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        check("history: a click on a VM row opens its history", page.inner_text("#history-title") == "History: vm_example_c")
+        page.keyboard.press("Escape")
+        page.locator("#vms-body .card", has_text="vm_example_c").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#history-modal:not([hidden])")
+        check("history: Enter on a focused VM row opens it", not page.is_hidden("#history-modal"))
+        page.keyboard.press("Escape")
+        page.locator("#vms-body .card", has_text="vm_example_a").click(position={"x": 6, "y": 6})
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        check("history: a stopped VM says so and shows no data, not zero", "is stopped" in page.inner_text("#history-body") and page.locator("#history-body .hgap").count() == 4)
+        page.keyboard.press("Escape")
+        check("history: no console errors on the VM path", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("text=vm_example_c")
+        page.locator(".card.kpi.clickable", has_text="Host CPU").tap()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        first = page.locator("#history-body .hchart").nth(0).bounding_box()
+        second = page.locator("#history-body .hchart").nth(1).bounding_box()
+        check("history phone: charts stack in one column", second["y"] > first["y"] and abs(second["x"] - first["x"]) < 2)
+        sheet = page.locator("#history-modal .modal").bounding_box()
+        check("history phone: pop-up is a bottom sheet inside the screen", sheet["x"] >= 0 and sheet["x"] + sheet["width"] <= 391 and sheet["y"] + sheet["height"] <= 845)
+        check("history phone: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+        page.screenshot(path=str(SHOTS / "history-phone-dark.png"))
+        check("history phone: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("text=vm_example_c")
+        page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        page.screenshot(path=str(SHOTS / "history-light.png"))
+        check("history light: pop-up opens", not page.is_hidden("#history-modal"))
         ctx.close()
 
         # 7. Filter narrows VMs and containers

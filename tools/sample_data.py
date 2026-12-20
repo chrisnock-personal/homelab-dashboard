@@ -1,4 +1,5 @@
 """Sample API replies for the browser checks and README screenshots. Placeholder names and 192.0.2.x addresses only."""
+import math
 import struct
 import zlib
 
@@ -143,3 +144,36 @@ def smart_action(item_id, body):
     elif action in ("play", "pause"):
         item.update(playing=action == "play", state="playing" if action == "play" else "paused")
     return {"item": item, "message": f"{item['name']} sent"}
+
+HISTORY_SPAN = {"hour": 3600, "day": 86400, "week": 604800}
+HISTORY_METRICS = {
+    "host": [("cpu", "CPU", "%"), ("mem", "Memory", "%"), ("disk", "Disk I/O wait", "%"), ("net", "Network", "MB/s")],
+    "vm": [("cpu", "CPU", "%"), ("mem", "Memory", "%"), ("disk", "Disk", "MB/s"), ("net", "Network", "MB/s")],
+}
+
+
+def history(subject, name, status, window):
+    """Sample history in the shape the API returns: 60 points, one gap (host), none when the VM is off."""
+    span = HISTORY_SPAN[window]
+    step = span // 60
+    t0 = 1766232000
+    metrics = []
+    for idx, (key, label, unit) in enumerate(HISTORY_METRICS[subject]):
+        points = []
+        for i in range(60):
+            if subject == "vm" and status != "running":
+                v = None
+            elif subject == "host" and i == 40:
+                v = None  # a gap, shown as a break in the line, never as zero
+            else:
+                base = {"cpu": 22, "mem": 55, "disk": 1.2, "net": 2.5}[key]
+                v = round(base + base * 0.4 * math.sin(i / 5 + idx), 1)
+            points.append({"t": t0 + i * step, "v": v})
+        vals = [q["v"] for q in points if q["v"] is not None]
+        peak = round(max(vals) * 1.15, 1) if vals else None
+        average = round(sum(vals) / len(vals), 1) if vals else None
+        metrics.append({"key": key, "label": label, "unit": unit, "points": points, "average": average,
+                        "peak": peak, "current": vals[-1] if vals else None,
+                        "current_source": "live" if vals and key in ("cpu", "mem") else ("saved" if vals else None)})
+    return {"subject": subject, "name": name if subject == "vm" else "pve-node", "status": status if subject == "vm" else "online",
+            "range": window, "time_zone": "UTC", "step_seconds": step, "metrics": metrics}
