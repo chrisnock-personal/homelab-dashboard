@@ -1,6 +1,6 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services; the rest is on the Metrics tab.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Smart home tab for Home Assistant, and the rest is on the Metrics tab.
 
 **Warning: there is no sign-in.** Anyone who can reach the port can stop VMs and containers. Run it only on a trusted network, and never expose it to the internet.
 
@@ -49,6 +49,41 @@ Only full `http://` and `https://` addresses work, without a user name or passwo
 
 Keys: `/` goes to search, `Enter` opens the first match, `Esc` clears.
 
+## Smart home
+![Smart home tab with sample data](docs/screenshots/smart-home-dark.png)
+
+Also: [light](docs/screenshots/smart-home-light.png), [phone dark](docs/screenshots/smart-home-phone-dark.png), [phone light](docs/screenshots/smart-home-phone-light.png).
+
+The **Smart home** tab (`/#home`) shows a Home Assistant home: a summary (needs a look, who is home, alarm, weather, internet speed), a card per room with temperature, humidity and controls, and a "whole house" column. It is hidden when Home Assistant is not configured.
+
+**Make a token.** In Home Assistant, open your profile, then **Security**, then **Long-lived access tokens**, and create one for this dashboard. Put it in `.env` together with the address:
+
+```sh
+HA_URL=http://192.0.2.30:8123
+HA_TOKEN=the-token-you-just-made
+```
+
+A Home Assistant token is not read-only: it can do anything your user can. That is why the dashboard only offers a fixed set of actions, and only on the items listed in `smarthome.json`. The token stays on the server: it is never sent to the browser, logged, or put in an error message.
+
+**Write smarthome.json.** Copy the example and edit it:
+
+```sh
+cp smarthome.example.json smarthome.json
+```
+
+| Field | Meaning |
+|---|---|
+| `ha_link` | Optional. The address behind "Open Home Assistant". |
+| `rooms[]` | `name`, plus optional `temperature` and `humidity` sensor entities. Every item belongs to a listed room. |
+| `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
+| `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. |
+
+What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume. Sensors, the alarm, people and weather are shown only.
+
+If Home Assistant is unreachable, refuses the token, or the file has a mistake, the tab says which, the controls are off, and the other tabs keep working. State is fetched by the server, with a short timeout and a brief cache, so several open browsers do not multiply requests.
+
+**Anyone on your network can use these controls.** There is no login yet.
+
 ## Setup
 Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
 
@@ -72,6 +107,8 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only for a self-signed certificate you cannot fix. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
+| `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
+| `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
 
 The container hosts must accept key-based SSH from the server (`BatchMode`, no password prompt).
 
@@ -87,7 +124,7 @@ Give the API token only what each panel needs.
 Wear and health are shown only where Proxmox returns them. Wear is shown as Proxmox reports it; check its meaning on your hardware. Serial numbers are shown in the disk panel.
 
 ## Deploy
-1. Copy `app.py`, `bookmarks.py`, `static/`, `tools/`, `requirements.txt`, the `.env` and, if you use it, your `bookmarks.json` to `/opt/homelab-dashboard/`. Upgrades do not touch `bookmarks.json` or `icons/`.
+1. Copy `app.py`, `bookmarks.py`, `smarthome.py`, `static/`, `tools/`, `requirements.txt`, the `.env` and, if you use them, your `bookmarks.json`, `icons/` and `smarthome.json` to `/opt/homelab-dashboard/`. Upgrades do not touch `bookmarks.json`, `icons/` or `smarthome.json`.
 2. Create the venv there: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 3. Install the unit: `cp homelab-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-dashboard`.
 4. The service listens on `127.0.0.1:8000`, so other machines cannot reach it directly. Put a reverse proxy on the same machine in front of it. For example, in an nginx `server` block:
@@ -130,6 +167,8 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading from the version without Settings:** copy the new `bookmarks.py` and `tools/` as well, keep your `bookmarks.json` and `icons/` unchanged, and restart. Old files without `icon`, `icon_dark`, `backing` or `check` still load. If you reach the dashboard by a name rather than an IP address, add that name to `ALLOWED_HOSTS` in `.env` before you restart, or it will refuse the request. The first save makes `bookmarks.previous.json`, a copy you can go back to from Settings.
 
+**Upgrading from the version without Smart home:** copy the new `smarthome.py` as well, keep your `bookmarks.json`, `icons/` and `smarthome.json`, and restart. Nothing new must be installed. If you do not want the Smart home tab, leave `HA_URL` and `HA_TOKEN` out of `.env` and it stays hidden.
+
 ## Rollback
 1. Keep the previous `app.py` and `static/` copied aside before deploying.
 2. Put them back, then `systemctl restart homelab-dashboard`.
@@ -138,13 +177,14 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 ## Limits and not yet done
 - No sign-in, no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
+- The Smart home tab has no login: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
 - Temperature and SMART details are phase 2 (the panel shows a placeholder).
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `static/index.html`: the whole page (no build step, no external scripts).
-- `bookmarks.example.json`: sample bookmarks, also used for the screenshots.
+- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.
 - `tools/load_icons.py`: gives many links their icons in one go on the server.

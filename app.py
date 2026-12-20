@@ -44,6 +44,16 @@ from bookmarks import (
     parse_json,
     status_key,
 )
+from smarthome import (
+    HomeAssistant,
+    HomeAssistantError,
+    SmartHomeError,
+    StateCache,
+    check_action,
+    home_view,
+    item_view,
+    load_home,
+)
 
 log = logging.getLogger("homelab-dashboard")
 
@@ -51,6 +61,7 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
 BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
+SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -78,10 +89,16 @@ class Settings:
     pve_verify_ssl: bool = True
     podman_hosts: dict[str, str] = field(default_factory=dict)
     allowed_hosts: frozenset[str] = frozenset()
+    ha_url: str = ""
+    ha_token: str = ""
 
     @property
     def pve_configured(self) -> bool:
         return bool(self.pve_host and self.pve_token_id and self.pve_token_secret)
+
+    @property
+    def ha_configured(self) -> bool:
+        return bool(self.ha_url and self.ha_token)
 
 
 class SshError(Exception):
@@ -145,6 +162,8 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
+        ha_url=env.get("HA_URL", "").strip().rstrip("/"),
+        ha_token=env.get("HA_TOKEN", "").strip(),
     )
 
 
@@ -391,10 +410,14 @@ def create_app(
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
     status_checker: Optional[StatusChecker] = None,
+    smarthome_file: Path = SMARTHOME_FILE,
+    ha_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     settings = settings or load_settings()
     run_ssh = ssh_runner or _run_ssh
     store = BookmarkStore(bookmarks_file)
+    ha_client = HomeAssistant(settings.ha_url, settings.ha_token, ha_transport) if settings.ha_configured else None
+    ha_cache = StateCache(ha_client) if ha_client else None
 
     def addresses_to_check() -> set[str]:
         view = load_bookmarks(bookmarks_file)
@@ -411,7 +434,7 @@ def create_app(
         with suppress(asyncio.CancelledError):
             await task
 
-    app = FastAPI(title="Homelab Control API", version="2.1.0", lifespan=lifespan)
+    app = FastAPI(title="Homelab Control API", version="2.2.0", lifespan=lifespan)
     app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
 
     @app.exception_handler(StoreError)
@@ -611,6 +634,53 @@ def create_app(
             raise HTTPException(status_code=404, detail="No such icon")
         headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable"}
         return Response(found[0], media_type=found[1], headers=headers)
+
+    @app.get("/api/smarthome")
+    async def get_smarthome():
+        """The page's whole view: rooms, items and summary, with only the fields it needs."""
+        if ha_cache is None:
+            return {"configured": False}
+        try:
+            home = load_home(smarthome_file)
+        except SmartHomeError as exc:
+            return {"configured": True, "home": None, "error": {"kind": "config", "message": str(exc)}}
+        try:
+            states = await ha_cache.get()
+        except HomeAssistantError as exc:
+            return {"configured": True, "home": None, "error": {"kind": exc.kind, "message": str(exc)}}
+        return {"configured": True, "home": home_view(home, states), "error": None}
+
+    @app.post("/api/smarthome/{item_id}")
+    async def control_smarthome(item_id: str, request: Request):
+        """Body: {"action": "on", "value": ...}. The item id comes from smarthome.json; entity and service never come from the page."""
+        if ha_cache is None or ha_client is None:
+            raise HTTPException(status_code=503, detail="Home Assistant is not configured (see .env.example)")
+        try:
+            home = load_home(smarthome_file)
+        except SmartHomeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        item = home.item(item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="No such item")
+        body = await read_json(request, 8 * 1024)
+        try:
+            states = await ha_cache.get()
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc))
+        try:
+            service, data = check_action(item, body.get("action"), body.get("value"), states)
+        except SmartHomeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        domain, name = service.split(".", 1)
+        try:
+            await ha_client.call(domain, name, data)
+        except HomeAssistantError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc))
+        try:
+            states = await ha_cache.get(fresh=True)
+        except HomeAssistantError:
+            states = {}  # the action went through; the page shows Unknown until the next refresh
+        return {"item": item_view(item, states), "message": f"{item.name} sent"}
 
     if STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

@@ -1,0 +1,195 @@
+{
+  "ha_link": "http://192.0.2.30:8123",
+  "rooms": [
+    {
+      "name": "Lounge",
+      "temperature": "sensor.example_lounge_temperature",
+      "humidity": "sensor.example_lounge_humidity"
+    },
+    {
+      "name": "Hallway",
+      "temperature": "sensor.example_hallway_temperature",
+      "humidity": "sensor.example_hallway_humidity"
+    },
+    {
+      "name": "Bedroom",
+      "temperature": "sensor.example_bedroom_temperature",
+      "humidity": "sensor.example_bedroom_humidity"
+    },
+    {
+      "name": "Kitchen"
+    },
+    {
+      "name": "Office"
+    },
+    {
+      "name": "Guest room"
+    }
+  ],
+  "items": [
+    {
+      "id": "lounge-lamp",
+      "name": "Lamp",
+      "room": "Lounge",
+      "entity": "light.example_lounge_lamp"
+    },
+    {
+      "id": "lounge-air-con",
+      "name": "Air con",
+      "room": "Lounge",
+      "entity": "climate.example_lounge_air_con",
+      "modes": [
+        "off",
+        "heat",
+        "cool"
+      ]
+    },
+    {
+      "id": "lounge-speaker",
+      "name": "Speaker",
+      "room": "Lounge",
+      "entity": "media_player.example_lounge_speaker"
+    },
+    {
+      "id": "hallway-lights",
+      "name": "Lights",
+      "room": "Hallway",
+      "entity": "light.example_hallway_lights"
+    },
+    {
+      "id": "hallway-scene-bright",
+      "name": "Bright",
+      "room": "Hallway",
+      "entity": "scene.example_hallway_bright"
+    },
+    {
+      "id": "hallway-scene-dimmed",
+      "name": "Dimmed",
+      "room": "Hallway",
+      "entity": "scene.example_hallway_dimmed"
+    },
+    {
+      "id": "hallway-scene-night",
+      "name": "Nightlight",
+      "room": "Hallway",
+      "entity": "scene.example_hallway_night"
+    },
+    {
+      "id": "hallway-heating",
+      "name": "Heating",
+      "room": "Hallway",
+      "entity": "climate.example_hallway_heating",
+      "min": 5,
+      "max": 30,
+      "step": 0.5
+    },
+    {
+      "id": "bedroom-heating",
+      "name": "Heating",
+      "room": "Bedroom",
+      "entity": "climate.example_bedroom_heating",
+      "min": 5,
+      "max": 30,
+      "step": 0.5
+    },
+    {
+      "id": "bedroom-speaker",
+      "name": "Speaker",
+      "room": "Bedroom",
+      "entity": "media_player.example_bedroom_speaker"
+    },
+    {
+      "id": "kitchen-speaker",
+      "name": "Speaker",
+      "room": "Kitchen",
+      "entity": "media_player.example_kitchen_speaker"
+    },
+    {
+      "id": "office-screen",
+      "name": "Screen",
+      "room": "Office",
+      "entity": "switch.example_office_screen"
+    }
+  ],
+  "people": [
+    {
+      "id": "alex",
+      "name": "Alex",
+      "entity": "person.example_alex"
+    },
+    {
+      "id": "sam",
+      "name": "Sam",
+      "entity": "person.example_sam"
+    }
+  ],
+  "alarm": {
+    "id": "alarm",
+    "name": "Alarm",
+    "entity": "alarm_control_panel.example_home"
+  },
+  "weather": {
+    "id": "weather",
+    "name": "Outside",
+    "entity": "weather.example_home"
+  },
+  "internet": [
+    {
+      "id": "download",
+      "name": "Download",
+      "entity": "sensor.example_speed_download",
+      "unit": "Mbit/s"
+    },
+    {
+      "id": "upload",
+      "name": "Upload",
+      "entity": "sensor.example_speed_upload",
+      "unit": "Mbit/s"
+    },
+    {
+      "id": "ping",
+      "name": "Ping",
+      "entity": "sensor.example_speed_ping",
+      "unit": "ms"
+    }
+  ],
+  "whole_house": [
+    {
+      "id": "air-con-power",
+      "name": "Using now",
+      "entity": "sensor.example_air_con_power",
+      "unit": "W",
+      "group": "Air con energy"
+    },
+    {
+      "id": "air-con-energy",
+      "name": "Total so far",
+      "entity": "sensor.example_air_con_energy",
+      "unit": "kWh",
+      "group": "Air con energy"
+    },
+    {
+      "id": "internet-link",
+      "name": "Internet link",
+      "entity": "binary_sensor.example_internet_link",
+      "group": "Network",
+      "words": {
+        "on": "Online",
+        "off": "Offline"
+      }
+    },
+    {
+      "id": "updates",
+      "name": "Updates",
+      "entity": "sensor.example_updates",
+      "unit": "",
+      "group": "Other"
+    },
+    {
+      "id": "shopping",
+      "name": "Shopping list",
+      "entity": "sensor.example_shopping_list",
+      "group": "Other"
+    }
+  ]
+}

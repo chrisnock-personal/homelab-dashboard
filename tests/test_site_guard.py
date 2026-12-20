@@ -7,7 +7,7 @@ from conftest import PODMAN_OK, fake_ssh, make_pve_transport, healthy_routes, pv
 
 WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/containers/container-host-a/app_example_d/stop"),
           ("PUT", "/api/bookmarks"), ("POST", "/api/icons"), ("POST", "/api/bookmarks/restore?revision=new"),
-          ("POST", "/api/bookmarks/previous?revision=new")]
+          ("POST", "/api/bookmarks/previous?revision=new"), ("POST", "/api/smarthome/lounge-lamp")]
 
 
 @pytest.mark.parametrize("method,url", WRITES)

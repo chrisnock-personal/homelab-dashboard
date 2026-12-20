@@ -178,7 +178,39 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .drop{border:1px dashed var(--border);border-radius:10px;padding:12px;display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}
 .drop span.grow{flex:1}.drop button{flex:none}
 
-@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}}
+/* ---------- smart home ---------- */
+.glance{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px;min-width:0}
+.glance .k{font-size:12.5px;color:var(--text2)}
+.glance .v{font-family:Sora,Inter,system-ui,sans-serif;font-size:22px;font-weight:600;margin:2px 0;overflow-wrap:anywhere}
+.glance .v.on{color:var(--warn)}
+.glance .v.ok{color:var(--good)}
+.glance .s{font-size:12px;color:var(--muted)}
+.glance .s.bad{color:var(--bad)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.rooms .box h3{display:flex;justify-content:space-between;gap:8px;font-size:15px;margin-bottom:4px}
+.rooms .box h3 span{color:var(--muted);font-weight:500;font-size:13px}
+.ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
+.ln > span:first-child{min-width:0;overflow-wrap:anywhere}
+.ln b{font-weight:600;text-align:right}
+.ln b.no{color:var(--muted);font-weight:500}
+.sw{flex:none;width:40px;height:22px;border-radius:99px;padding:0;position:relative;background:var(--surface2);border:1px solid var(--border)}
+.sw i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:left .15s}
+.sw.is{background:var(--goodbg);border-color:var(--good)}
+.sw.is i{left:20px;background:var(--good)}
+.step{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.step button{padding:2px 9px;min-width:30px}
+.step output{min-width:48px;text-align:center;font-variant-numeric:tabular-nums}
+.scenes{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)}
+.scenes button{font-size:12px;padding:4px 10px}
+.modes{display:flex;gap:4px;flex-wrap:wrap;padding:6px 0 0}
+.modes button{padding:3px 9px;font-size:12px}
+.modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.ha-link{display:block;text-align:center;font-weight:600}
+.room-empty{padding:6px 0;color:var(--muted);font-size:13px}
+@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr}}
 @media (max-width:720px){
   header.top{padding:10px 14px;gap:10px;position:static}
   section.block{scroll-margin-top:12px}
@@ -201,6 +233,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi:last-child:nth-child(odd){grid-column:1/-1}
   .kpi .big{font-size:24px}
+  .glance{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .glance .box:last-child:nth-child(odd){grid-column:1/-1}
+  .rooms{grid-template-columns:1fr;gap:8px}
   .grid{grid-template-columns:1fr}
   table.tbl thead{display:none}
   table.tbl,table.tbl tbody,table.tbl tr,table.tbl td{display:block;width:100%}
@@ -242,13 +277,14 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
   <div class="tools">
     <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
     <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
+    <input type="search" id="smarthome-search" data-view="home" placeholder="Search rooms and devices  ( / )" aria-label="Search rooms and devices" hidden>
     <span class="pill" id="status" data-view="metrics" hidden><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
     <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
     <button type="button" id="refresh-btn" data-view="metrics" hidden>Refresh</button>
@@ -288,6 +324,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 </main>
 
 <main id="links-view" data-view="bookmarks"></main>
+
+<main id="home-view" data-view="home" hidden></main>
 
 <main id="settings-view" data-view="settings" hidden></main>
 
@@ -1167,22 +1205,241 @@ function usePrevious() {
 }
 
 
-/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, /#settings opens Settings, any other address opens Bookmarks ---------- */
+/* ---------- smart home: the browser talks only to this server, never to Home Assistant ---------- */
+const SMART_REFRESH_MS = 15000;
+let smartHome = null;          // the last answer from /api/smarthome
+const smartBusy = new Set();    // item ids with an action running, so one press at a time
+const smartPending = new Map(); // quick + / - presses: one final value per item and field
+const MODE_WORDS = { off: "Off", heat: "Heat", cool: "Cool", auto: "Auto", dry: "Dry", fan_only: "Fan", heat_cool: "Auto" };
+const ALARM_WORDS = { disarmed: "Off", armed_home: "Armed, home", armed_away: "Armed, away", armed_night: "Armed, night", armed_vacation: "Armed, holiday", triggered: "Triggered", pending: "Arming", arming: "Arming", disarming: "Disarming" };
+
+function fmtNum(n) { return String(Math.round(Number(n) * 10) / 10); }
+function smWord(reading) {
+  if (!reading) return "";
+  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (!reading.known) return "Unknown";
+  return (reading.words && reading.words[reading.state]) || reading.state;
+}
+function smValue(reading) {
+  if (!reading) return "";
+  const word = smWord(reading);
+  return reading.unit && reading.known && reading.responding !== false ? `${word} ${reading.unit}` : word;
+}
+function smShort(reading) { return smValue(reading); }
+function smItemWord(item) { return item.responding ? (item.known ? "" : "Unknown") : "Not responding"; }
+function smBusy(item) { return smartBusy.has(item.id); }
+function smDead(item) { return !item.responding || !item.known; }
+
+async function loadSmartHome(force = false) {
+  try {
+    const body = await getJson("/api/smarthome");
+    $("tab-home").hidden = !body.configured;
+    const changed = JSON.stringify(body) !== JSON.stringify(smartHome);
+    smartHome = body;
+    if (force || changed) renderSmartHome();
+  } catch (err) {
+    // Keep the tab if it was there; the page says why nothing works.
+    smartHome = smartHome && smartHome.configured
+      ? { configured: true, home: null, error: { kind: "unreachable", message: err.message } }
+      : { configured: false };
+    renderSmartHome();
+  }
+}
+
+async function smAction(item, action, value) {
+  if (smBusy(item)) return;
+  smartBusy.add(item.id);
+  renderSmartHome();
+  try {
+    const body = await getJson(`/api/smarthome/${encodeURIComponent(item.id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, value }),
+    });
+    if (smartHome && smartHome.home && body.item) {
+      const at = smartHome.home.items.findIndex(x => x.id === item.id);
+      if (at >= 0) smartHome.home.items[at] = body.item;
+    }
+    toast(body.message || "Done");
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    smartBusy.delete(item.id);
+    renderSmartHome();
+  }
+}
+
+/* Quick presses on + and - build one value and send it once, half a second after the last press. */
+function smStep(item, action, delta, out, min, max, step, suffix = "°") {
+  const key = `${item.id}:${action}`;
+  const entry = smartPending.get(key) || { value: Number(out.dataset.value) };
+  let next = entry.value + delta;
+  if (min !== null && min !== undefined) next = Math.max(min, next);
+  if (max !== null && max !== undefined) next = Math.min(max, next);
+  if (step) next = Math.round(next / step) * step;
+  entry.value = Math.round(next * 100) / 100;
+  out.dataset.value = entry.value;
+  out.textContent = `${fmtNum(entry.value)}${suffix}`;
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => { smartPending.delete(key); smAction(item, action, entry.value); }, 500);
+  smartPending.set(key, entry);
+}
+
+function smSwitch(item) {
+  return h("button", { type: "button", class: `sw${item.on ? " is" : ""}`, role: "switch", "aria-checked": String(!!item.on),
+    "aria-label": item.name, disabled: smBusy(item), "data-sm-key": `switch:${item.id}`, onclick: () => smAction(item, item.on ? "off" : "on") }, h("i", {}));
+}
+
+function smClimate(item) {
+  const lines = [h("div", { class: "ln" }, h("span", {}, item.name),
+    h("b", { class: smDead(item) ? "no" : "" }, smDead(item) ? smItemWord(item)
+      : `${MODE_WORDS[item.mode] || item.mode || "Unknown"}${item.current !== null && item.current !== undefined ? `, ${fmtNum(item.current)}° now` : ""}`))];
+  if (!smDead(item) && item.modes && item.modes.length) {
+    lines.push(h("div", { class: "modes" }, item.modes.map(mode =>
+      h("button", { type: "button", "aria-pressed": String(item.mode === mode), "aria-label": `${item.name} ${mode}`,
+        disabled: smBusy(item), "data-sm-key": `mode:${item.id}:${mode}`, onclick: () => smAction(item, "set_mode", mode) }, MODE_WORDS[mode] || mode))));
+  }
+  if (!smDead(item) && item.target !== null && item.target !== undefined) {
+    const out = h("output", { "data-value": item.target, "aria-label": `${item.name} target` }, `${fmtNum(item.target)}°`);
+    lines.push(h("div", { class: "ln" }, h("span", {}, "Change"),
+      h("b", {}, h("span", { class: "step" },
+        h("button", { type: "button", "aria-label": `${item.name} cooler`, disabled: smBusy(item), "data-sm-key": `cooler:${item.id}`,
+          onclick: () => smStep(item, "set_temperature", -(item.step || 1), out, item.minimum, item.maximum, item.step) }, "−"),
+        out,
+        h("button", { type: "button", "aria-label": `${item.name} warmer`, disabled: smBusy(item), "data-sm-key": `warmer:${item.id}`,
+          onclick: () => smStep(item, "set_temperature", item.step || 1, out, item.minimum, item.maximum, item.step) }, "+")))));
+  }
+  return lines;
+}
+
+function smMedia(item) {
+  const out = item.volume === null || item.volume === undefined ? null : h("output", { "data-value": item.volume, "aria-label": `${item.name} volume` }, `${item.volume}%`);
+  return [h("div", { class: "ln" }, h("span", {}, item.name),
+    h("b", {}, h("span", { class: "step" },
+      h("button", { type: "button", "aria-label": `${item.playing ? "Pause" : "Play"} ${item.name}`, disabled: smBusy(item),
+        "data-sm-key": `play:${item.id}`, onclick: () => smAction(item, item.playing ? "pause" : "play") }, item.playing ? "❚❚" : "▶"),
+      h("button", { type: "button", "aria-label": `${item.name} quieter`, disabled: smBusy(item) || !out,
+        "data-sm-key": `quieter:${item.id}`, onclick: () => smStep(item, "volume", -5, out, 0, 100, 1, "%") }, "−"),
+      out || h("span", { class: "sm" }, "Unknown"),
+      h("button", { type: "button", "aria-label": `${item.name} louder`, disabled: smBusy(item) || !out,
+        "data-sm-key": `louder:${item.id}`, onclick: () => smStep(item, "volume", 5, out, 0, 100, 1, "%") }, "+"))))];
+}
+
+function smItemLines(item) {
+  if (item.type === "light" || item.type === "switch") {
+    return [h("div", { class: "ln" }, h("span", {}, item.name),
+      h("b", { class: smDead(item) ? "no" : "" }, smDead(item) ? smItemWord(item) : smSwitch(item)))];
+  }
+  if (item.type === "climate") return smClimate(item);
+  if (item.type === "media_player") return smMedia(item);
+  return [];
+}
+
+function smScenes(items) {
+  if (!items.length) return null;
+  return h("div", { class: "scenes" }, items.map(item =>
+    h("button", { type: "button", disabled: smBusy(item) || smDead(item), "data-sm-key": `scene:${item.id}`,
+      onclick: () => smAction(item, "activate") }, item.name)));
+}
+
+function smGlance() {
+  const home = smartHome.home;
+  const bad = home.items.filter(smDead);
+  const outside = home.weather;
+  const inHome = home.people.filter(p => p.state === "home").map(p => p.name);
+  const everyoneOut = home.people.length && home.people.filter(p => p.known).length && !inHome.length;
+  const speed = home.internet;
+  return h("div", { class: "glance" },
+    h("div", { class: "box" }, h("div", { class: "k" }, "Needs a look"),
+      h("div", { class: `v${bad.length ? " on" : " ok"}` }, bad.length ? `${bad.length} thing${bad.length === 1 ? "" : "s"}` : "All well"),
+      h("div", { class: "s" }, bad.length ? bad.slice(0, 4).map(i => i.name).join(", ") : "Everything answers")),
+    h("div", { class: "box" }, h("div", { class: "k" }, "Home"),
+      h("div", { class: "v" }, home.people.length ? (inHome.length ? inHome.join(", ") : everyoneOut ? "Nobody" : "Unknown") : "Not set"),
+      h("div", { class: "s" }, home.people.length ? (inHome.length ? "Is in" : "Everyone is out") : "No people in smarthome.json")),
+    h("div", { class: "box" }, h("div", { class: "k" }, "Alarm"),
+      h("div", { class: "v" }, home.alarm ? (home.alarm.responding === false ? "Not responding" : !home.alarm.known ? "Unknown" : ALARM_WORDS[home.alarm.state] || home.alarm.state) : "Not set"),
+      h("div", { class: "s" }, home.alarm ? "Shown only, no button" : "No alarm in smarthome.json")),
+    h("div", { class: "box" }, h("div", { class: "k" }, "Outside"),
+      h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${outside.temperature}°` : outside ? smValue(outside) : "Not set"),
+      h("div", { class: "s" }, outside ? [smValue(outside), outside.humidity !== undefined && outside.humidity !== null ? `humidity ${outside.humidity}%` : ""].filter(Boolean).join(", ") : "No weather in smarthome.json")),
+    h("div", { class: "box" }, h("div", { class: "k" }, "Internet"),
+      h("div", { class: "v" }, speed.length ? smValue(speed[0]) : "Not set"),
+      h("div", { class: "s" }, speed.slice(1).map(x => `${x.name} ${smValue(x)}`).join(", "))));
+}
+
+function smRooms() {
+  const home = smartHome.home;
+  const q = $("smarthome-search").value.trim().toLowerCase();
+  const matches = (...fields) => !q || fields.some(x => String(x ?? "").toLowerCase().includes(q));
+  return home.rooms.map(room => {
+    const items = home.items.filter(i => i.room === room.name);
+    const roomMatch = matches(room.name);
+    const shown = items.filter(i => roomMatch || matches(i.name, i.type));
+    if (q && !shown.length && !roomMatch) return null;
+    const lines = shown.filter(i => i.type !== "scene").flatMap(smItemLines);
+    const scenes = smScenes(shown.filter(i => i.type === "scene"));
+    const temp = room.temperature ? smShort(room.temperature) : "";
+    return h("div", { class: "box", "data-room": room.name },
+      h("h3", {}, room.name, h("span", {}, temp)),
+      lines.length ? lines : null, scenes,
+      !lines.length && !scenes ? h("div", { class: "room-empty" }, items.length ? "Nothing matches the search" : "No devices") : null);
+  }).filter(Boolean);
+}
+
+function smWhole() {
+  const home = smartHome.home;
+  const groups = new Map();
+  for (const reading of home.whole_house) {
+    const name = reading.group || "Whole house";
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(reading);
+  }
+  const boxes = [...groups].map(([name, readings]) => h("div", { class: "box" }, h("h3", {}, name),
+    readings.map(r => h("div", { class: "ln" }, h("span", {}, r.name), h("b", { class: r.responding === false ? "no" : "" }, smValue(r))))));
+  if (home.ha_link) boxes.push(h("a", { class: "box ha-link", href: home.ha_link, target: "_blank", rel: "noopener noreferrer" }, "Open Home Assistant ↗"));
+  return h("div", { class: "stack" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Whole house"))), ...boxes);
+}
+
+function renderSmartHome() {
+  const view = $("home-view");
+  const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.smKey : null;
+  if (!smartHome) { clear(view, h("div", { class: "empty" }, "Loading the smart home…")); return; }
+  if (!smartHome.configured) {
+    clear(view, h("div", { class: "blank" }, h("h2", {}, "Smart home is not set up"),
+      h("p", {}, "Add HA_URL and HA_TOKEN to .env and restart, then copy smarthome.example.json to smarthome.json. The README has the steps.")));
+    return;
+  }
+  if (smartHome.error) {
+    const err = smartHome.error;
+    const lead = err.kind === "config" ? "The smart home file has a mistake. " : err.kind === "refused" ? "Home Assistant refused the token. " : "Home Assistant cannot be reached. ";
+    clear(view, h("div", { class: "notice err", role: "alert" }, h("b", {}, lead), err.message,
+      h("div", { class: "sm" }, "Controls are off until this is fixed. The other tabs are not affected.")));
+    return;
+  }
+  clear(view, smGlance(),
+    h("div", { class: "cols" },
+      h("div", { class: "stack" },
+        h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Rooms")), h("span", { class: "sm" }, "From Home Assistant")),
+        h("div", { class: "rooms" }, smRooms())),
+      smWhole()));
+  if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
+}
+
+/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
 let currentView = null;
 function linkedSection() {
   const el = $(location.hash.slice(1));
   return el && $("top").contains(el) ? el : null;
 }
 function showView() {
-  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : "bookmarks";
+  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
-  for (const name of ["metrics", "bookmarks", "settings"]) {
+  for (const name of ["metrics", "bookmarks", "home", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
+  if (next === "home") { renderSmartHome(); loadSmartHome(); }
   if (next === "settings") { renderSettings(); loadSettings(); }
   // The browser could not scroll to a section that was still hidden, so do it now.
   if (linkedSection()) linkedSection().scrollIntoView(); else scrollTo(0, 0);
@@ -1238,6 +1495,7 @@ $("theme-btn").addEventListener("click", toggleTheme);
 $("filter").addEventListener("input", () => { renderVms(); renderContainers(); });
 $("link-search").addEventListener("input", renderBookmarks);
 $("link-search").addEventListener("keydown", searchKey);
+$("smarthome-search").addEventListener("input", renderSmartHome);
 $("confirm-cancel").addEventListener("click", closeConfirm);
 $("confirm-ok").addEventListener("click", () => { const fn = confirmFn; closeConfirm(); if (fn) fn(); });
 $("logs-close").addEventListener("click", closeLogs);
@@ -1252,6 +1510,11 @@ document.addEventListener("keydown", (e) => {
     $("link-search").focus();
     return;
   }
+  if (e.key === "/" && currentView === "home" && e.target !== $("smarthome-search") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    $("smarthome-search").focus();
+    return;
+  }
   if (e.key !== "Escape") return;
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
@@ -1259,13 +1522,19 @@ document.addEventListener("keydown", (e) => {
 });
 initTheme();
 initSections();
+loadSmartHome();
 showView();
 addEventListener("hashchange", showView);
 settleOnSection(refreshAll());
 setInterval(refreshAll, REFRESH_MS);
 /* Only reads the last results; the server does the checking, however many pages are open. */
-function refreshStatus() { if (currentView === "bookmarks" && !document.hidden) loadBookmarks(); }
+function refreshStatus() {
+  if (document.hidden) return;
+  if (currentView === "bookmarks") loadBookmarks();
+  if (currentView === "home") loadSmartHome();
+}
 setInterval(refreshStatus, STATUS_REFRESH_MS);
+setInterval(() => { if (currentView === "home" && !document.hidden) loadSmartHome(); }, SMART_REFRESH_MS);
 document.addEventListener("visibilitychange", refreshStatus);
 </script>
 </body>

@@ -61,3 +61,76 @@ ICONS = {
     "c" * 32 + ".png": icon_png(_ring(30, 90, 190)),
     "d" * 32 + ".png": icon_png(lambda x, y: (240, 180, 40, 255) if abs(y) < 0.9 * (0.5 - x) and x > -0.5 else (35, 40, 50, 255)),
 }
+
+
+def _reading(key, name, state, unit="", group="", words=None, **extra):
+    return {"key": key, "name": name, "state": state, "unit": unit, "group": group, "words": words or {},
+            "responding": state != "unavailable", "known": state not in (None, "unknown", "unavailable"), **extra}
+
+
+def _item(item_id, name, room, kind, state, actions, **extra):
+    return {"id": item_id, "name": name, "room": room, "type": kind, "state": state, "actions": actions,
+            "responding": state != "unavailable", "known": state not in (None, "unknown", "unavailable"), **extra}
+
+
+# The Smart home view, as the server sends it: invented names, 192.0.2.x only.
+SMART_HOME = {
+    "rooms": [
+        {"name": "Lounge", "temperature": _reading("t", "t", "15.0", "°C"), "humidity": _reading("h", "h", "48", "%")},
+        {"name": "Hallway", "temperature": _reading("t", "t", "19.7", "°C"), "humidity": _reading("h", "h", "55", "%")},
+        {"name": "Bedroom", "temperature": _reading("t", "t", "20.7", "°C"), "humidity": _reading("h", "h", "67", "%")},
+        {"name": "Kitchen", "temperature": None, "humidity": None},
+        {"name": "Office", "temperature": None, "humidity": None},
+        {"name": "Guest room", "temperature": None, "humidity": None},
+    ],
+    "items": [
+        _item("lounge-lamp", "Lamp", "Lounge", "light", "on", ["off", "on"], on=True),
+        _item("lounge-air-con", "Air con", "Lounge", "climate", "heat", ["set_mode", "set_temperature"],
+              mode="heat", current=19.2, target=19.5, minimum=16, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        _item("lounge-speaker", "Speaker", "Lounge", "media_player", "playing", ["pause", "play", "volume"], volume=18, playing=True),
+        _item("hall-lights", "Lights", "Hallway", "light", "unavailable", ["off", "on"], on=False),
+        _item("hall-scene-bright", "Bright", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
+        _item("hall-scene-dimmed", "Dimmed", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
+        _item("hall-scene-night", "Nightlight", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
+        _item("hall-heating", "Heating", "Hallway", "climate", "heat", ["set_mode", "set_temperature"],
+              mode="heat", current=19.4, target=19.4, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+        _item("bedroom-heating", "Heating", "Bedroom", "climate", "idle", ["set_mode", "set_temperature"],
+              mode="heat", current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+        _item("bedroom-speaker", "Speaker", "Bedroom", "media_player", "paused", ["pause", "play", "volume"], volume=40, playing=False),
+        _item("kitchen-speaker", "Speaker", "Kitchen", "media_player", "paused", ["pause", "play", "volume"], volume=None, playing=False),
+        _item("office-screen", "Screen", "Office", "switch", "on", ["off", "on"], on=True),
+    ],
+    "people": [_reading("alex", "Alex", "home"), _reading("sam", "Sam", "not_home", words={"home": "Home", "not_home": "Away"})],
+    "internet": [_reading("download", "Download", "99.2", "Mbit/s"), _reading("upload", "Upload", "69", "Mbit/s"),
+                 _reading("ping", "Ping", "43", "ms")],
+    "whole_house": [
+        _reading("air-con-power", "Using now", "0", "W", "Air con energy"),
+        _reading("air-con-energy", "Total so far", "95", "kWh", "Air con energy"),
+        _reading("internet-link", "Internet link", "on", group="Network", words={"on": "Online", "off": "Offline"}),
+        _reading("updates", "Updates", "0", group="Other", words={"0": "Up to date"}),
+        _reading("shopping", "Shopping list", "unknown", group="Other"),
+    ],
+    "alarm": _reading("alarm", "Alarm", "disarmed"),
+    "weather": _reading("weather", "Outside", "cloudy", temperature=5.7, humidity=91),
+    "ha_link": "http://192.0.2.30:8123",
+}
+
+
+def smart_action(item_id, body):
+    """What the fake server answers to one control: the item as Home Assistant now reports it."""
+    items = [dict(x) for x in SMART_HOME["items"]]
+    item = next((x for x in items if x["id"] == item_id), None)
+    if item is None:
+        return {"detail": "No such item"}
+    action, value = (body or {}).get("action"), (body or {}).get("value")
+    if action in ("on", "off"):
+        item.update(state=action, on=action == "on")
+    elif action == "set_mode":
+        item.update(mode=value, state=value)
+    elif action == "set_temperature":
+        item.update(target=value)
+    elif action == "volume":
+        item.update(volume=value)
+    elif action in ("play", "pause"):
+        item.update(playing=action == "play", state="playing" if action == "play" else "paused")
+    return {"item": item, "message": f"{item['name']} sent"}
