@@ -1370,7 +1370,16 @@ function smItemState(item) {
   return item.state || "Unknown";
 }
 
+/* A TV: a switch when Home Assistant can do the other state, else just On or Off. */
+function smPower(item) {
+  const dead = smDead(item);
+  const can = (item.actions || []).includes(item.on ? "off" : "on");
+  return [h("div", { class: "ln" }, h("span", {}, item.name),
+    h("b", { class: dead ? smClass(item) : "" }, dead ? smItemWord(item) : can ? smSwitch(item) : item.on ? "On" : "Off"))];
+}
+
 function smItemLines(item) {
+  if (item.power) return smPower(item);
   if (item.type === "light" || item.type === "switch") {
     return [h("div", { class: "ln" }, h("span", {}, item.name),
       h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? smItemWord(item) : smSwitch(item)))];

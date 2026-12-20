@@ -75,10 +75,12 @@ cp smarthome.example.json smarthome.json
 |---|---|
 | `ha_link` | Optional. The address behind "Open Home Assistant". |
 | `rooms[]` | `name`, plus optional `temperature` and `humidity` sensor entities. Every item belongs to a listed room. |
-| `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool; `[]` means no mode buttons, only a heating target), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
+| `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool; `[]` means no mode buttons, only a heating target), `power` (`true` on a media player such as a TV: one on/off switch instead of play and volume), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
 | `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. |
 
-What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume. Sensors, the alarm, people and weather are shown only.
+What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume, or switch on and off with `"power": true`. Sensors, the alarm, people and weather are shown only.
+
+**Switching a TV on.** Home Assistant can usually switch a TV off, but needs Wake on LAN to switch it on. Until that is set up the tab shows a plain "Off" for a TV that is off. In Home Assistant, add `wake_on_lan:` to `configuration.yaml`, then an automation with the TV's own "turn on" trigger (for example `webostv.turn_on` or `samsungtv.turn_on`) that calls `wake_on_lan.send_magic_packet` with the TV's MAC address. The TV's own network standby setting must be on too.
 
 If Home Assistant is unreachable, refuses the token, or the file has a mistake, the tab says which, the controls are off, and the other tabs keep working. State is fetched by the server, with a short timeout and a brief cache, so several open browsers do not multiply requests.
 

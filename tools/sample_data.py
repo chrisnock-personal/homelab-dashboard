@@ -101,6 +101,8 @@ SMART_HOME = {
         _item("bedroom-heating", "Heating", "Bedroom", "climate", "heat", ["set_mode", "set_temperature"],
               mode="heat", action="idle", current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=[]),
         _item("bedroom-speaker", "Speaker", "Bedroom", "media_player", "paused", ["pause", "play", "volume"], volume=40, playing=False),
+        _item("bedroom-tv", "TV", "Bedroom", "media_player", "on", ["off", "on"], power=True, on=True),
+        _item("guest-tv", "TV", "Guest room", "media_player", "off", ["off"], power=True, on=False),
         _item("kitchen-speaker", "Speaker", "Kitchen", "media_player", "paused", ["pause", "play", "volume"], volume=None, playing=False),
         _item("office-screen", "Screen", "Office", "switch", "on", ["off", "on"], on=True),
     ],

@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ from bookmarks import (
     status_key,
 )
 from smarthome import (
+    POWER_WAIT_SECONDS,
     SETTLE_SECONDS,
     HomeAssistant,
     HomeAssistantError,
@@ -679,12 +681,20 @@ def create_app(
             raise HTTPException(status_code=exc.status, detail=str(exc))
         # Home Assistant often reports the new state a moment after the action returns.
         # Read once more, so a switch does not flick back until the next 15 s refresh.
-        await asyncio.sleep(SETTLE_SECONDS)
-        try:
-            states = await ha_cache.get(fresh=True)
-        except HomeAssistantError:
-            states = {}  # the action went through; the page shows Unknown until the next refresh
-        return {"item": item_view(item, states), "message": f"{item.name} sent"}
+        # A TV takes longer to start, so for one of those keep looking for a few seconds.
+        wanted = body.get("action") == "on"
+        deadline = time.monotonic() + (POWER_WAIT_SECONDS if item.power else 0)
+        while True:
+            await asyncio.sleep(SETTLE_SECONDS)
+            try:
+                states = await ha_cache.get(fresh=True)
+            except HomeAssistantError:
+                states = {}  # the action went through; the page shows Unknown until the next refresh
+            view = item_view(item, states)
+            if not item.power or (view["known"] and view["on"] == wanted):
+                return {"item": view, "message": f"{item.name} sent"}
+            if time.monotonic() >= deadline:
+                return {"item": view, "message": f"{item.name} sent. It has not reported the change yet"}
 
     if STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")

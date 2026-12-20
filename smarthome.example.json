@@ -109,6 +109,13 @@
       "name": "Screen",
       "room": "Office",
       "entity": "switch.example_office_screen"
+    },
+    {
+      "id": "bedroom-tv",
+      "name": "TV",
+      "room": "Bedroom",
+      "entity": "media_player.example_bedroom_tv",
+      "power": true
     }
   ],
   "people": [
