@@ -20,7 +20,7 @@ Screenshots use sample data with placeholder names and 192.0.2.x addresses. Ligh
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
 
 ## Setup
-Needs Python 3.9 or newer (tested on 3.13).
+Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
 
 ```sh
 python3 -m venv .venv
@@ -60,6 +60,8 @@ Wear and health are shown only where Proxmox returns them. Wear is shown as Prox
 2. Create the venv there: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 3. Install the unit: `cp homelab-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-dashboard`.
 4. Check: `systemctl status homelab-dashboard` and open `http://<server>:8000/`.
+
+**Upgrading from an earlier version:** `PVE_VERIFY_SSL` now defaults to `true` (the old default was `false`). Before you restart, check your `.env`. If Proxmox uses a self-signed certificate and you have not fixed that, set `PVE_VERIFY_SSL=false` explicitly, or the dashboard will lose its Proxmox connection.
 
 ## Rollback
 1. Keep the previous `app.py` and `static/` copied aside before deploying.

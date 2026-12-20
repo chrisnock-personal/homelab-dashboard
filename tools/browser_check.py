@@ -217,6 +217,34 @@ def main():
         check("empty storage names Datastore.Audit", "Datastore.Audit" in page.inner_text("#storage-body"))
         ctx.close()
 
+        # 12. Unknown disk health is not shown as healthy; PASSED still is
+        unknown = json.loads(json.dumps(S.DISKS))
+        unknown[0]["health"] = "UNKNOWN"
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": {"items": unknown}})
+        page.goto(url)
+        page.wait_for_selector("#disks-body tbody tr")
+        unknown_cls = page.locator("#disks-body .badge", has_text="UNKNOWN").get_attribute("class") or ""
+        passed_cls = page.locator("#disks-body .badge", has_text="PASSED").first.get_attribute("class") or ""
+        check("UNKNOWN disk health has no green badge", "running" not in unknown_cls.split(), unknown_cls)
+        check("PASSED disk health still shows green", "running" in passed_cls.split(), passed_cls)
+        check("unknown health: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # 13. Whole /api/containers failure keeps rows, marks them old, and says so
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page)
+        page.goto(url)
+        page.wait_for_selector("#ct-body tbody tr")
+        install_routes(page, overrides={"/api/containers": (500, "container query failed")})
+        page.evaluate("refreshAll()")
+        page.wait_for_selector("#ct-notice .notice")
+        check("containers failure keeps the old rows", page.locator("#ct-body tbody tr").count() == 4)
+        check("containers failure marks rows old", page.locator("#ct-body tbody tr.old").count() == 4)
+        check("containers failure says data is from an earlier time", "Showing data from" in page.inner_text("#ct-notice") and "No data yet" not in page.inner_text("#ct-notice"))
+        check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
+        ctx.close()
+
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]

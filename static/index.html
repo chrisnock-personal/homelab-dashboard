@@ -317,7 +317,9 @@ async function loadContainers() {
       else store.hosts[r.host] = { ok: false, error: r.error || "unknown error", host_ip: r.host_ip, containers: prev.containers, at: prev.at };
     }
   } catch (err) {
-    store.containers = { data: null, error: err.message, at: null };
+    // Keep the last good data and its time, so the rows are shown as old.
+    const prev = store.containers || { data: null, at: null };
+    store.containers = { data: prev.data, error: err.message, at: prev.at };
   }
 }
 
@@ -379,7 +381,7 @@ function attentionItems() {
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} not answering`);
   }
-  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"]]) {
+  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"]]) {
     if (store[key] && store[key].error) items.push(`${label} not refreshing`);
   }
   return items;
@@ -439,14 +441,15 @@ function renderDisks() {
   const rows = items.map((d, i) => {
     const health = d.health ? String(d.health) : null;
     const bad = health && /fail|bad|critical/i.test(health);
-    const open = (ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
+    const good = health && /^(passed|ok)$/i.test(health.trim());
+    const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
     return h("tr", { class: "clickable", tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${orNR(d.device)}` },
       h("td", { "data-label": "Device", class: "mono" }, orNR(d.device)),
       h("td", { "data-label": "Model" }, orNR(d.model)),
       h("td", { "data-label": "Connection" }, orNR(d.type)),
       h("td", { "data-label": "Size" }, d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
       h("td", { "data-label": "Used for" }, orNR(d.used)),
-      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : health ? "running" : ""}` }, health || "not reported")),
+      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, health || "not reported")),
       h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
@@ -535,7 +538,8 @@ function renderContainers() {
     return h("div", { class: "notice warn", role: "alert" }, h("b", {}, `${n} not answering. `), `${r.error}. ${r.at ? `Showing containers from ${fmtTime(r.at)} (old).` : "No data yet."}`);
   });
   if (!entry || (!entry.data && !entry.error)) { clear($("ct-body"), h("div", { class: "empty" }, "Loading containers…")); $("ct-sub").textContent = ""; return; }
-  const all = hostNames.flatMap(n => (store.hosts[n].containers || []).map(c => ({ ...c, _old: !store.hosts[n].ok })));
+  const listFailed = !!entry.error;
+  const all = hostNames.flatMap(n => (store.hosts[n].containers || []).map(c => ({ ...c, _old: listFailed || !store.hosts[n].ok })));
   const running = all.filter(c => c.status === "running").length;
   $("ct-sub").textContent = hostNames.length ? `${running} of ${all.length} running · ${hostNames.length} host${hostNames.length === 1 ? "" : "s"}` : "No container hosts configured";
   const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
