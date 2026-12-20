@@ -957,7 +957,7 @@ def main():
         check("confirmed reboot sends one POST to the VM path", any(a[0] == "POST" and a[1].endswith("/api/vms/110/reboot") for a in actions), str(actions))
         ctx.close()
 
-        # 6. Logs viewer: pause and line count
+        # 6. Logs viewer: pause, line count, and the export menu
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
         page.goto(metrics_url)
@@ -969,8 +969,74 @@ def main():
         check("logs pause button toggles to Resume", page.inner_text("#logs-pause") == "Resume")
         page.select_option("#logs-tail", "50")
         page.screenshot(path=str(SHOTS / "logs-dark.png"))
+
+        # 6a. Export menu: keyboard, Escape closes only the menu, and each item works
+        export = page.locator("#logs-export")
+        menu = page.locator("#logs-export-menu")
+        check("export: the button says it opens a menu", export.get_attribute("aria-haspopup") == "menu" and export.get_attribute("aria-expanded") == "false")
+        export.focus()
+        page.keyboard.press("ArrowDown")
+        check("export: ArrowDown opens the menu on the first item", menu.is_visible() and page.evaluate("document.activeElement.dataset.export") == "log")
+        check("export: the button says the menu is open", export.get_attribute("aria-expanded") == "true")
+        page.keyboard.press("ArrowDown")
+        check("export: ArrowDown moves to the next item", page.evaluate("document.activeElement.dataset.export") == "txt")
+        page.keyboard.press("Escape")
+        check("export: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal") and page.evaluate("document.activeElement.id") == "logs-export")
+        page.keyboard.press("Enter")
+        check("export: Enter opens the menu again", menu.is_visible())
+        page.keyboard.press("Escape")
+        unsafe = page.evaluate("safeFilePart('../My App: logs/..\\\\n<script>')")
+        check("export: file names keep only safe characters", re.fullmatch(r"[a-z0-9][a-z0-9._-]*", unsafe) is not None and ".." not in unsafe and "/" not in unsafe and "\\\\" not in unsafe, unsafe)
+        check("export: an empty name still gives a usable one", page.evaluate("safeFilePart('')") == "container")
+
+        shown = page.evaluate("document.getElementById('logs-output').textContent")
+        for ext, label in (("log", "Download as .log"), ("txt", "Download as .txt")):
+            export.click()
+            with page.expect_download() as info:
+                page.get_by_role("menuitem", name=label).click()
+            dl = info.value
+            name = dl.suggested_filename
+            text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
+            check(f"export: {ext} file name is safe and dated", re.fullmatch(r"logs-app_example_d-\d{4}-\d{2}-\d{2}-\d{4}\." + ext, name) is not None, name)
+            check(f"export: {ext} file holds exactly what is on screen", text == shown)
+            check(f"export: {ext} says it saved", f"Saved {name}" in page.inner_text("#toast"))
+
+        export.click()
+        page.get_by_role("menuitem", name="Copy to clipboard").click()
+        page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
+        check("export: Copy says the logs were copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
+        check("export: no console errors", not errors, "; ".join(errors)[:200])
         page.click("#logs-close")
         check("logs close", not page.is_visible("#logs-modal"))
+        ctx.close()
+
+        # 6b. Over plain http the clipboard API is not offered, so Copy uses the selection fallback
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page)
+        page.goto(metrics_url.replace("127.0.0.1", "dashboard.test"))
+        page.wait_for_selector("#ct-body tbody tr")
+        page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+        page.wait_for_selector("text=model loaded")
+        check("export over plain http: the page is not a secure page", page.evaluate("!window.isSecureContext"))
+        page.click("#logs-export")
+        page.get_by_role("menuitem", name="Copy to clipboard").click()
+        page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
+        check("export over plain http: Copy falls back and says copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
+        ctx.close()
+
+        # 6c. The export menu fits a phone
+        ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("#ct-body tbody tr")
+        page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+        page.wait_for_selector("text=model loaded")
+        page.tap("#logs-export")
+        menu = page.locator("#logs-export-menu")
+        box = menu.bounding_box()
+        check("export: the menu fits a phone", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, str(box))
+        page.keyboard.press("Escape")
+        check("export on a phone: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal"))
         ctx.close()
 
         # 7. Filter narrows VMs and containers

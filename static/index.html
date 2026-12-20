@@ -114,6 +114,11 @@ table.tbl{width:100%;border-collapse:collapse}
 .logs-head{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 .logs-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .logs-controls select{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
+.logs-export{position:relative}
+.export-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:190px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:5px;display:flex;flex-direction:column;gap:2px;box-shadow:0 14px 34px rgba(0,0,0,.4);z-index:10}
+.export-menu button{text-align:left;background:none;border:0;color:var(--text);font:inherit;font-size:13.5px;padding:9px 11px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.export-menu button:hover,.export-menu button:focus-visible{background:var(--surface);outline:none}
+.export-menu button:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 #logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:62vh}
 #toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(100vw - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
 #toast.show{opacity:1;transform:none}
@@ -266,6 +271,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   table.tbl td.actions-cell::before{content:none}
   table.tbl td.actions-cell button{flex:1 1 auto;margin-left:0}
   .drawer{width:100vw}
+  .logs-export{position:static}
+  .export-menu{position:fixed;left:12px;right:12px;bottom:12px;top:auto;min-width:0}
   .modal-backdrop{align-items:flex-end;padding:0}
   .modal{border-radius:14px 14px 0 0;max-width:none}
 }
@@ -374,6 +381,14 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
         </select>
         <button type="button" id="logs-pause">Pause</button>
         <button type="button" id="logs-refresh">Refresh</button>
+        <div class="logs-export">
+          <button type="button" id="logs-export" aria-haspopup="menu" aria-expanded="false" aria-controls="logs-export-menu">Export</button>
+          <div class="export-menu" id="logs-export-menu" role="menu" aria-labelledby="logs-export" hidden>
+            <button type="button" role="menuitem" data-export="log">Download as .log</button>
+            <button type="button" role="menuitem" data-export="txt">Download as .txt</button>
+            <button type="button" role="menuitem" data-export="copy">Copy to clipboard</button>
+          </div>
+        </div>
         <button type="button" id="logs-close">Close</button>
       </div>
     </div>
@@ -811,7 +826,7 @@ function openLogs(host, name) {
   clearInterval(logTimer);
   logTimer = setInterval(() => { if (!logsPaused) fetchLogs(); }, LOG_REFRESH_MS);
 }
-function closeLogs() { $("logs-modal").hidden = true; clearInterval(logTimer); logTimer = null; logTarget = null; }
+function closeLogs() { closeExportMenu(); $("logs-modal").hidden = true; clearInterval(logTimer); logTimer = null; logTarget = null; }
 function toggleLogsPause() {
   logsPaused = !logsPaused;
   $("logs-pause").textContent = logsPaused ? "Resume" : "Pause";
@@ -830,6 +845,65 @@ async function fetchLogs() {
   } catch (err) {
     pre.textContent = `Could not read logs: ${err.message}`;
   }
+}
+
+/* ---------- exporting logs: exactly what is on screen, nothing fetched again ---------- */
+/* A file name is built from safe characters only, so a container name can never shape a path. */
+function safeFilePart(name) {
+  const part = String(name || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/\.{2,}/g, ".").replace(/^[-.]+|[-.]+$/g, "").slice(0, 60);
+  return part || "container";
+}
+function logFileName(ext) {
+  const d = new Date(), p = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  return `logs-${safeFilePart(logTarget && logTarget.name)}-${stamp}.${ext}`;
+}
+function downloadLogs(ext) {
+  const text = $("logs-output").textContent;
+  const fileName = logFileName(ext);
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Saved ${fileName}`);
+}
+async function copyLogs() {
+  const text = $("logs-output").textContent;
+  try {
+    // The clipboard API needs https or localhost; over plain http it is not offered.
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); toast("Logs copied"); return; }
+  } catch (err) {}
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-1000px";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+  area.remove();
+  if (ok) toast("Logs copied");
+  else toast("Could not copy the logs. Select the text and copy it by hand.", "err");
+}
+function exportItems() { return [...$("logs-export-menu").querySelectorAll("[role=menuitem]")]; }
+function openExportMenu(focusLast = false) {
+  const menu = $("logs-export-menu");
+  menu.hidden = false;
+  $("logs-export").setAttribute("aria-expanded", "true");
+  const items = exportItems();
+  (focusLast ? items[items.length - 1] : items[0]).focus();
+}
+function closeExportMenu(refocus = false) {
+  const menu = $("logs-export-menu");
+  if (menu.hidden) return;
+  menu.hidden = true;
+  $("logs-export").setAttribute("aria-expanded", "false");
+  if (refocus) $("logs-export").focus();
 }
 
 /* ---------- bookmarks (kept apart from the Metrics data, so neither can break the other) ---------- */
@@ -1635,6 +1709,35 @@ $("logs-close").addEventListener("click", closeLogs);
 $("logs-pause").addEventListener("click", toggleLogsPause);
 $("logs-refresh").addEventListener("click", fetchLogs);
 $("logs-tail").addEventListener("change", fetchLogs);
+$("logs-export").addEventListener("click", () => { if ($("logs-export-menu").hidden) openExportMenu(); else closeExportMenu(); });
+$("logs-export").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") { e.preventDefault(); openExportMenu(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); openExportMenu(true); }
+  else if (e.key === "Escape") { e.preventDefault(); closeExportMenu(); }
+});
+$("logs-export-menu").addEventListener("keydown", (e) => {
+  const items = exportItems();
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeExportMenu(true); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(i + step + items.length) % items.length].focus();
+  } else if (e.key === "Home") { e.preventDefault(); items[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); items[items.length - 1].focus(); }
+  else if (e.key === "Tab") { closeExportMenu(); }
+});
+$("logs-export-menu").addEventListener("click", (e) => {
+  const item = e.target.closest("[data-export]");
+  if (!item) return;
+  const kind = item.dataset.export;
+  closeExportMenu(true);
+  if (kind === "copy") copyLogs();
+  else downloadLogs(kind);
+});
+document.addEventListener("click", (e) => {
+  if (!$("logs-export-menu").hidden && !$("logs-export-menu").contains(e.target) && !$("logs-export").contains(e.target)) closeExportMenu();
+});
 $("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
 $("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
 document.addEventListener("keydown", (e) => {
