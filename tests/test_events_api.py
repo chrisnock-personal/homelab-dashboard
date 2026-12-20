@@ -67,3 +67,16 @@ def test_the_calendar_backup_is_for_admins_only(tmp_path):
     assert sam.get("/api/calendar/backup").status_code == 403
     backup = admin.get("/api/calendar/backup")
     assert backup.status_code == 200 and len(backup.json()["events"]) == 1
+
+
+def test_an_admin_can_save_a_former_members_event_with_its_owner(tmp_path):
+    app = make_app(tmp_path)
+    people_path = tmp_path / "people.json"
+    admin = admin_client(people_path, app)
+    sam, sam_id = member_client(app, people_path, "Sam", "2222")
+    event_id = sam.post("/api/calendar/events", json=event_body(sam_id)).json()["event"]["id"]
+    assert admin.delete(f"/api/people/{sam_id}").status_code == 200  # Sam leaves; the event stays
+    saved = admin.patch(f"/api/calendar/events/{event_id}", json={**event_body(sam_id), "title": "Still Sam's"})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["event"]["person_id"] == sam_id and saved.json()["event"]["title"] == "Still Sam's"
+    assert admin.patch(f"/api/calendar/events/{event_id}", json={"person_id": "nobody"}).status_code == 400  # a new owner must exist
