@@ -193,9 +193,10 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .rooms .box h3{display:flex;justify-content:space-between;gap:8px;font-size:15px;margin-bottom:4px}
 .rooms .box h3 span{color:var(--muted);font-weight:500;font-size:13px}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
-.ln > span:first-child{min-width:0;overflow-wrap:anywhere}
+.ln > span:first-child{min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln b{font-weight:600;text-align:right}
 .ln b.no{color:var(--muted);font-weight:500}
+.ln b.bad{color:var(--bad);font-weight:600}
 .sw{flex:none;width:40px;height:22px;border-radius:99px;padding:0;position:relative;background:var(--surface2);border:1px solid var(--border)}
 .sw i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:left .15s}
 .sw.is{background:var(--goodbg);border-color:var(--good)}
@@ -1211,6 +1212,8 @@ let smartHome = null;          // the last answer from /api/smarthome
 const smartBusy = new Set();    // item ids with an action running, so one press at a time
 const smartPending = new Map(); // quick + / - presses: one final value per item and field
 const MODE_WORDS = { off: "Off", heat: "Heat", cool: "Cool", auto: "Auto", dry: "Dry", fan_only: "Fan", heat_cool: "Auto" };
+const ACTION_WORDS = { idle: "idle", heating: "heating", cooling: "cooling", drying: "drying", fan: "fanning", off: "off" };
+const WEATHER_WORDS = { clear: "Clear", sunny: "Sunny", cloudy: "Cloudy", partlycloudy: "Partly cloudy", rainy: "Rainy", pouring: "Pouring", snowy: "Snowy", fog: "Fog", windy: "Windy", lightning: "Lightning", hail: "Hail", exceptional: "Exceptional" };
 const ALARM_WORDS = { disarmed: "Off", armed_home: "Armed, home", armed_away: "Armed, away", armed_night: "Armed, night", armed_vacation: "Armed, holiday", triggered: "Triggered", pending: "Arming", arming: "Arming", disarming: "Disarming" };
 
 function fmtNum(n) { return String(Math.round(Number(n) * 10) / 10); }
@@ -1218,7 +1221,9 @@ function smWord(reading) {
   if (!reading) return "";
   if (reading.responding === false || reading.state === "unavailable") return "Not responding";
   if (!reading.known) return "Unknown";
-  return (reading.words && reading.words[reading.state]) || reading.state;
+  const words = reading.domain === "weather" ? { ...WEATHER_WORDS, ...(reading.words || {}) } : reading.words;
+  const word = (words && words[reading.state]) || reading.state;
+  return reading.domain === "weather" ? word.charAt(0).toUpperCase() + word.slice(1) : word;
 }
 function smValue(reading) {
   if (!reading) return "";
@@ -1226,9 +1231,31 @@ function smValue(reading) {
   return reading.unit && reading.known && reading.responding !== false ? `${word} ${reading.unit}` : word;
 }
 function smShort(reading) { return smValue(reading); }
+/* A temperature reads 15°, not 15.0 °C. */
+function smTemp(reading) {
+  if (!reading) return "";
+  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (!reading.known) return "Unknown";
+  const n = Number(reading.state);
+  return Number.isFinite(n) ? `${fmtNum(n)}°` : smWord(reading);
+}
+function smPercent(reading) {
+  if (!reading) return "";
+  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (!reading.known) return "Unknown";
+  const n = Number(reading.state);
+  return Number.isFinite(n) ? `${fmtNum(n)}%` : smWord(reading);
+}
 function smItemWord(item) { return item.responding ? (item.known ? "" : "Unknown") : "Not responding"; }
 function smBusy(item) { return smartBusy.has(item.id); }
-function smDead(item) { return !item.responding || !item.known; }
+/* A scene is "unknown" until its first use: that is normal, not dead. */
+function smDead(item) {
+  if (!item.responding) return true;
+  if (item.type === "scene") return false;
+  return !item.known;
+}
+/* Red for a device that does not answer; muted for one that answered "unknown". */
+function smClass(item) { return item.responding ? "no" : "bad"; }
 
 async function loadSmartHome(force = false) {
   try {
@@ -1264,6 +1291,12 @@ async function smAction(item, action, value) {
   } finally {
     smartBusy.delete(item.id);
     renderSmartHome();
+    // A press made while this action ran, such as + then a mode, is sent now.
+    for (const [key, entry] of [...smartPending.entries()].filter(([k]) => k.startsWith(`${item.id}:`))) {
+      smartPending.delete(key);
+      clearTimeout(entry.timer);
+      await smAction(item, key.slice(item.id.length + 1), entry.value);
+    }
   }
 }
 
@@ -1279,7 +1312,7 @@ function smStep(item, action, delta, out, min, max, step, suffix = "°") {
   out.dataset.value = entry.value;
   out.textContent = `${fmtNum(entry.value)}${suffix}`;
   clearTimeout(entry.timer);
-  entry.timer = setTimeout(() => { smartPending.delete(key); smAction(item, action, entry.value); }, 500);
+  entry.timer = setTimeout(() => { if (smBusy(item)) return; smartPending.delete(key); smAction(item, action, entry.value); }, 500);
   smartPending.set(key, entry);
 }
 
@@ -1289,9 +1322,13 @@ function smSwitch(item) {
 }
 
 function smClimate(item) {
+  const bits = [];
+  if (item.mode) bits.push(MODE_WORDS[item.mode] || item.mode);
+  if (item.target !== null && item.target !== undefined) bits.push(`set ${fmtNum(item.target)}°`);
+  if (item.action) bits.push(ACTION_WORDS[item.action] || item.action);
+  else if (item.current !== null && item.current !== undefined) bits.push(`${fmtNum(item.current)}° now`);
   const lines = [h("div", { class: "ln" }, h("span", {}, item.name),
-    h("b", { class: smDead(item) ? "no" : "" }, smDead(item) ? smItemWord(item)
-      : `${MODE_WORDS[item.mode] || item.mode || "Unknown"}${item.current !== null && item.current !== undefined ? `, ${fmtNum(item.current)}° now` : ""}`))];
+    h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? smItemWord(item) : bits.join(", ") || "Unknown"))];
   if (!smDead(item) && item.modes && item.modes.length) {
     lines.push(h("div", { class: "modes" }, item.modes.map(mode =>
       h("button", { type: "button", "aria-pressed": String(item.mode === mode), "aria-label": `${item.name} ${mode}`,
@@ -1311,6 +1348,9 @@ function smClimate(item) {
 }
 
 function smMedia(item) {
+  if (smDead(item)) {
+    return [h("div", { class: "ln" }, h("span", {}, item.name), h("b", { class: "bad" }, smItemWord(item) || "Not responding"))];
+  }
   const out = item.volume === null || item.volume === undefined ? null : h("output", { "data-value": item.volume, "aria-label": `${item.name} volume` }, `${item.volume}%`);
   return [h("div", { class: "ln" }, h("span", {}, item.name),
     h("b", {}, h("span", { class: "step" },
@@ -1323,14 +1363,22 @@ function smMedia(item) {
         "data-sm-key": `louder:${item.id}`, onclick: () => smStep(item, "volume", 5, out, 0, 100, 1, "%") }, "+"))))];
 }
 
+function smItemState(item) {
+  if (smDead(item)) return smItemWord(item) || "Not responding";
+  if (item.type === "alarm_control_panel") return ALARM_WORDS[item.state] || item.state;
+  if (item.type === "weather") return (WEATHER_WORDS[item.state] || item.state || "").replace(/^./, c => c.toUpperCase());
+  return item.state || "Unknown";
+}
+
 function smItemLines(item) {
   if (item.type === "light" || item.type === "switch") {
     return [h("div", { class: "ln" }, h("span", {}, item.name),
-      h("b", { class: smDead(item) ? "no" : "" }, smDead(item) ? smItemWord(item) : smSwitch(item)))];
+      h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? smItemWord(item) : smSwitch(item)))];
   }
   if (item.type === "climate") return smClimate(item);
   if (item.type === "media_player") return smMedia(item);
-  return [];
+  // sensor, binary_sensor, alarm, person, weather: a read-only line, never silently dropped
+  return [h("div", { class: "ln" }, h("span", {}, item.name), h("b", { class: smDead(item) ? smClass(item) : "" }, smItemState(item)))];
 }
 
 function smScenes(items) {
@@ -1345,20 +1393,21 @@ function smGlance() {
   const bad = home.items.filter(smDead);
   const outside = home.weather;
   const inHome = home.people.filter(p => p.state === "home").map(p => p.name);
-  const everyoneOut = home.people.length && home.people.filter(p => p.known).length && !inHome.length;
+  const known = home.people.filter(p => p.known);
+  const everyoneOut = home.people.length && known.length === home.people.length && !inHome.length;
   const speed = home.internet;
   return h("div", { class: "glance" },
     h("div", { class: "box" }, h("div", { class: "k" }, "Needs a look"),
       h("div", { class: `v${bad.length ? " on" : " ok"}` }, bad.length ? `${bad.length} thing${bad.length === 1 ? "" : "s"}` : "All well"),
-      h("div", { class: "s" }, bad.length ? bad.slice(0, 4).map(i => i.name).join(", ") : "Everything answers")),
+      h("div", { class: "s" }, bad.length ? bad.slice(0, 4).map(i => `${i.name} (${i.room})`).join(", ") : "Everything answers")),
     h("div", { class: "box" }, h("div", { class: "k" }, "Home"),
       h("div", { class: "v" }, home.people.length ? (inHome.length ? inHome.join(", ") : everyoneOut ? "Nobody" : "Unknown") : "Not set"),
-      h("div", { class: "s" }, home.people.length ? (inHome.length ? "Is in" : "Everyone is out") : "No people in smarthome.json")),
+      h("div", { class: "s" }, home.people.length ? (inHome.length ? "Is in" : everyoneOut ? "Everyone is out" : known.length ? "Some locations unknown" : "Location unknown") : "No people in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, "Alarm"),
       h("div", { class: "v" }, home.alarm ? (home.alarm.responding === false ? "Not responding" : !home.alarm.known ? "Unknown" : ALARM_WORDS[home.alarm.state] || home.alarm.state) : "Not set"),
       h("div", { class: "s" }, home.alarm ? "Shown only, no button" : "No alarm in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, "Outside"),
-      h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${outside.temperature}°` : outside ? smValue(outside) : "Not set"),
+      h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${fmtNum(outside.temperature)}°` : outside ? smValue(outside) : "Not set"),
       h("div", { class: "s" }, outside ? [smValue(outside), outside.humidity !== undefined && outside.humidity !== null ? `humidity ${outside.humidity}%` : ""].filter(Boolean).join(", ") : "No weather in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, "Internet"),
       h("div", { class: "v" }, speed.length ? smValue(speed[0]) : "Not set"),
@@ -1376,7 +1425,9 @@ function smRooms() {
     if (q && !shown.length && !roomMatch) return null;
     const lines = shown.filter(i => i.type !== "scene").flatMap(smItemLines);
     const scenes = smScenes(shown.filter(i => i.type === "scene"));
-    const temp = room.temperature ? smShort(room.temperature) : "";
+    if (room.humidity) lines.push(h("div", { class: "ln" }, h("span", {}, "Humidity"),
+      h("b", { class: room.humidity.responding === false ? "bad" : "" }, smPercent(room.humidity))));
+    const temp = room.temperature ? smTemp(room.temperature) : "";
     return h("div", { class: "box", "data-room": room.name },
       h("h3", {}, room.name, h("span", {}, temp)),
       lines.length ? lines : null, scenes,
@@ -1393,7 +1444,7 @@ function smWhole() {
     groups.get(name).push(reading);
   }
   const boxes = [...groups].map(([name, readings]) => h("div", { class: "box" }, h("h3", {}, name),
-    readings.map(r => h("div", { class: "ln" }, h("span", {}, r.name), h("b", { class: r.responding === false ? "no" : "" }, smValue(r))))));
+    readings.map(r => h("div", { class: "ln" }, h("span", {}, r.name), h("b", { class: r.responding === false ? "bad" : "" }, smValue(r))))));
   if (home.ha_link) boxes.push(h("a", { class: "box ha-link", href: home.ha_link, target: "_blank", rel: "noopener noreferrer" }, "Open Home Assistant ↗"));
   return h("div", { class: "stack" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Whole house"))), ...boxes);
 }
@@ -1409,7 +1460,7 @@ function renderSmartHome() {
   }
   if (smartHome.error) {
     const err = smartHome.error;
-    const lead = err.kind === "config" ? "The smart home file has a mistake. " : err.kind === "refused" ? "Home Assistant refused the token. " : "Home Assistant cannot be reached. ";
+    const lead = err.kind === "config" ? "The smart home file has a mistake. " : err.kind === "settings" ? "There is a mistake in the settings. " : err.kind === "refused" ? "Home Assistant refused the token. " : "Home Assistant cannot be reached. ";
     clear(view, h("div", { class: "notice err", role: "alert" }, h("b", {}, lead), err.message,
       h("div", { class: "sm" }, "Controls are off until this is fixed. The other tabs are not affected.")));
     return;

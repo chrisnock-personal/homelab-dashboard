@@ -62,6 +62,8 @@ class FakeHomeAssistant:
         self.states = states if states is not None else STATES
         self.requests = []
         self.calls = []  # (domain, service, data)
+        self.timeouts = []  # the timeout dict of every request
+        self.after_call = None  # called after a service call, to report a late state
         self.status = 200
         self.redirect = False
         self.raise_error = None
@@ -69,6 +71,7 @@ class FakeHomeAssistant:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
+        self.timeouts.append(request.extensions.get("timeout"))
         self.token_seen.add(request.headers.get("Authorization", ""))
         if self.raise_error:
             raise self.raise_error
@@ -79,7 +82,10 @@ class FakeHomeAssistant:
         if request.method == "GET" and request.url.path == "/api/states":
             return httpx.Response(200, json=self.states)
         if request.method == "POST" and request.url.path.startswith("/api/services/"):
-            self.calls.append((*request.url.path.split("/")[3:5], json.loads(request.content or b"{}")))
+            call = (*request.url.path.split("/")[3:5], json.loads(request.content or b"{}"))
+            self.calls.append(call)
+            if self.after_call:
+                self.after_call(*call)
             return httpx.Response(200, json=[])
         return httpx.Response(404)
 
@@ -107,6 +113,12 @@ def make_client(ha, home_file, **overrides):
 @pytest.fixture
 def client(ha, home_file):
     return make_client(ha, home_file)
+
+
+@pytest.fixture(autouse=True)
+def no_settle(monkeypatch):
+    """The 1.5 s wait for a late state is real for people, not for tests."""
+    monkeypatch.setattr("app.SETTLE_SECONDS", 0)
 
 
 def item(body, item_id):
@@ -260,6 +272,107 @@ def test_action_failure_is_a_clear_message(client, ha):
     reply = client.post("/api/smarthome/lounge-lamp", json={"action": "on"})
     assert reply.status_code == 502
     assert "Home Assistant" in reply.json()["detail"] and TOKEN not in reply.text
+
+
+def test_scene_that_was_never_used_can_be_activated(ha, home_file):
+    # Home Assistant says "unknown" for a scene until its first use: that is not a fault.
+    ha.states = [dict(x, attributes=dict(x.get("attributes") or {})) for x in STATES]
+    next(x for x in ha.states if x["entity_id"] == "scene.example_hall_bright")["state"] = "unknown"
+    client = make_client(ha, home_file)
+    view = item(client.get("/api/smarthome").json(), "hall-scene")
+    assert view["responding"] is True and view["known"] is False
+    assert client.post("/api/smarthome/hall-scene", json={"action": "activate"}).status_code == 200
+    assert ha.calls == [("scene", "turn_on", {"entity_id": "scene.example_hall_bright"})]
+
+
+def test_unavailable_or_missing_item_refuses_actions(ha, home_file):
+    data = json.loads(home_file.read_text())
+    data["items"].append({"id": "missing-lamp", "name": "Missing", "room": "Hallway", "entity": "light.example_missing"})
+    home_file.write_text(json.dumps(data))
+    client = make_client(ha, home_file)
+    for item_id in ("hall-lights", "missing-lamp"):  # unavailable, then not reported at all
+        reply = client.post(f"/api/smarthome/{item_id}", json={"action": "off"})
+        assert reply.status_code == 400, reply.text
+        assert "not responding" in reply.json()["detail"]
+    assert ha.calls == []
+
+
+def test_climate_offers_only_configured_and_reported_modes(ha, home_file):
+    ha.states = [dict(x, attributes=dict(x.get("attributes") or {})) for x in STATES]
+    next(x for x in ha.states if x["entity_id"] == "climate.example_hall")["attributes"]["hvac_modes"] = [
+        "off", "heat", "cool", "dry", "fan_only"]
+    data = json.loads(home_file.read_text())
+    data["items"][3]["modes"] = ["off", "heat"]
+    home_file.write_text(json.dumps(data))
+    client = make_client(ha, home_file)
+    assert item(client.get("/api/smarthome").json(), "hall-heat")["modes"] == ["off", "heat"]
+
+    data["items"][3]["modes"] = []  # target only, no mode buttons
+    home_file.write_text(json.dumps(data))
+    client = make_client(ha, home_file)
+    assert item(client.get("/api/smarthome").json(), "hall-heat")["modes"] == []
+    reply = client.post("/api/smarthome/hall-heat", json={"action": "set_mode", "value": "heat"})
+    assert reply.status_code == 400 and "no mode buttons" in reply.json()["detail"]
+    assert ha.calls == []
+
+
+def test_room_humidity_is_in_the_view(client):
+    room = client.get("/api/smarthome").json()["home"]["rooms"][0]
+    assert room["humidity"]["state"] == "55" and room["humidity"]["unit"] == "%"
+
+
+def test_listed_sensor_is_shown_read_only(ha, home_file):
+    data = json.loads(home_file.read_text())
+    data["items"].append({"id": "hall-motion", "name": "Motion", "room": "Hallway", "entity": "binary_sensor.example_motion"})
+    home_file.write_text(json.dumps(data))
+    ha.states = [*STATES, {"entity_id": "binary_sensor.example_motion", "state": "off", "attributes": {}}]
+    client = make_client(ha, home_file)
+    view = item(client.get("/api/smarthome").json(), "hall-motion")
+    assert view["state"] == "off" and view["actions"] == []
+    reply = client.post("/api/smarthome/hall-motion", json={"action": "on"})
+    assert reply.status_code == 400 and "shown only" in reply.json()["detail"]
+
+
+def test_a_bad_ha_url_is_a_settings_mistake(ha, home_file):
+    settings = Settings(ha_url="http://192.0.2.30:notaport", ha_token=TOKEN)
+    client = TestClient(create_app(settings, smarthome_file=home_file, ha_transport=ha.transport()), base_url=SITE)
+    body = client.get("/api/smarthome").json()
+    assert body["error"]["kind"] == "settings" and "HA_URL" in body["error"]["message"]
+    assert TOKEN not in json.dumps(body)
+
+
+def test_a_failure_is_shared_for_a_few_seconds(ha, home_file):
+    ha.raise_error = httpx.ConnectError("no route")
+    client = make_client(ha, home_file)
+    for _ in range(5):
+        assert client.get("/api/smarthome").json()["error"]["kind"] == "unreachable"
+    assert [path for method, path in ha.requests] == ["/api/states"]
+
+
+def test_controls_get_a_longer_timeout(ha, home_file):
+    client = make_client(ha, home_file)
+    client.get("/api/smarthome")
+    client.post("/api/smarthome/lounge-lamp", json={"action": "on"})
+    reads = {method: timeout["read"] for (method, _), timeout in zip(ha.requests, ha.timeouts)}
+    assert reads["GET"] == 4.0 and reads["POST"] == 10.0
+
+
+def test_a_control_timeout_says_it_may_have_happened(ha, home_file):
+    client = make_client(ha, home_file)
+    client.get("/api/smarthome")  # a known state, so the action itself times out
+    ha.raise_error = httpx.ReadTimeout("slow")
+    reply = client.post("/api/smarthome/lounge-lamp", json={"action": "on"})
+    assert reply.status_code == 504
+    assert "may still have gone through" in reply.json()["detail"]
+
+
+def test_late_state_is_read_again(client, ha):
+    def report_late(*_):
+        next(x for x in ha.states if x["entity_id"] == "light.example_lounge_lamp")["state"] = "off"
+    ha.after_call = report_late
+    reply = client.post("/api/smarthome/lounge-lamp", json={"action": "on"})
+    assert reply.json()["item"]["on"] is False
+    assert [method for method, _ in ha.requests] == ["GET", "POST", "GET"]
 
 
 def test_config_rules():

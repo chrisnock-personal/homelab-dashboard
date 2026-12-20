@@ -60,7 +60,7 @@ def serve_static():
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/index.html"
 
 
-def install_routes(page, overrides=None, actions=None):
+def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
@@ -83,6 +83,8 @@ def install_routes(page, overrides=None, actions=None):
             if actions is not None:
                 actions.append((request.method, path, body))
             if path.startswith("/api/smarthome/"):
+                if action_delay:
+                    time.sleep(action_delay)
                 return route.fulfill(json=S.smart_action(path.rsplit("/", 1)[1], body or {}))
             return route.fulfill(json={"ok": True})
         value = replies.get(path)
@@ -612,12 +614,24 @@ def smarthome_checks(browser, url):
     page.wait_for_selector('[data-room="Lounge"]')
     check("five summary cards", page.locator(".glance .box").count() == 5)
     glance = page.inner_text(".glance")
-    check("needs a look counts what does not answer", "1 thing" in glance and "Lights" in glance, glance[:160])
-    check("who is home, the alarm and the weather", "Alex" in glance and "Off" in glance and "5.7°" in glance and "99.2 Mbit/s" in glance, glance[:200])
+    check("needs a look counts what does not answer and names the room",
+          "3 things" in glance and "TV (Lounge)" in glance and "Lights (Hallway)" in glance, glance[:200])
+    check("who is home, the alarm and the weather", "Alex" in glance and "Off" in glance and "5.7°" in glance and "Partly cloudy" in glance and "99.2 Mbit/s" in glance, glance[:240])
     check("every room is shown", page.locator("[data-room]").count() == 6)
-    check("room temperature", "15.0" in page.inner_text('[data-room="Lounge"] h3'))
+    check("room temperature", "15°" in page.inner_text('[data-room="Lounge"] h3') and "°C" not in page.inner_text('[data-room="Lounge"] h3'))
+    check("room humidity is shown", "Humidity" in page.inner_text('[data-room="Lounge"]') and "48%" in page.inner_text('[data-room="Lounge"]'))
+    check("a room without humidity shows no empty line", "Humidity" not in page.inner_text('[data-room="Guest room"]'))
     check("unavailable reads Not responding, with no switch",
           "Not responding" in page.inner_text('[data-room="Hallway"]') and page.locator('[data-room="Hallway"] [data-sm-key="switch:hall-lights"]').count() == 0)
+    check("a media player that does not answer has no play button, in red",
+          "Not responding" in page.inner_text('[data-room="Lounge"]')
+          and page.locator('[data-room="Lounge"] [data-sm-key="play:lounge-tv"]').count() == 0
+          and page.locator('[data-room="Lounge"] b.bad').count() >= 1)
+    check("a scene that was never used can still be pressed", page.is_enabled('[data-sm-key="scene:hall-scene-night"]'))
+    check("listed sensors are shown, not dropped", "CO2" in page.inner_text('[data-room="Lounge"]')
+          and "Motion" in page.inner_text('[data-room="Hallway"]'))
+    check("heating shows its target and what it is doing", "set 18.5°, idle" in page.inner_text('[data-room="Bedroom"]')
+          and "set 19.4°, heating" in page.inner_text('[data-room="Hallway"]'))
     check("unknown volume shows no percentage", "Unknown" in page.inner_text('[data-room="Kitchen"]')
           and "%" not in page.inner_text('[data-room="Kitchen"]'))
     check("the alarm has no control", page.locator('[data-sm-key*="alarm"]').count() == 0)
@@ -630,6 +644,18 @@ def smarthome_checks(browser, url):
     check("clearing the search brings every room back", page.locator("[data-room]").count() == 6)
     check("whole house column", "Using now" in page.inner_text("#home-view") and page.locator("a.ha-link").count() == 1)
     check("smart home: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # H2b. Nobody's location is known: one clear answer, not "Unknown" and "Everyone is out"
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    unknown_people = {**S.SMART_HOME, "people": [S._reading("alex", "Alex", "unknown"), S._reading("sam", "Sam", "unknown")]}
+    install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": unknown_people, "error": None}})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Lounge"]')
+    home_card = page.locator(".glance .box").nth(1).inner_text()
+    check("an unknown location does not also say everyone is out",
+          "Unknown" in home_card and "Everyone is out" not in home_card and "Location unknown" in home_card, home_card)
+    check("unknown people: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
     # H3. Controls: one action, the reported state, quick presses, no double press
@@ -664,6 +690,20 @@ def smarthome_checks(browser, url):
     check("controls: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
+    # H3b. A temperature press made while a mode press runs is sent afterwards, not lost
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    actions = []
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY}, actions=actions, action_delay=0.8)
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Hallway"]')
+    page.click('[data-sm-key="warmer:hall-heating"]')
+    page.click('[data-sm-key="mode:hall-heating:off"]')
+    page.wait_for_timeout(2500)
+    check("a temperature press waits for a running mode press instead of being lost",
+          [a[2] for a in actions] == [{"action": "set_mode", "value": "off"}, {"action": "set_temperature", "value": 20.0}], str(actions))
+    check("quick presses: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
     # H4. Both themes and phone width
     for theme in ("dark", "light"):
         for size, width, height in (("", 1280, 900), ("-phone", 390, 844)):
@@ -680,6 +720,7 @@ def smarthome_checks(browser, url):
     # H5. Failure states say which, turn controls off, and leave Metrics working
     for kind, message, words in (
         ("refused", "Home Assistant refused the token. Make a new one and put it in HA_TOKEN", "refused the token"),
+        ("settings", "HA_URL is not a valid web address. Check the address and port in .env", "mistake in the settings"),
         ("config", 'smarthome.json item 1 "name" must be text', "file has a mistake"),
         ("unreachable", "Home Assistant is unreachable", "cannot be reached"),
     ):

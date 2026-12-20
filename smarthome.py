@@ -25,8 +25,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
-TIMEOUT = 4.0  # seconds, for one request to Home Assistant
-CACHE_SECONDS = 3.0  # brief, so several open browsers share one fetch
+TIMEOUT = 4.0  # seconds, for reading states from Home Assistant
+ACTION_TIMEOUT = 10.0  # seconds, for one control: Home Assistant can take longer to finish it
+SETTLE_SECONDS = 1.5  # after an action, wait briefly so a late state report is read too
+CACHE_SECONDS = 3.0  # brief, so several open browsers share one fetch (and one failure)
 
 ITEM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
@@ -232,8 +234,8 @@ def parse_home(data: Any) -> Home:
         if domain not in ACTIONS:
             raise SmartHomeError(where, f'"{domain}" entities cannot be shown. Allowed: {", ".join(sorted(ACTIONS))}')
         modes = raw.get("modes", list(DEFAULT_MODES))
-        if not isinstance(modes, list) or not modes or not all(isinstance(x, str) and x.strip() for x in modes):
-            raise SmartHomeError(where, '"modes" must be a list of names such as off, heat, cool')
+        if not isinstance(modes, list) or not all(isinstance(x, str) and x.strip() for x in modes):
+            raise SmartHomeError(where, '"modes" must be a list of names such as off, heat, cool (or [] for no mode buttons)')
         low, high, step = _number(raw, "min", where), _number(raw, "max", where), _number(raw, "step", where)
         if step is not None and step <= 0:
             raise SmartHomeError(where, '"step" must be more than 0')
@@ -282,11 +284,11 @@ class HomeAssistant:
         self._token = token
         self._transport = transport
 
-    def _client(self) -> httpx.AsyncClient:
+    def _client(self, timeout: float = TIMEOUT) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             base_url=self.url,
             headers={"Authorization": f"Bearer {self._token}"},
-            timeout=httpx.Timeout(TIMEOUT),
+            timeout=httpx.Timeout(timeout),
             follow_redirects=False,  # a redirect could carry the token to another host
             transport=self._transport,
         )
@@ -295,6 +297,8 @@ class HomeAssistant:
         try:
             async with self._client() as client:
                 reply = await client.get("/api/states")
+        except httpx.InvalidURL:
+            raise HomeAssistantError("settings", "HA_URL is not a valid web address. Check the address and port in .env")
         except httpx.TimeoutException:
             raise HomeAssistantError("unreachable", "Home Assistant did not answer in time", 504)
         except httpx.HTTPError:
@@ -315,10 +319,12 @@ class HomeAssistant:
 
     async def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
         try:
-            async with self._client() as client:
+            async with self._client(ACTION_TIMEOUT) as client:
                 reply = await client.post(f"/api/services/{domain}/{service}", json=data)
+        except httpx.InvalidURL:
+            raise HomeAssistantError("settings", "HA_URL is not a valid web address. Check the address and port in .env")
         except httpx.TimeoutException:
-            raise HomeAssistantError("unreachable", "Home Assistant did not answer in time", 504)
+            raise HomeAssistantError("unreachable", "Home Assistant did not answer in time. The action may still have gone through", 504)
         except httpx.HTTPError:
             raise HomeAssistantError("unreachable", "Home Assistant is unreachable")
         if reply.status_code in (401, 403):
@@ -336,6 +342,7 @@ class StateCache:
         self.client, self.seconds = client, seconds
         self._data: Optional[dict[str, dict[str, Any]]] = None
         self._at = 0.0
+        self._error_at = 0.0
         self._lock: Optional[asyncio.Lock] = None
         self._loop: Any = None
         self.error: Optional[HomeAssistantError] = None
@@ -349,12 +356,16 @@ class StateCache:
         if self._loop is not loop:
             self._loop, self._lock = loop, asyncio.Lock()
         async with self._lock:
+            # A failure is shared for the same few seconds, so five open pages do not
+            # queue five slow timeouts one after another.
+            if not fresh and self.error is not None and self._now() - self._error_at < self.seconds:
+                raise self.error
             if not fresh and self._data is not None and self._now() - self._at < self.seconds:
                 return self._data
             try:
                 data = await self.client.states()
             except HomeAssistantError as exc:
-                self.error = exc
+                self.error, self._error_at = exc, self._now()
                 raise
             self.error = None
             self._data, self._at = data, self._now()
@@ -382,6 +393,7 @@ def _reading_view(reading: Reading, states: dict[str, dict[str, Any]]) -> dict[s
         "unit": reading.unit or (attrs.get("unit_of_measurement") if isinstance(attrs.get("unit_of_measurement"), str) else ""),
         "group": reading.group,
         "words": reading.words,
+        "domain": reading.entity.split(".", 1)[0],
         "responding": state != "unavailable",
         "known": state not in (None, "unknown", "unavailable"),
     }
@@ -391,6 +403,15 @@ def _reading_view(reading: Reading, states: dict[str, dict[str, Any]]) -> dict[s
         if key in attrs:
             view[key] = attrs[key]
     return view
+
+
+def _climate_modes(item: Item, attrs: dict[str, Any]) -> list[str]:
+    """Only modes that are both allowed in smarthome.json and reported by Home Assistant."""
+    reported = attrs.get("hvac_modes")
+    if isinstance(reported, list):
+        names = {m for m in reported if isinstance(m, str)}
+        return [m for m in item.modes if m in names]
+    return list(item.modes)
 
 
 def item_view(item: Item, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -410,12 +431,13 @@ def item_view(item: Item, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
     if item.domain == "climate":
         view.update(
             mode=state if state != "unavailable" else None,
+            action=attrs.get("hvac_action") if isinstance(attrs.get("hvac_action"), str) else None,
             current=_float(attrs.get("current_temperature")),
             target=_float(attrs.get("temperature")),
             minimum=_float(attrs.get("min_temp")) if _float(attrs.get("min_temp")) is not None else item.minimum,
             maximum=_float(attrs.get("max_temp")) if _float(attrs.get("max_temp")) is not None else item.maximum,
             step=_float(attrs.get("target_temp_step")) or item.step,
-            modes=[m for m in attrs.get("hvac_modes", []) if isinstance(m, str)] or list(item.modes),
+            modes=_climate_modes(item, attrs),
         )
     if item.domain == "media_player":
         volume = _float(attrs.get("volume_level"))
@@ -447,6 +469,9 @@ def check_action(item: Item, action: Any, value: Any, states: dict[str, dict[str
     """The Home Assistant service and data for one requested action, or a refusal to raise."""
     if not isinstance(action, str) or action not in item.actions:
         raise SmartHomeError(item.id, "cannot do that" if item.actions else "is shown only, it cannot be controlled")
+    entry = _state_of(states, item.entity)
+    if entry is None or entry.get("state") == "unavailable":
+        raise SmartHomeError(item.id, "is not responding. Nothing was sent")
     domain = item.domain
     if action in ("on", "off"):
         return f"{domain}.turn_{action}", {"entity_id": item.entity}
@@ -462,8 +487,12 @@ def check_action(item: Item, action: Any, value: Any, states: dict[str, dict[str
             raise SmartHomeError(item.id, "volume must be between 0 and 100")
         return "media_player.volume_set", {"entity_id": item.entity, "volume_level": round(number / 100, 2)}
     if action == "set_mode":
-        if value not in item.modes:
-            raise SmartHomeError(item.id, f'mode must be one of {", ".join(item.modes)}')
+        attrs = entry.get("attributes") if isinstance(entry.get("attributes"), dict) else {}
+        modes = _climate_modes(item, attrs)
+        if not modes:
+            raise SmartHomeError(item.id, "has no mode buttons. Change the temperature instead")
+        if value not in modes:
+            raise SmartHomeError(item.id, f'mode must be one of {", ".join(modes)}')
         return "climate.set_hvac_mode", {"entity_id": item.entity, "hvac_mode": value}
     if action == "set_temperature":
         entry = _state_of(states, item.entity) or {}

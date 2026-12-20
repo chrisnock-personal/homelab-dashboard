@@ -45,6 +45,7 @@ from bookmarks import (
     status_key,
 )
 from smarthome import (
+    SETTLE_SECONDS,
     HomeAssistant,
     HomeAssistantError,
     SmartHomeError,
@@ -676,6 +677,9 @@ def create_app(
             await ha_client.call(domain, name, data)
         except HomeAssistantError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc))
+        # Home Assistant often reports the new state a moment after the action returns.
+        # Read once more, so a switch does not flick back until the next 15 s refresh.
+        await asyncio.sleep(SETTLE_SECONDS)
         try:
             states = await ha_cache.get(fresh=True)
         except HomeAssistantError:

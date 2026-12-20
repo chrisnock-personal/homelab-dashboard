@@ -65,12 +65,13 @@ ICONS = {
 
 def _reading(key, name, state, unit="", group="", words=None, **extra):
     return {"key": key, "name": name, "state": state, "unit": unit, "group": group, "words": words or {},
-            "responding": state != "unavailable", "known": state not in (None, "unknown", "unavailable"), **extra}
+            "domain": extra.pop("domain", ""), "responding": state != "unavailable",
+            "known": state not in (None, "unknown", "unavailable"), **extra}
 
 
 def _item(item_id, name, room, kind, state, actions, **extra):
     return {"id": item_id, "name": name, "room": room, "type": kind, "state": state, "actions": actions,
-            "responding": state != "unavailable", "known": state not in (None, "unknown", "unavailable"), **extra}
+            "responding": state not in (None, "unavailable"), "known": state not in (None, "unknown", "unavailable"), **extra}
 
 
 # The Smart home view, as the server sends it: invented names, 192.0.2.x only.
@@ -81,21 +82,24 @@ SMART_HOME = {
         {"name": "Bedroom", "temperature": _reading("t", "t", "20.7", "°C"), "humidity": _reading("h", "h", "67", "%")},
         {"name": "Kitchen", "temperature": None, "humidity": None},
         {"name": "Office", "temperature": None, "humidity": None},
-        {"name": "Guest room", "temperature": None, "humidity": None},
+        {"name": "Guest room", "temperature": _reading("t", "t", "18.2", "°C"), "humidity": None},
     ],
     "items": [
         _item("lounge-lamp", "Lamp", "Lounge", "light", "on", ["off", "on"], on=True),
+        _item("lounge-co2", "CO2", "Lounge", "sensor", "612", []),
         _item("lounge-air-con", "Air con", "Lounge", "climate", "heat", ["set_mode", "set_temperature"],
-              mode="heat", current=19.2, target=19.5, minimum=16, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+              mode="heat", action="cooling", current=19.2, target=19.5, minimum=16, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
         _item("lounge-speaker", "Speaker", "Lounge", "media_player", "playing", ["pause", "play", "volume"], volume=18, playing=True),
+        _item("lounge-tv", "TV", "Lounge", "media_player", "unavailable", ["pause", "play", "volume"], volume=None, playing=False),
         _item("hall-lights", "Lights", "Hallway", "light", "unavailable", ["off", "on"], on=False),
+        _item("hall-motion", "Motion", "Hallway", "binary_sensor", None, []),
         _item("hall-scene-bright", "Bright", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
         _item("hall-scene-dimmed", "Dimmed", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
-        _item("hall-scene-night", "Nightlight", "Hallway", "scene", "2026-12-20T10:00:00", ["activate"]),
+        _item("hall-scene-night", "Nightlight", "Hallway", "scene", "unknown", ["activate"]),
         _item("hall-heating", "Heating", "Hallway", "climate", "heat", ["set_mode", "set_temperature"],
-              mode="heat", current=19.4, target=19.4, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
-        _item("bedroom-heating", "Heating", "Bedroom", "climate", "idle", ["set_mode", "set_temperature"],
-              mode="heat", current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+              mode="heat", action="heating", current=19.4, target=19.4, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+        _item("bedroom-heating", "Heating", "Bedroom", "climate", "heat", ["set_mode", "set_temperature"],
+              mode="heat", action="idle", current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=[]),
         _item("bedroom-speaker", "Speaker", "Bedroom", "media_player", "paused", ["pause", "play", "volume"], volume=40, playing=False),
         _item("kitchen-speaker", "Speaker", "Kitchen", "media_player", "paused", ["pause", "play", "volume"], volume=None, playing=False),
         _item("office-screen", "Screen", "Office", "switch", "on", ["off", "on"], on=True),
@@ -111,7 +115,7 @@ SMART_HOME = {
         _reading("shopping", "Shopping list", "unknown", group="Other"),
     ],
     "alarm": _reading("alarm", "Alarm", "disarmed"),
-    "weather": _reading("weather", "Outside", "cloudy", temperature=5.7, humidity=91),
+    "weather": _reading("weather", "Outside", "partlycloudy", temperature=5.7, humidity=91, domain="weather"),
     "ha_link": "http://192.0.2.30:8123",
 }
 

@@ -75,7 +75,7 @@ cp smarthome.example.json smarthome.json
 |---|---|
 | `ha_link` | Optional. The address behind "Open Home Assistant". |
 | `rooms[]` | `name`, plus optional `temperature` and `humidity` sensor entities. Every item belongs to a listed room. |
-| `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
+| `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool; `[]` means no mode buttons, only a heating target), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
 | `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. |
 
 What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume. Sensors, the alarm, people and weather are shown only.
