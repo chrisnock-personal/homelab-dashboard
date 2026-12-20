@@ -81,6 +81,10 @@ HINT_DATASTORE = (
     "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README."
 )
 HINT_VM = "The token needs VM power permissions (for example VM.PowerMgmt on the VM)."
+VM_MEM_CMD = "cat /proc/meminfo"
+VM_MEM_TIMEOUT = 5.0  # seconds, per VM, for the memory read over SSH
+VM_MEM_MAX_AGE = 3600  # seconds; an older saved reading is dropped, not shown
+VM_MEM_ID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 
 
 @dataclass
@@ -91,6 +95,7 @@ class Settings:
     pve_token_secret: str = ""
     pve_verify_ssl: bool = True
     podman_hosts: dict[str, str] = field(default_factory=dict)
+    vm_memory_hosts: dict[int, str] = field(default_factory=dict)
     allowed_hosts: frozenset[str] = frozenset()
     ha_url: str = ""
     ha_token: str = ""
@@ -144,6 +149,40 @@ def parse_podman_hosts(raw: str) -> dict[str, str]:
     return hosts
 
 
+def parse_vm_memory_hosts(raw: str, known_hosts: dict[str, str]) -> dict[int, str]:
+    """VM_MEMORY_HOSTS: comma-separated vmid:host-name pairs. The host name must be one of PODMAN_HOSTS,
+    so the memory is read over that host's SSH entry. Linking is explicit: never matched by name."""
+    links: dict[int, str] = {}
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if ":" not in item:
+            log.warning("Skipping VM_MEMORY_HOSTS entry without a VM ID")
+            continue
+        vmid, host = (part.strip() for part in item.split(":", 1))
+        if not VM_MEM_ID_RE.match(vmid) or host not in known_hosts:
+            log.warning("Skipping invalid VM_MEMORY_HOSTS entry for VM %r", vmid)
+            continue
+        links[int(vmid)] = host
+    return links
+
+
+def parse_meminfo(text: Optional[str]) -> Optional[tuple[float, float]]:
+    """Returns (used, total) in bytes from /proc/meminfo, where used = MemTotal - MemAvailable,
+    the figure the VM itself counts as in use (file cache is not counted). None if either line is missing."""
+    values: dict[str, int] = {}
+    for line in (text or "").splitlines():
+        m = re.match(r"^(MemTotal|MemAvailable):\s+(\d+)\s*kB", line)
+        if m:
+            values[m.group(1)] = int(m.group(2)) * 1024
+    if "MemTotal" not in values or "MemAvailable" not in values or values["MemTotal"] <= 0:
+        return None
+    total = float(values["MemTotal"])
+    used = max(0.0, total - float(values["MemAvailable"]))
+    return used, total
+
+
 def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
     if environ is None:
@@ -155,13 +194,15 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     else:
         env = dict(environ)
     node = env.get("PVE_NODE", "pve").strip() or "pve"
+    podman_hosts = parse_podman_hosts(env.get("PODMAN_HOSTS", ""))
     return Settings(
         pve_host=env.get("PVE_HOST", "").strip().rstrip("/"),
         pve_node=node,
         pve_token_id=env.get("PVE_TOKEN_ID", "").strip(),
         pve_token_secret=env.get("PVE_TOKEN_SECRET", "").strip(),
         pve_verify_ssl=env.get("PVE_VERIFY_SSL", "true").strip().lower() in ("1", "true", "yes", "on"),
-        podman_hosts=parse_podman_hosts(env.get("PODMAN_HOSTS", "")),
+        podman_hosts=podman_hosts,
+        vm_memory_hosts=parse_vm_memory_hosts(env.get("VM_MEMORY_HOSTS", ""), podman_hosts),
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
@@ -493,21 +534,77 @@ def create_app(
             "uptime": d.get("uptime") or 0,
         }
 
+    def read_guest_memory(target: str) -> tuple[float, float]:
+        out = run_ssh(target, VM_MEM_CMD, VM_MEM_TIMEOUT)
+        parsed = parse_meminfo(out)
+        if parsed is None:
+            raise SshError("no MemTotal and MemAvailable in /proc/meminfo")
+        return parsed
+
+    # VM ID -> (read time, used bytes, total bytes), from the last good reading over SSH.
+    guest_mem_cache: dict[int, tuple[float, float, float]] = {}
+
     @app.get("/api/vms")
     def list_vms():
+        """Proxmox's figure for every VM. A VM linked in VM_MEMORY_HOSTS is read from inside over SSH
+        (MemTotal - MemAvailable, the figure the VM itself reports). Each VM says which source it used
+        (mem_source): "guest" or "proxmox". A Proxmox figure includes file cache and never warns alone.
+        A failed or slow read keeps the last good reading, marked mem_stale, for up to an hour."""
         data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT) or []
-        return [
-            {
-                "vmid": vm["vmid"],
-                "name": vm.get("name") or f"vm-{vm['vmid']}",
+        rows = sorted(data, key=lambda x: x["vmid"])
+        jobs: dict[int, str] = {}
+        for vm in rows:
+            host_name = settings.vm_memory_hosts.get(vm["vmid"])
+            if host_name and vm.get("status") == "running" and host_name in settings.podman_hosts:
+                jobs[vm["vmid"]] = settings.podman_hosts[host_name]
+        fresh: dict[int, tuple[float, float]] = {}
+        if jobs:
+            executor = ThreadPoolExecutor(max_workers=min(8, len(jobs)))
+            futures = {vmid: executor.submit(read_guest_memory, target) for vmid, target in jobs.items()}
+            done, _ = wait(list(futures.values()), timeout=VM_MEM_TIMEOUT + 1.0)
+            executor.shutdown(wait=False, cancel_futures=True)
+            now = time.time()
+            for vmid, future in futures.items():
+                if future in done and not future.cancelled() and future.exception() is None:
+                    used, total = future.result()
+                    guest_mem_cache[vmid] = (now, used, total)
+                    fresh[vmid] = (used, total)
+                else:
+                    log.warning("Memory read inside VM %s failed or was slow", vmid)
+        now = time.time()
+        out_rows = []
+        for vm in rows:
+            vmid = vm["vmid"]
+            row = {
+                "vmid": vmid,
+                "name": vm.get("name") or f"vm-{vmid}",
                 "status": vm.get("status") or "unknown",
                 "cpu": round((vm.get("cpu") or 0) * 100, 1),
+                "uptime": vm.get("uptime") or 0,
+                "mem_source": "proxmox",
+                "mem_stale": False,
+                "mem_age": None,
                 "mem": round((vm.get("mem") or 0) / GIB, 2),
                 "maxmem": round((vm.get("maxmem") or 1) / GIB, 2),
-                "uptime": vm.get("uptime") or 0,
             }
-            for vm in sorted(data, key=lambda x: x["vmid"])
-        ]
+            reading = None
+            if vmid in fresh:
+                reading = (now, *fresh[vmid])
+            elif vmid in jobs and vmid in guest_mem_cache:
+                cached = guest_mem_cache[vmid]
+                if now - cached[0] <= VM_MEM_MAX_AGE:
+                    reading = cached
+            if reading is not None:
+                read_at, used, total = reading
+                row.update(
+                    mem_source="guest",
+                    mem=round(used / GIB, 2),
+                    maxmem=round(max(total, 1.0) / GIB, 2),
+                    mem_stale=vmid not in fresh,
+                    mem_age=round(now - read_at),
+                )
+            out_rows.append(row)
+        return out_rows
 
     @app.get("/api/disks")
     def list_disks():

@@ -11,7 +11,8 @@ Screenshots use sample data with placeholder names and 192.0.2.x addresses. Ligh
 ## What it shows
 The page has three tabs. The plain address opens [Bookmarks](#bookmarks), `/#metrics` opens **Metrics**, described here, and section links such as `/#disks` open Metrics at that section. `/#settings` opens Settings.
 
-- **Needs attention** strip: memory at 90% or more, storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
+- **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
+- **Needs attention** strip: memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
 - **Host overview**: CPU, memory, system disk, VM and container counts.
 - **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported".
 - **Storage space**: every storage pool the token can audit.
@@ -108,6 +109,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_TOKEN_SECRET` | API token secret |
 | `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only for a self-signed certificate you cannot fix. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
+| `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** below). The link is explicit and never matched by name. |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
