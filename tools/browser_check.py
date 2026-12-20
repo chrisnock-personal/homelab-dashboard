@@ -13,6 +13,7 @@ import threading
 import time
 import functools
 import http.server
+from urllib.parse import urlparse
 
 import uvicorn
 from playwright.sync_api import sync_playwright
@@ -71,8 +72,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     replies.update(overrides)
 
     def handle(route, request):
-        path = request.url.split("?")[0].split("127.0.0.1:")[1].split("/", 1)[1]
-        path = "/" + path
+        path = urlparse(request.url).path
         if path.startswith("/api/icons/"):
             image = S.ICONS.get(path.rsplit("/", 1)[1])
             return route.fulfill(body=image, content_type="image/png") if image else route.fulfill(status=404, json={"detail": "not found"})
@@ -98,8 +98,8 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     page.route("**/api/**", handle)
 
 
-def new_page(browser, width, height, theme=None):
-    ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1)
+def new_page(browser, width, height, theme=None, touch=False):
+    ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1, has_touch=touch)
     if theme:
         ctx.add_init_script(f"localStorage.setItem('homelab_theme', '{theme}')")
     page = ctx.new_page()
@@ -363,7 +363,7 @@ def compact_checks(browser, url):
     copy = pop.locator(".copy")
     copy.click()
     page.wait_for_function("[...document.querySelectorAll('.addrpop .copy')].some(b => b.textContent !== 'Copy')")
-    check("compact: Copy answers, with or without the clipboard", copy.inner_text() in ("Copied", "Select to copy"), copy.inner_text())
+    check("compact: Copy says Copied on a secure page", copy.inner_text() == "Copied" and not errors, f"{copy.inner_text()}; {errors}")
     info.click()
     check("compact: a second click closes the address", not pop.is_visible() and info.get_attribute("aria-expanded") == "false")
     info.click()
@@ -373,6 +373,35 @@ def compact_checks(browser, url):
     check("compact: hovering a tile does not open its address", page.locator(".tile-wrap.open").count() == 0 and not page.locator(".addrpop").first.is_visible())
     page.screenshot(path=str(SHOTS / "compact-dark.png"), full_page=True)
     check("compact: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # C1b. Copy over plain http, on a name that is not localhost: the selection fallback is used
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/bookmarks": compact})
+    page.goto(url.replace("127.0.0.1", "dashboard.test"))
+    page.wait_for_selector("#links-view.compact a.tile")
+    check("compact over plain http: the page is not a secure page", page.evaluate("!window.isSecureContext"))
+    info = page.get_by_role("button", name="Address of Example books", exact=True)
+    info.click()
+    copy = page.locator(".tile-wrap", has=info).locator(".copy")
+    copy.click()
+    page.wait_for_function("[...document.querySelectorAll('.addrpop .copy')].some(b => b.textContent !== 'Copy')")
+    check("compact over plain http: Copy says Copied", copy.inner_text() == "Copied", copy.inner_text())
+    check("compact over plain http: no page errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # C1c. Touch: a tap opens the address, a second tap closes it
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page, overrides={"/api/bookmarks": compact})
+    page.goto(url)
+    page.wait_for_selector("#links-view.compact a.tile")
+    info = page.get_by_role("button", name="Address of Example books", exact=True)
+    info.tap()
+    pop = page.locator(".tile-wrap", has=info).locator(".addrpop")
+    check("compact touch: a tap opens the address", pop.is_visible())
+    info.tap()
+    check("compact touch: a second tap closes it", not pop.is_visible())
+    check("compact touch: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
     # C2. Status shapes: circle online, square not answering, ring not checked
@@ -386,6 +415,9 @@ def compact_checks(browser, url):
     ring_bg = tile(page, "Example router").locator(".sdot").evaluate("e => getComputedStyle(e).backgroundColor")
     check("compact: the not-checked ring has no fill behind it", ring_bg in ("rgba(0, 0, 0, 0)", "transparent"), ring_bg)
     check("compact: status words for screen readers", "Not answering" in tile(page, "Example downloads").inner_text())
+    for name in ("Example music", "Example downloads", "Example router"):
+        box = tile(page, name).locator(".sdot i").bounding_box()
+        check(f"compact: {name} shape is square", box is not None and abs(box["width"] - box["height"]) < 1, str(box))
     ctx.close()
 
     # C3. Hidden group: its links are not shown, Manage groups leads to Settings
@@ -572,7 +604,8 @@ def settings_checks(browser, web_url):
     page.click("#tab-settings")
 
     # S5. Two tabs: the older one cannot overwrite
-    page.wait_for_selector("text=Background services")
+    page.wait_for_selector("#settings-view:not([hidden])")
+    page.locator("#settings-view").get_by_text("Background services").wait_for()
     other = ctx.new_page()
     other.goto(site.url + "#settings")
     other.get_by_role("button", name="Rename group Media").click()
@@ -845,7 +878,7 @@ def main():
     srv, url = serve_static()
     metrics_url = url + "#metrics"
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(args=["--host-resolver-rules=MAP dashboard.test 127.0.0.1"])
 
         # 1. Dark desktop overview
         ctx, page, errors = new_page(browser, 1280, 1000, theme="dark")
