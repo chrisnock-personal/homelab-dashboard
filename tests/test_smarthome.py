@@ -375,6 +375,70 @@ def test_late_state_is_read_again(client, ha):
     assert [method for method, _ in ha.requests] == ["GET", "POST", "GET"]
 
 
+def tv_client(ha, home_file, state, features):
+    data = json.loads(home_file.read_text())
+    data["items"].append({"id": "tv", "name": "TV", "room": "Lounge", "entity": "media_player.example_tv", "power": True})
+    home_file.write_text(json.dumps(data))
+    ha.states = [*STATES, {"entity_id": "media_player.example_tv", "state": state, "attributes": {"supported_features": features}}]
+    return make_client(ha, home_file)
+
+
+def test_tv_switches_on_and_off_and_nothing_else(ha, home_file):
+    client = tv_client(ha, home_file, "idle", 128 | 256 | 4 | 1)
+
+    def obey(domain, service, data):
+        ha.states[-1]["state"] = service.removeprefix("turn_")
+    ha.after_call = obey
+    view = item(client.get("/api/smarthome").json(), "tv")
+    assert view["power"] is True and view["on"] is True and view["actions"] == ["off", "on"] and "volume" not in view
+    assert client.post("/api/smarthome/tv", json={"action": "off"}).json()["item"]["on"] is False
+    assert client.post("/api/smarthome/tv", json={"action": "on"}).json()["item"]["on"] is True
+    for action in ("play", "pause", "volume"):
+        assert client.post("/api/smarthome/tv", json={"action": action, "value": 10}).status_code == 400
+    assert ha.calls == [("media_player", f"turn_{x}", {"entity_id": "media_player.example_tv"}) for x in ("off", "on")]
+
+
+def test_tv_without_wake_on_lan_cannot_be_switched_on(ha, home_file):
+    client = tv_client(ha, home_file, "off", 256)
+    assert item(client.get("/api/smarthome").json(), "tv")["actions"] == ["off"]
+    reply = client.post("/api/smarthome/tv", json={"action": "on"})
+    assert reply.status_code == 400 and "cannot be switched on" in reply.json()["detail"]
+    assert ha.calls == []
+
+
+def test_a_slow_tv_is_waited_for(ha, home_file):
+    client = tv_client(ha, home_file, "off", 128 | 256)
+    handler, reads = ha.handler, []
+
+    def slow(request):
+        if request.method == "GET" and ha.calls:
+            reads.append(1)
+            if len(reads) == 3:
+                ha.states[-1]["state"] = "on"
+        return handler(request)
+    ha.handler = slow
+    client = make_client(ha, home_file)
+    reply = client.post("/api/smarthome/tv", json={"action": "on"}).json()
+    assert reply["item"]["on"] is True and len(reads) == 3
+
+
+def test_a_tv_that_never_reports_back_says_so(ha, home_file, monkeypatch):
+    monkeypatch.setattr("app.POWER_WAIT_SECONDS", 0)
+    reply = tv_client(ha, home_file, "off", 128 | 256).post("/api/smarthome/tv", json={"action": "on"})
+    assert reply.status_code == 200 and "not reported" in reply.json()["message"] and reply.json()["item"]["on"] is False
+
+
+def test_speaker_without_power_cannot_be_switched_off(client, ha):
+    assert client.post("/api/smarthome/lounge-speaker", json={"action": "off"}).status_code == 400
+    assert ha.calls == []
+
+
+@pytest.mark.parametrize("entity,power", [("light.example_x", True), ("media_player.example_x", "yes")])
+def test_power_is_checked(entity, power):
+    with pytest.raises(SmartHomeError, match="power"):
+        parse_home({"rooms": [{"name": "A"}], "items": [{"id": "x", "name": "X", "room": "A", "entity": entity, "power": power}]})
+
+
 def test_config_rules():
     good = {"rooms": [{"name": "Lounge"}], "items": []}
     assert parse_home(good).rooms[0].name == "Lounge"

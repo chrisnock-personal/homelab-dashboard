@@ -669,6 +669,16 @@ def smarthome_checks(browser, url):
     check("a lamp switch sends off and then shows what Home Assistant reports",
           [a[1:] for a in actions] == [("/api/smarthome/lounge-lamp", {"action": "off"})], str(actions))
     actions.clear()
+    tv = '[data-sm-key="switch:bedroom-tv"]'
+    check("a TV is a switch, without play or volume", page.get_attribute(tv, "aria-checked") == "true"
+          and page.locator('[data-sm-key="play:bedroom-tv"], [data-sm-key="louder:bedroom-tv"]').count() == 0)
+    for wanted in ("off", "on"):
+        page.click(tv)
+        page.wait_for_function("want => document.querySelector('[data-sm-key=\"switch:bedroom-tv\"]')?.getAttribute('aria-checked') === want", arg=str(wanted == "on").lower())
+    check("a TV switch sends off, then on", [a[1:] for a in actions] == [("/api/smarthome/bedroom-tv", {"action": x}) for x in ("off", "on")], str(actions))
+    check("a TV that cannot be switched on reads Off, with no switch",
+          "Off" in page.inner_text('[data-room="Guest room"]') and page.locator('[data-sm-key="switch:guest-tv"]').count() == 0)
+    actions.clear()
     page.click('[data-sm-key="scene:hall-scene-bright"]')
     page.wait_for_timeout(150)
     check("a scene sends activate", [a[1:] for a in actions] == [("/api/smarthome/hall-scene-bright", {"action": "activate"})], str(actions))

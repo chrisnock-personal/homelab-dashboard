@@ -28,6 +28,7 @@ import httpx
 TIMEOUT = 4.0  # seconds, for reading states from Home Assistant
 ACTION_TIMEOUT = 10.0  # seconds, for one control: Home Assistant can take longer to finish it
 SETTLE_SECONDS = 1.5  # after an action, wait briefly so a late state report is read too
+POWER_WAIT_SECONDS = 12.0  # a TV takes several seconds to start and report that it is on
 CACHE_SECONDS = 3.0  # brief, so several open browsers share one fetch (and one failure)
 
 ITEM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -49,6 +50,9 @@ ACTIONS: dict[str, frozenset[str]] = {
 }
 # The alarm is shown only: there is no arm or disarm action anywhere in the server.
 DEFAULT_MODES = ("off", "heat", "cool")
+# A media player with "power": true, such as a TV, is an on/off switch and nothing else.
+POWER_ACTIONS = frozenset({"on", "off"})
+TURN_ON_FEATURE, TURN_OFF_FEATURE = 128, 256  # Home Assistant's MediaPlayerEntityFeature
 
 
 class SmartHomeError(Exception):
@@ -111,6 +115,7 @@ class Item:
     minimum: Optional[float] = None
     maximum: Optional[float] = None
     step: Optional[float] = None
+    power: bool = False
 
     @property
     def domain(self) -> str:
@@ -118,7 +123,7 @@ class Item:
 
     @property
     def actions(self) -> frozenset[str]:
-        return ACTIONS.get(self.domain, frozenset())
+        return POWER_ACTIONS if self.power else ACTIONS.get(self.domain, frozenset())
 
 
 @dataclass
@@ -241,8 +246,13 @@ def parse_home(data: Any) -> Home:
             raise SmartHomeError(where, '"step" must be more than 0')
         if low is not None and high is not None and low >= high:
             raise SmartHomeError(where, '"min" must be less than "max"')
+        power = raw.get("power", False)
+        if not isinstance(power, bool):
+            raise SmartHomeError(where, '"power" must be true or false')
+        if power and domain != "media_player":
+            raise SmartHomeError(where, '"power" is only for media_player entities such as a TV')
         home.items.append(Item(item_id, _text(raw, "name", where), room, entity,
-                              tuple(x.strip() for x in modes), low, high, step))
+                              tuple(x.strip() for x in modes), low, high, step, power))
 
     for number, raw in enumerate(_objects(data, "people", "the top level", required=False), 1):
         home.people.append(reading(raw, f"person {number}"))
@@ -414,6 +424,18 @@ def _climate_modes(item: Item, attrs: dict[str, Any]) -> list[str]:
     return list(item.modes)
 
 
+def power_actions(attrs: dict[str, Any]) -> list[str]:
+    """Which of on and off Home Assistant can really do. Many TVs need Wake on LAN before "on" works."""
+    features = attrs.get("supported_features")
+    features = features if isinstance(features, int) and not isinstance(features, bool) else 0
+    return [name for name, bit in (("off", TURN_OFF_FEATURE), ("on", TURN_ON_FEATURE)) if features & bit]
+
+
+def power_is_on(state: Any) -> bool:
+    """A TV that is playing, paused or idle is on too."""
+    return state not in (None, "off", "standby", "unknown", "unavailable")
+
+
 def item_view(item: Item, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
     entry = _state_of(states, item.entity) or {}
     state = entry.get("state") if isinstance(entry.get("state"), str) else None
@@ -439,7 +461,9 @@ def item_view(item: Item, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
             step=_float(attrs.get("target_temp_step")) or item.step,
             modes=_climate_modes(item, attrs),
         )
-    if item.domain == "media_player":
+    if item.power:
+        view.update(power=True, on=power_is_on(state), actions=power_actions(attrs))
+    elif item.domain == "media_player":
         volume = _float(attrs.get("volume_level"))
         view.update(volume=None if volume is None else round(volume * 100), playing=state == "playing")
     if item.domain in ("light", "switch"):
@@ -473,6 +497,10 @@ def check_action(item: Item, action: Any, value: Any, states: dict[str, dict[str
     if entry is None or entry.get("state") == "unavailable":
         raise SmartHomeError(item.id, "is not responding. Nothing was sent")
     domain = item.domain
+    if item.power:
+        attrs = entry.get("attributes") if isinstance(entry.get("attributes"), dict) else {}
+        if action not in power_actions(attrs):
+            raise SmartHomeError(item.id, f"cannot be switched {action} by Home Assistant yet (see the README)")
     if action in ("on", "off"):
         return f"{domain}.turn_{action}", {"entity_id": item.entity}
     if action == "activate":
