@@ -915,10 +915,28 @@ def family_checks(browser, url):
         "totals": {"p1": {"due": 1, "done": 1, "points": 3, "points_due": 3},
                    "p2": {"due": 1, "done": 0, "points": 0, "points_due": 5}},
     }
-    install_routes(page, overrides={"/api/chores": chores})
+    calendar = {
+        "month": "2026-12", "today": "2026-12-20", "grid_start": "2026-11-30",
+        "people": chores["people"],
+        "days": {"2026-12-22": [
+            {"id": "e1", "title": "Dentist", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22", "all_day": False, "start": "09:00", "end": "09:30"},
+            {"id": "e2", "title": "Holiday", "person_id": "p1", "date": "2026-12-22", "end_date": "2026-12-24", "all_day": True, "start": None, "end": None},
+            {"id": "e3", "title": "Choir", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22", "all_day": False, "start": "18:00", "end": "19:00"},
+        ]},
+    }
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar})
     page.goto(url)
     page.wait_for_selector("#tab-family")
     page.click("#tab-family")
+    page.wait_for_selector("#family-view .cal-grid")
+    check("calendar: six-week grid opens first", page.locator("#family-view .cal-day").count() == 42)
+    day = page.locator("#family-view .cal-day", has_text="22")
+    check("calendar: two chips then +1 more", day.locator(".cal-chip").count() == 2 and "+1 more" in day.inner_text())
+    check("calendar: visitor sees no Add event", page.locator("#family-view button", has_text="Add event").count() == 0)
+    check("calendar: visitor gets no backup link", page.locator("#family-view a", has_text="calendar backup").count() == 0)
+    day.locator(".cal-more").click()
+    check("calendar: +more opens the whole day", "3 events" in page.locator("#family-view .cal-panel").inner_text())
+    page.locator("#family-view .subtabs button", has_text="Chores").click()
     page.wait_for_selector("#family-view .family-cards")
     cards = page.locator("#family-view .family-card")
     check("family: one card per person", cards.count() == 2)
@@ -928,6 +946,15 @@ def family_checks(browser, url):
     check("family: visitor sees no Add chore button", page.locator("#family-view button", has_text="Add chore").count() == 0)
     check("family: week switcher present", page.locator("#family-view button", has_text="Next week").count() == 1)
     check("family: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar})
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.click("#tab-family")
+    page.wait_for_selector("#family-view .cal-grid")
+    check("family phone: calendar fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("family phone: sub-tabs visible", page.locator("#family-view .subtabs button").count() == 2)
     ctx.close()
 
 
