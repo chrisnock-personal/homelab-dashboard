@@ -8,27 +8,27 @@
     {
       "name": "Home",
       "links": [
-        { "name": "Example games", "note": "Family games", "url": "https://{home}:8450" },
-        { "name": "Example home hub", "note": "Smart home", "url": "http://{home}:8123", "mark": "HH" },
-        { "name": "Example music", "note": "Music library and players", "url": "http://{home}:8095", "mark": "Mu" }
+        { "name": "Example games", "note": "Family games", "url": "https://{home}:8450", "icon": "games" },
+        { "name": "Example home hub", "note": "Smart home", "url": "http://{home}:8123", "icon": "home" },
+        { "name": "Example music", "note": "Music library and players", "url": "http://{home}:8095", "icon": "music" }
       ]
     },
     {
       "name": "Media",
       "links": [
-        { "name": "Example player", "note": "Films and TV", "url": "http://{media}:32400/web", "mark": "Pl" },
-        { "name": "Example books", "note": "Ebook library", "url": "http://{media}:8080", "mark": "Bo" },
+        { "name": "Example player", "note": "Films and TV", "url": "http://{media}:32400/web", "icon": "play" },
+        { "name": "Example books", "note": "Ebook library", "url": "http://{media}:8080", "icon": "book" },
         { "name": "Example photos", "note": "Photo albums", "url": "http://{media}:2342", "mark": "Ph" },
-        { "name": "Example podcasts", "note": "Shows to listen to", "url": "http://{media}:8081", "mark": "Po" },
-        { "name": "Example downloads", "note": "Download queue", "url": "http://{media}:6789", "mark": "Do" }
+        { "name": "Example podcasts", "note": "Shows to listen to", "url": "http://{media}:8081", "icon": "pulse" },
+        { "name": "Example downloads", "note": "Download queue", "url": "http://{media}:6789", "icon": "download" }
       ]
     },
     {
       "name": "Infrastructure",
       "links": [
         { "name": "Example hypervisor", "note": "Virtual machine host", "url": "https://pve.example.com:8006", "mark": "VM" },
-        { "name": "Example phone system", "note": "Calls and extensions", "url": "https://{lab}", "mark": "PBX" },
-        { "name": "Example router", "note": "Home network settings", "url": "http://192.0.2.1", "mark": "Rt" }
+        { "name": "Example phone system", "note": "Calls and extensions", "url": "https://{lab}", "icon": "phone" },
+        { "name": "Example router", "note": "Home network settings", "url": "http://192.0.2.1", "icon": "router" }
       ]
     }
   ],

@@ -4,10 +4,8 @@ import re
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app import BookmarksError, create_app, load_bookmarks
-from conftest import PODMAN_OK, fake_ssh, healthy_routes, make_pve_transport, pve_settings
+from app import BookmarksError, load_bookmarks
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -15,18 +13,6 @@ ROOT = Path(__file__).resolve().parent.parent
 def one_link(**link):
     return {"hosts": {"media": "192.0.2.20"},
             "groups": [{"name": "Media", "links": [{"name": "Player", "note": "Films", "url": "http://{media}:1", **link}]}]}
-
-
-@pytest.fixture
-def path(tmp_path):
-    return tmp_path / "bookmarks.json"
-
-
-@pytest.fixture
-def client(path):
-    return TestClient(create_app(
-        pve_settings(), ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
-        pve_transport=make_pve_transport(healthy_routes()), bookmarks_file=path))
 
 
 def error_for(path, data):
@@ -45,8 +31,9 @@ def test_host_names_are_filled_in_for_links_and_services(path, client):
     reply = client.get("/api/bookmarks")
     assert reply.status_code == 200 and reply.json() == {
         "groups": [{"name": "Media", "links": [
-            {"name": "Player", "note": "Films", "url": "http://192.0.2.20:32400/web", "mark": "Pl"}]}],
-        "services": [{"name": "Speech", "note": "Text", "address": "192.0.2.20:8090"}]}
+            {"name": "Player", "note": "Films", "url": "http://192.0.2.20:32400/web", "mark": "Pl",
+             "icon": None, "icon_dark": None, "backing": None, "status": "unchecked"}]}],
+        "services": [{"name": "Speech", "note": "Text", "address": "192.0.2.20:8090", "status": "unchecked"}]}
 
 
 def test_an_edit_shows_without_a_restart(path, client):
@@ -117,6 +104,10 @@ def test_a_host_value_cannot_smuggle_in_another_scheme(path):
     {"groups": [{"name": " ", "links": []}]}, {"hosts": ["x"], "groups": []}, {"hosts": {"a": 1}, "groups": []},
     {"groups": [], "services": {"name": "x"}}, {"groups": [], "services": [{"name": "x"}]},
     one_link(name=None), one_link(name=5), one_link(url=None), one_link(note=5), one_link(mark="LONG"),
+    one_link(check="no"), one_link(check=0), one_link(icon=5), one_link(icon="nope"), one_link(icon="../../etc/passwd"),
+    one_link(icon_dark="a" * 32 + ".svg"), one_link(icon="x" + "a" * 32 + ".png"), one_link(backing="pink"),
+    {"groups": [], "services": [{"name": "x", "address": "y", "check": 1}]}, '{"groups": [], "x": NaN}',
+    '{"groups": [], "x": "\\ud800"}',
     "[" * 200000,
 ])
 def test_wrong_shapes_give_a_bookmarks_error(path, data):
@@ -141,11 +132,6 @@ def test_metrics_work_whatever_the_bookmarks_file_holds(path, client, content):
         assert client.get(url).status_code == 200, url
 
 
-def test_bookmarks_are_read_only(client):
-    for method in ("post", "put", "patch", "delete"):
-        assert getattr(client, method)("/api/bookmarks").status_code == 405
-
-
 # ---------- shipped files ----------
 
 def test_example_file_is_valid_and_uses_placeholder_addresses_only():
@@ -156,7 +142,8 @@ def test_example_file_is_valid_and_uses_placeholder_addresses_only():
 
 
 def test_real_bookmarks_are_ignored_by_git():
-    assert "bookmarks.json" in (ROOT / ".gitignore").read_text().splitlines()
+    ignored = (ROOT / ".gitignore").read_text().splitlines()
+    assert {"bookmarks.json", "bookmarks.previous.json", "bookmarks.damaged.json", "/icons/"} <= set(ignored)
 
 
 def test_service_listens_on_this_machine_only():

@@ -4,17 +4,21 @@ Reads a Proxmox VE node (host status, VMs, disks, storage) and runs Podman
 commands on remote hosts over SSH. The only write actions are VM power
 actions and container start/stop/restart. There is no sign-in: anyone who
 can reach the port can use them, so run this on a trusted network only.
-It also serves the links in bookmarks.json, read-only.
+It also serves and edits the bookmarks (see bookmarks.py), and checks in the
+background whether they answer.
 """
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import json
 import logging
 import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,8 +26,24 @@ from typing import Any, Callable, Literal, Optional
 from urllib.parse import quote, urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+
+from bookmarks import (
+    MAX_BACKUP_BYTES,
+    MAX_BOOKMARKS_BYTES,
+    MAX_ICON_BYTES,
+    BookmarksError,
+    BookmarkStore,
+    StatusChecker,
+    StoreError,
+    load_bookmarks,
+    parse_json,
+    status_key,
+)
 
 log = logging.getLogger("homelab-dashboard")
 
@@ -40,6 +60,7 @@ NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 HOST_QUERY_TIMEOUT = 8.0  # seconds, per container host, for the whole query
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 GIB = 1024**3
+MB = 1024**2
 
 HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)."
 HINT_DATASTORE = (
@@ -56,6 +77,7 @@ class Settings:
     pve_token_secret: str = ""
     pve_verify_ssl: bool = True
     podman_hosts: dict[str, str] = field(default_factory=dict)
+    allowed_hosts: frozenset[str] = frozenset()
 
     @property
     def pve_configured(self) -> bool:
@@ -120,6 +142,9 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         pve_token_secret=env.get("PVE_TOKEN_SECRET", "").strip(),
         pve_verify_ssl=env.get("PVE_VERIFY_SSL", "true").strip().lower() in ("1", "true", "yes", "on"),
         podman_hosts=parse_podman_hosts(env.get("PODMAN_HOSTS", "")),
+        allowed_hosts=frozenset(
+            name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
+        ),
     )
 
 
@@ -278,109 +303,85 @@ def query_container_host(name: str, target: str, run_ssh: Callable[..., str]) ->
     return result
 
 
-class BookmarksError(Exception):
-    """bookmarks.json has a mistake. The message is shown on the page after the file name."""
-
-
-def _mistake(where: str, problem: str) -> BookmarksError:
-    return BookmarksError(f"has a mistake in {where}: {problem}")
-
-
-def _text(item: dict[str, Any], key: str, where: str, required: bool = True) -> str:
-    value = item.get(key)
-    if value is None and not required:
-        return ""
-    if not isinstance(value, str) or (required and not value.strip()):
-        raise _mistake(where, f'"{key}" must be text')
-    return value.strip()
-
-
-def _objects(parent: dict[str, Any], key: str, where: str, required: bool = True) -> list[dict[str, Any]]:
-    value = parent.get(key)
-    if value is None and not required:
-        return []
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise _mistake(where, f'"{key}" must be a list of {{ }} items')
-    return value
-
-
-def _fill_hosts(text: str, hosts: dict[str, str], where: str) -> str:
-    def lookup(match: re.Match[str]) -> str:
-        if match[1] not in hosts:
-            raise _mistake(where, f'"{match[1][:60]}" is not listed under "hosts"')
-        return hosts[match[1]]
-
-    return re.sub(r"\{([^{}]*)\}", lookup, text)
-
-
-def _check_link_url(url: str, where: str) -> None:
+def _split_host(value: str) -> Optional[tuple[str, Optional[int]]]:
+    """(name, port) from a Host header or the part of an Origin after "://". None if it is not a plain host."""
     try:
-        parts = urlsplit(url)
-        valid = bool(parts.hostname) and (parts.port is None or parts.port > 0)
+        parts = urlsplit(f"//{value}")
+        if parts.netloc != value or "@" in value or not parts.hostname:
+            return None
+        return parts.hostname.rstrip("."), parts.port
     except ValueError:
-        valid = False
-    # Browsers read a backslash as a slash and drop tabs, so neither may hide where a link goes.
-    if not valid or parts.scheme not in ("http", "https") or re.search(r"[\s\\{}\x00-\x1f\x7f]", url):
-        raise _mistake(where, "the address must be a full http:// or https:// address")
-    if "@" in parts.netloc:
-        raise _mistake(where, "the address must not contain a user name or password")
+        return None
 
 
-def _default_mark(name: str) -> str:
-    words = re.findall(r"\w+", name)
-    if len(words) > 1:
-        return (words[0][0] + words[1][0]).upper()
-    word = words[0] if words else name
-    return word[0].upper() + word[1:2]
-
-
-def load_bookmarks(path: Path) -> dict[str, Any]:
-    """Read and check the bookmarks file. No file means no bookmarks; a mistake raises BookmarksError."""
+def host_allowed(host: str, allowed_hosts: frozenset[str]) -> bool:
+    """An address in numbers cannot be faked by a web site; a name can point anywhere, so it must be listed."""
+    parts = _split_host(host)
+    if parts is None:
+        return False
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return {"groups": [], "services": []}
-    except OSError:
-        raise BookmarksError("cannot be read by the server (check its permissions)")
-    except json.JSONDecodeError as exc:
-        raise BookmarksError(f"is not valid JSON (line {exc.lineno})")
-    except (ValueError, RecursionError):
-        raise BookmarksError("is not valid JSON")
+        ipaddress.ip_address(parts[0])
+        return True
+    except ValueError:
+        return parts[0] == "localhost" or parts[0] in allowed_hosts
+
+
+def from_this_site(host: str, origin: Optional[str], fetch_site: Optional[str]) -> bool:
+    """False if a browser says that another web site sent the request. Scripts such as curl send neither header."""
+    if fetch_site is not None and fetch_site not in ("same-origin", "none"):
+        return False
+    if origin is None:
+        return True
+    scheme, _, rest = origin.partition("://")
+    ours, theirs = _split_host(host), _split_host(rest)
+    if scheme not in ("http", "https") or ours is None or theirs is None or ours[0] != theirs[0]:
+        return False
+    # nginx's $host has no port, so without one only the standard ports count as this site.
+    return (theirs[1] or {"http": 80, "https": 443}[scheme]) in ((ours[1],) if ours[1] else (80, 443))
+
+
+class SiteGuard:
+    """Refuses unknown host names on every request, and changes that come from another web site."""
+
+    def __init__(self, app: Any, allowed_hosts: frozenset[str]):
+        self.app, self.allowed_hosts = app, allowed_hosts
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            headers = Headers(scope=scope)
+            host = headers.get("host", "")
+            problem = None
+            if not host_allowed(host, self.allowed_hosts):
+                problem = "This dashboard does not know the name in the address bar. Open it by IP address, or add the name to ALLOWED_HOSTS in .env and restart (see the README)."
+            elif scope["method"] not in ("GET", "HEAD", "OPTIONS") and not from_this_site(
+                host, headers.get("origin"), headers.get("sec-fetch-site")
+            ):
+                problem = "Refused: this request came from another web site. If you did use the dashboard's own page, check that the proxy passes on the Host header (see the README)."
+            if problem:
+                await JSONResponse({"detail": problem}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+async def read_limited(request: Request, limit: int) -> bytes:
+    """The request body. Stops reading as soon as it is over the limit."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            size = f"{limit // MB} MB" if limit >= MB else f"{limit // 1024} KB"
+            raise StoreError(413, f"Too large: the limit is {size}.")
+    return bytes(body)
+
+
+async def read_json(request: Request, limit: int) -> dict[str, Any]:
+    try:
+        data = parse_json(await read_limited(request, limit))
+    except BookmarksError as exc:
+        raise StoreError(400, f"Nothing was changed. The request {exc}.")
     if not isinstance(data, dict):
-        raise BookmarksError('must be one { } object with a "groups" list')
-
-    hosts = data.get("hosts") or {}
-    if not isinstance(hosts, dict) or not all(isinstance(v, str) and v.strip() for v in hosts.values()):
-        raise _mistake('"hosts"', "it must be a { } object of names and addresses")
-    hosts = {name: address.strip() for name, address in hosts.items()}
-
-    groups = []
-    for number, raw_group in enumerate(_objects(data, "groups", "the top level"), 1):
-        group_name = _text(raw_group, "name", f"group {number}")
-        links = []
-        for position, raw in enumerate(_objects(raw_group, "links", f'group "{group_name[:60]}"'), 1):
-            name = _text(raw, "name", f'group "{group_name[:60]}", link {position}')
-            where = f'link "{name[:60]}"'
-            url = _fill_hosts(_text(raw, "url", where), hosts, where)
-            _check_link_url(url, where)
-            mark = _text(raw, "mark", where, required=False) or _default_mark(name)
-            if len(mark) > 3:
-                raise _mistake(where, '"mark" can have at most 3 characters')
-            links.append({"name": name, "note": _text(raw, "note", where, required=False), "url": url, "mark": mark})
-        groups.append({"name": group_name, "links": links})
-
-    services = []
-    for number, raw in enumerate(_objects(data, "services", "the top level", required=False), 1):
-        name = _text(raw, "name", f"service {number}")
-        where = f'service "{name[:60]}"'
-        services.append(
-            {
-                "name": name,
-                "note": _text(raw, "note", where, required=False),
-                "address": _fill_hosts(_text(raw, "address", where), hosts, where),
-            }
-        )
-    return {"groups": groups, "services": services}
+        raise StoreError(400, "Nothing was changed. The request must be one { } object.")
+    return data
 
 
 def create_app(
@@ -389,10 +390,33 @@ def create_app(
     ssh_runner: Optional[Callable[..., str]] = None,
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
+    status_checker: Optional[StatusChecker] = None,
 ) -> FastAPI:
     settings = settings or load_settings()
     run_ssh = ssh_runner or _run_ssh
-    app = FastAPI(title="Homelab Control API", version="2.0.0")
+    store = BookmarkStore(bookmarks_file)
+
+    def addresses_to_check() -> set[str]:
+        view = load_bookmarks(bookmarks_file)
+        items = [link for group in view["groups"] for link in group["links"]] + view["services"]
+        return {key for key in map(status_key, items) if key}
+
+    checker = status_checker or StatusChecker(addresses_to_check)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        task = asyncio.create_task(checker.run())
+        yield
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+    app = FastAPI(title="Homelab Control API", version="2.1.0", lifespan=lifespan)
+    app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
+
+    @app.exception_handler(StoreError)
+    async def store_error(_: Request, exc: StoreError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     def pve_call(method: str, path: str, hint: str) -> Any:
         if not settings.pve_configured:
@@ -533,12 +557,60 @@ def create_app(
 
     @app.get("/api/bookmarks")
     def get_bookmarks():
-        """Read-only. The file is read on every request, so an edit needs no restart."""
+        """The file is read on every request, so an edit needs no restart. Status is the last result, never a new check."""
         try:
-            return load_bookmarks(bookmarks_file)
+            view = load_bookmarks(bookmarks_file)
         except BookmarksError as exc:
-            detail = f"bookmarks.json {exc}. Fix the file and reload. The Metrics tab is not affected."
+            detail = f"bookmarks.json {exc}. Restore a backup in Settings, or fix the file. The Metrics tab is not affected."
             raise HTTPException(status_code=500, detail=detail)
+        for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
+            item["status"] = checker.status(status_key(item))
+            del item["check"]
+        return view
+
+    @app.get("/api/bookmarks/settings")
+    def bookmarks_for_settings():
+        """The file as written, with {names} not filled in, and the revision a save must send back."""
+        return store.for_settings()
+
+    async def changed(action: Callable[..., None], *args: Any) -> dict[str, Any]:
+        await run_in_threadpool(action, *args)
+        checker.bookmarks_changed()
+        return await run_in_threadpool(store.for_settings)
+
+    @app.put("/api/bookmarks")
+    async def save_bookmarks(request: Request):
+        """Body: {"revision": "...", "data": {the whole bookmarks file}}."""
+        body = await read_json(request, MAX_BOOKMARKS_BYTES)
+        return await changed(store.save, body.get("data"), body.get("revision"))
+
+    @app.get("/api/bookmarks/backup")
+    def download_backup():
+        name = f"homelab-bookmarks-{datetime.now():%Y-%m-%d}.json"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+        return JSONResponse(store.backup(), headers=headers)
+
+    @app.post("/api/bookmarks/restore")
+    async def restore_backup(request: Request, revision: str):
+        """Body: a backup file. Also the way out when bookmarks.json is damaged; the damaged file is kept aside."""
+        return await changed(store.restore, await read_json(request, MAX_BACKUP_BYTES), revision)
+
+    @app.post("/api/bookmarks/previous")
+    async def use_previous_version(revision: str):
+        return await changed(store.use_previous, revision)
+
+    @app.post("/api/icons")
+    async def upload_icon(request: Request):
+        """Body: the image itself. The server picks the file name from its content."""
+        return {"icon": await run_in_threadpool(store.add_icon, await read_limited(request, MAX_ICON_BYTES))}
+
+    @app.get("/api/icons/{name}")
+    def get_icon(name: str):
+        found = store.icon(name)
+        if not found:
+            raise HTTPException(status_code=404, detail="No such icon")
+        headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=31536000, immutable"}
+        return Response(found[0], media_type=found[1], headers=headers)
 
     if STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
