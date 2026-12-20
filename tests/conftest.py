@@ -9,6 +9,7 @@ from app import Settings, SshError, create_app
 from fastapi.testclient import TestClient
 
 NODE = "pve-node"
+SITE = "http://192.0.2.80"  # where the tests "open" the dashboard
 HOSTS = {"container-host-a": "deploy@192.0.2.10", "container-host-b": "deploy@192.0.2.11"}
 
 
@@ -107,5 +108,17 @@ def client_factory(pve_routes):
             settings or pve_settings(),
             ssh_runner=ssh or fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
             pve_transport=transport or make_pve_transport(pve_routes),
-        ))
+        ), base_url=SITE)
     return make
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "bookmarks.json"
+
+
+@pytest.fixture
+def client(path):
+    return TestClient(create_app(
+        pve_settings(), ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
+        pve_transport=make_pve_transport(healthy_routes()), bookmarks_file=path), base_url=SITE)

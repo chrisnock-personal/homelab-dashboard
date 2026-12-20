@@ -135,8 +135,22 @@ a.tile:focus-visible .mark{background:var(--surface)}
 .tile .why{font-size:13px;color:var(--text2)}
 .tile .addr{color:var(--muted);margin-top:3px;font-size:12px}
 .tile .out{position:absolute;top:11px;right:13px;color:var(--muted)}
+.tile .st{margin-top:5px}
+.st{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2)}
+.st i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--good)}
+.st.down{color:var(--bad);font-weight:700}.st.down i{background:var(--bad);border-radius:2px}
+.st.off{color:var(--muted)}.st.off i{background:transparent;border:2px solid var(--muted)}
+.mark svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mark svg.own{width:28px;height:28px;stroke:none}
+.mark img{width:28px;height:28px;object-fit:contain;display:block}
+.mark.on-light{background:#E9F0FA!important}.mark.on-dark{background:#1A2742!important}
+.mark.fill{background:none!important;overflow:hidden}.mark.fill img{width:100%;height:100%}
+/* An icon pair: dark is the default theme, as in the colours at the top. */
+.for-light{display:none!important}
+:root[data-theme="light"] .for-light{display:flex!important}:root[data-theme="light"] .for-dark{display:none!important}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]) .for-light{display:flex!important}:root:not([data-theme="dark"]) .for-dark{display:none!important}}
 .apis{background:var(--surface);border:1px solid var(--border);border-radius:14px}
-.apis div{display:grid;grid-template-columns:200px 1fr auto;gap:12px;padding:10px 15px;border-top:1px solid var(--border);font-size:13px;overflow-wrap:anywhere}
+.apis div{display:grid;grid-template-columns:200px 1fr auto 120px;gap:12px;padding:10px 15px;border-top:1px solid var(--border);font-size:13px;overflow-wrap:anywhere}
 .apis div:first-child{border-top:0}
 .apis .why{color:var(--text2)}
 .hint{font-size:12px;color:var(--muted)}
@@ -144,6 +158,25 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 .blank{border:1px dashed var(--border);border-radius:14px;padding:34px 22px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center;color:var(--text2)}
 .blank h2{color:var(--text);font-size:18px}
 .blank pre{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;font:12.5px/1.55 ui-monospace,monospace;color:var(--text);max-width:100%;overflow:auto}
+
+.srow{display:grid;grid-template-columns:36px 190px 1fr auto;gap:13px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.srow:first-child{border-top:0}.srow.plain{grid-template-columns:190px 1fr auto}
+.srow .mark{flex:none;width:36px;height:36px}.srow .mono{color:var(--muted)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button,.acts a{padding:4px 9px;font-size:12px}
+a.button{border:1px solid var(--border);background:var(--surface2);border-radius:8px;font-weight:600;color:inherit}
+a.button:hover{text-decoration:none;border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+dialog{margin:auto;width:min(520px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:20px}
+dialog::backdrop{background:rgba(4,8,14,.72)}
+dialog form{display:flex;flex-direction:column;gap:11px}
+dialog label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+dialog input:not([type=checkbox]),dialog select{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:8px 11px;font-size:14px}
+dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-size:13px}
+.icons{display:grid;grid-template-columns:repeat(auto-fill,40px);gap:7px}
+.icons button,.drop .mark{flex:none;width:40px;height:40px;padding:0}
+.icons button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+.drop{border:1px dashed var(--border);border-radius:10px;padding:12px;display:flex;gap:12px;align-items:center;font-size:12px;color:var(--muted)}
+.drop span.grow{flex:1}.drop button{flex:none}
 
 @media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}}
 @media (max-width:720px){
@@ -161,6 +194,10 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
   a.tile{padding:11px 13px}
   .apis div{grid-template-columns:1fr;gap:2px}
   .hint{display:none}
+  .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
+  .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
+  .acts button,.acts a{min-height:34px}
+  dialog input:not([type=checkbox]),dialog select{font-size:16px}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpi:last-child:nth-child(odd){grid-column:1/-1}
   .kpi .big{font-size:24px}
@@ -182,12 +219,30 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 </style>
 </head>
 <body>
+<svg hidden aria-hidden="true">
+  <symbol id="icon-games" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="5"/><path d="M8 11v3M6.5 12.5h3M15.5 11.5h.01M17.5 13.5h.01"/></symbol>
+  <symbol id="icon-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h12v-9M10 19v-5h4v5"/></symbol>
+  <symbol id="icon-music" viewBox="0 0 24 24"><path d="M9 17V6l10-2v11"/><circle cx="6.5" cy="17" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></symbol>
+  <symbol id="icon-tv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M9 3l3 3 3-3"/></symbol>
+  <symbol id="icon-film" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"/></symbol>
+  <symbol id="icon-book" viewBox="0 0 24 24"><path d="M12 6c-2-2-6-2-8-1v13c2-1 6-1 8 1 2-2 6-2 8-1V5c-2-1-6-1-8 1zM12 6v13"/></symbol>
+  <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="icon-library" viewBox="0 0 24 24"><path d="M5 4v16M10 4v16M14 5l5 14M3 20h18"/></symbol>
+  <symbol id="icon-pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="icon-phone" viewBox="0 0 24 24"><path d="M6 3h4l2 5-2.5 1.5a11 11 0 005 5L16 12l5 2v4a2 2 0 01-2 2A16 16 0 014 5a2 2 0 012-2z"/></symbol>
+  <symbol id="icon-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></symbol>
+  <symbol id="icon-router" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01M16 13V9M12.5 7a5 5 0 017 0M10 4.5a8.5 8.5 0 0112 0"/></symbol>
+  <symbol id="icon-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+  <symbol id="icon-dashboard" viewBox="0 0 24 24"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></symbol>
+  <symbol id="icon-homelab" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></symbol>
+</svg>
 <header class="top">
   <div class="brand" aria-hidden="true">
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
@@ -234,6 +289,10 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 
 <main id="links-view" data-view="bookmarks"></main>
 
+<main id="settings-view" data-view="settings" hidden></main>
+
+<dialog id="form-dialog" aria-labelledby="form-title"></dialog>
+
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
 <div class="modal-backdrop" id="confirm-modal" hidden>
@@ -272,9 +331,10 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 "use strict";
 const REFRESH_MS = 10000;
 const LOG_REFRESH_MS = 3000;
+const STATUS_REFRESH_MS = 30000;
 const WARN_PCT = 90;
 const store = { host: null, vms: null, disks: null, storage: null, containers: null, hosts: {} };
-let refreshing = false, drawerDisk = null, confirmFn = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
+let refreshing = false, drawerDisk = null, confirmFn = null, confirmOpener = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
 
 /* ---------- small helpers: build DOM with textContent only ---------- */
 function h(tag, attrs, ...kids) {
@@ -286,7 +346,7 @@ function h(tag, attrs, ...kids) {
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else el.setAttribute(k, v === true ? "" : String(v));
   }
-  for (const kid of kids.flat()) {
+  for (const kid of kids.flat(2)) {
     if (kid === null || kid === undefined || kid === false) continue;
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
@@ -336,7 +396,7 @@ async function getJson(url, opts = {}) {
   const res = await fetch(url, { cache: "no-store", ...opts });
   let body = null;
   try { body = await res.json(); } catch (_) { body = null; }
-  if (!res.ok) throw new Error(detailOf(body, res.status));
+  if (!res.ok) throw Object.assign(new Error(detailOf(body, res.status)), { status: res.status, fromApp: !!body });
   return body;
 }
 async function load(key, url) {
@@ -625,10 +685,16 @@ function openConfirm(title, message, label, cls, fn) {
   ok.textContent = label;
   ok.className = cls;
   confirmFn = fn;
+  confirmOpener = document.activeElement;
   $("confirm-modal").hidden = false;
   $("confirm-cancel").focus();
 }
-function closeConfirm() { $("confirm-modal").hidden = true; confirmFn = null; }
+function closeConfirm() {
+  if ($("confirm-modal").hidden) return;
+  $("confirm-modal").hidden = true;
+  confirmFn = null;
+  if (confirmOpener) confirmOpener.focus();
+}
 function requestVmAction(vm, action, btn) {
   const go = () => vmAction(vm, action, btn);
   if (action === "shutdown" || action === "reboot") {
@@ -704,9 +770,9 @@ async function fetchLogs() {
 }
 
 /* ---------- bookmarks (kept apart from the Metrics data, so neither can break the other) ---------- */
-const BOOKMARKS_EXAMPLE = { groups: [{ name: "Home", links: [{ name: "Example app", note: "What it is for", url: "http://192.0.2.10:8080" }] }] };
 let bookmarks = null, bookmarksError = null;
 async function loadBookmarks() {
+  const before = JSON.stringify([bookmarks, bookmarksError]);
   try {
     const body = await getJson("/api/bookmarks");
     if (!body || !body.groups || !body.services) throw new Error("The server sent an unexpected reply");
@@ -715,13 +781,60 @@ async function loadBookmarks() {
   } catch (err) {
     bookmarksError = err.message;
   }
-  renderBookmarks();
+  // Nothing new: leave the page alone, so a keyboard or screen reader user keeps their place.
+  if (JSON.stringify([bookmarks, bookmarksError]) !== before) renderBookmarks();
 }
 function shownAddress(url) { return url.replace(/^https?:\/\//i, "").replace(/\/$/, ""); }
+const STATUS = { online: ["up", "Online"], down: ["down", "Not answering"] };
+function statusLine(item) {
+  // A list that could not be refreshed says nothing about now.
+  const [cls, text] = !bookmarksError && STATUS[item.status] || ["off", "Not checked"];
+  return h("span", { class: `st ${cls}` }, h("i", { "aria-hidden": "true" }), text);
+}
+const BUILTIN_ICONS = [...document.querySelectorAll("symbol")].map(el => el.id.replace("icon-", ""));
+const iconBackings = new Map();
+/* Which background keeps an uploaded icon readable: none if it fills the square, dark behind a nearly white one, else light. */
+function readableBacking(img) {
+  const size = 24, canvas = h("canvas", { width: size, height: size }), draw = canvas.getContext("2d", { willReadFrequently: true });
+  draw.drawImage(img, 0, 0, size, size);
+  const px = draw.getImageData(0, 0, size, size).data;
+  let solid = 0, light = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) continue;
+    solid++;
+    light += (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) / 255;
+  }
+  return solid / (size * size) > 0.92 ? "fill" : solid && light / solid > 0.8 ? "on-dark" : "on-light";
+}
+function iconFace(icon, mark, backing, extra) {
+  const box = h("span", { class: `mark ${extra}`, "aria-hidden": "true" });
+  if (BUILTIN_ICONS.includes(icon)) {
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), use = document.createElementNS(ns, "use");
+    use.setAttribute("href", `#icon-${icon}`);
+    if (icon === "homelab") svg.setAttribute("class", "own");
+    svg.append(use);
+    box.append(svg);
+  } else if (icon) {
+    const back = cls => box.classList.add(cls);
+    const known = backing ? (backing === "fill" ? "fill" : `on-${backing}`) : iconBackings.get(icon);
+    if (known) back(known);
+    const img = h("img", { alt: "", onload: () => {
+      if (known) return;
+      iconBackings.set(icon, readableBacking(img));
+      back(iconBackings.get(icon));
+    }, onerror: () => { box.className = `mark ${extra}`; box.textContent = mark; } });
+    img.src = `/api/icons/${encodeURIComponent(icon)}`;
+    box.append(img);
+  } else box.textContent = mark;
+  return box;
+}
+function iconOf(l) {
+  return l.icon_dark ? [iconFace(l.icon, l.mark, l.backing, "for-light"), iconFace(l.icon_dark, l.mark, l.backing, "for-dark")] : iconFace(l.icon, l.mark, l.backing, "");
+}
 function linkTile(l) {
   return httpLink(l.url, [
-    h("span", { class: "mark", "aria-hidden": "true" }, l.mark),
-    h("span", { class: "txt" }, h("b", {}, l.name), l.note ? h("span", { class: "why" }, l.note) : null, h("span", { class: "addr mono" }, shownAddress(l.url))),
+    iconOf(l),
+    h("span", { class: "txt" }, h("b", {}, l.name), l.note ? h("span", { class: "why" }, l.note) : null, h("span", { class: "addr mono" }, shownAddress(l.url)), statusLine(l)),
     h("span", { class: "out", "aria-hidden": "true" }, "↗")], "tile");
 }
 function linkSection(title, side, body) {
@@ -729,10 +842,10 @@ function linkSection(title, side, body) {
 }
 function renderBookmarks() {
   const view = $("links-view");
-  if (bookmarksError) {
-    clear(view, h("div", { class: "notice err", role: "alert" }, h("b", {}, "Bookmarks could not be loaded. "), bookmarksError.replace(/\.?$/, ".")));
-    return;
-  }
+  const focused = view.contains(document.activeElement) ? document.activeElement.href : null;
+  const problem = bookmarksError && h("div", { class: "notice err", role: "alert" }, h("b", {}, "Bookmarks could not be loaded. "), bookmarksError.replace(/\.?$/, "."),
+    bookmarks ? " Below is the last list that worked." : "", " ", h("a", { href: "#settings" }, "Open Settings"));
+  if (problem && !bookmarks) { clear(view, problem); return; }
   if (!bookmarks) { clear(view, h("div", { class: "empty" }, "Loading bookmarks…")); return; }
   const q = $("link-search").value.trim().toLowerCase();
   const matches = (...fields) => fields.some(f => f.toLowerCase().includes(q));
@@ -746,18 +859,19 @@ function renderBookmarks() {
   const services = bookmarks.services.filter(s => matches(s.name, s.note, s.address));
   if (services.length) {
     body.push(linkSection("Background services", "No web page, address only", h("div", { class: "apis" },
-      services.map(s => h("div", {}, h("b", {}, s.name), h("span", { class: "why" }, s.note), h("span", { class: "mono" }, s.address))))));
+      services.map(s => h("div", {}, h("b", {}, s.name), h("span", { class: "why" }, s.note), h("span", { class: "mono" }, s.address), statusLine(s))))));
   }
-  if (broken.length) body.unshift(h("div", { class: "notice warn", role: "alert" }, `Not shown, because the browser cannot open the address: ${broken.join(", ")}. Fix it in bookmarks.json and reload.`));
+  if (broken.length) body.unshift(h("div", { class: "notice warn", role: "alert" }, `Not shown, because the browser cannot open the address: ${broken.join(", ")}. Change it in Settings.`));
   if (!groups.length) {
     body.unshift(h("div", { class: "blank" }, h("h2", {}, "No bookmarks yet"),
-      h("span", {}, "Add links to ", h("span", { class: "mono" }, "bookmarks.json"), " on the dashboard server, then reload this page."),
-      h("pre", {}, JSON.stringify(BOOKMARKS_EXAMPLE, null, 2))));
+      h("span", {}, "Add your first link in Settings. No files to edit."),
+      h("button", { type: "button", onclick: () => { addWhenReady = true; location.hash = "#settings"; } }, "Add a bookmark")));
   } else {
     if (!body.length) body.push(h("div", { class: "blank" }, h("h2", {}, "No links match"), h("span", {}, "Try a name, a purpose or part of an address. ", h("kbd", {}, "Esc"), " clears the search.")));
-    body.push(h("div", { class: "hint" }, "Links open in a new tab. ", h("kbd", {}, "/"), " search · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
+    body.push(h("div", { class: "hint" }, "Status is checked about once a minute; Online means that something answers at the address. Links open in a new tab. ", h("kbd", {}, "/"), " search · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
   }
-  clear(view, body);
+  clear(view, problem, body);
+  if (focused) [...view.querySelectorAll("a")].find(a => a.href === focused)?.focus();
 }
 function searchKey(e) {
   if (e.isComposing) return;
@@ -768,22 +882,308 @@ function searchKey(e) {
   }
 }
 
-/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, any other address opens Bookmarks ---------- */
+/* ---------- settings: edits a copy of the bookmarks file and saves it as a whole ---------- */
+const MAX_ICON_BYTES = 256 * 1024;
+const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
+let settings = null, settingsError = null, saving = false, addWhenReady = false;
+
+async function loadSettings() {
+  try {
+    settings = await getJson("/api/bookmarks/settings");
+    settingsError = null;
+  } catch (err) {
+    settingsError = err;
+  }
+  renderSettings();
+  if (addWhenReady && settings && settings.data) openLinkForm();
+  addWhenReady = false;
+}
+/* Every change goes through here, one at a time. The server refuses it if the file changed since it was loaded. */
+async function send(url, options, message) {
+  if (saving) throw new Error("Still saving the last change. Try again in a moment");
+  saving = true;
+  try {
+    settings = await getJson(url, options);
+    settingsError = null;
+    toast(message);
+  } finally {
+    saving = false;
+  }
+  renderSettings();
+}
+function saveChange(edit, message) {
+  const data = structuredClone(settings.data);
+  edit(data);
+  return send("/api/bookmarks", { method: "PUT", body: JSON.stringify({ revision: settings.revision, data }) }, message);
+}
+/* For buttons on the page itself: a problem is shown at the top, and focus stays on the moved or next item. */
+async function quickChange(edit, message, focusKey) {
+  try {
+    await saveChange(edit, message);
+    focusOn(focusKey);
+  } catch (err) { showSettingsError(err); }
+}
+function showSettingsError(err) {
+  settingsError = err;
+  renderSettings();
+  $("settings-view").querySelector("[role=alert]").scrollIntoView({ block: "center" });
+}
+function focusOn(key) {
+  const all = [...$("settings-view").querySelectorAll("[data-key]")], at = k => all.find(el => el.dataset.key === k && !el.disabled);
+  // The first and last item have one arrow disabled, so fall back to the other one.
+  const el = at(key) || at(key.replace("up:", "down:")) || at(key.replace("down:", "up:")) || at("add");
+  if (el) el.focus();
+}
+function swap(list, i, j) { [list[i], list[j]] = [list[j], list[i]]; }
+function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+function fillHosts(text) { return text.replace(/\{([^{}]*)\}/g, (all, name) => Object.hasOwn(settings.data.hosts || {}, name) ? settings.data.hosts[name] : all); }
+
+function moveButtons(key, name, i, count, move) {
+  const arrow = (dir, sign, to) => h("button", { type: "button", "data-key": `${dir}:${key}:${i}`, "aria-label": `Move ${name} ${dir}`, disabled: to < 0 || to >= count, onclick: () => move(to, `${dir}:${key}:${to}`) }, sign);
+  return [arrow("up", "↑", i - 1), arrow("down", "↓", i + 1)];
+}
+function button(text, label, onclick, cls, key) { return h("button", { type: "button", "aria-label": label, class: cls, onclick, "data-key": key }, text); }
+function settingsHead(title, acts) { return h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, title)), h("div", { class: "acts" }, acts)); }
+function conflictOrError(err) {
+  const [label, next] = err.status === 409 || !settings ? [settings ? "Load the latest" : "Try again", () => { closeForm(); loadSettings(); }] : ["Close", () => { settingsError = null; renderSettings(); }];
+  return h("div", { class: "notice err", role: "alert" }, h("b", {}, err.status === 409 ? "The change was not saved. " : "That did not work. "), err.message.replace(/^Not saved\. /, "").replace(/\.?$/, "."), " ",
+    h("button", { type: "button", onclick: next }, label));
+}
+
+function renderSettings() {
+  const view = $("settings-view"), body = [];
+  if (settingsError) body.push(conflictOrError(settingsError));
+  if (!settings) { clear(view, body.length ? body : h("div", { class: "empty" }, "Loading settings…")); return; }
+  const restore = button("Restore", null, () => pickFile("application/json,.json", restoreBackup));
+  if (!settings.data) {
+    clear(view, body, h("section", { class: "block" }, settingsHead("Bookmarks", [
+      settings.has_previous ? button("Use the previous version", null, usePrevious, "primary") : null, restore]),
+      h("div", { class: "notice err", role: "alert" }, h("b", {}, "The saved bookmarks are damaged. "), settings.error, " Nothing can be changed here until that is solved. Restore a backup",
+        settings.has_previous ? ", use the version from before the last save," : "", " or fix the file on the server. The damaged file is kept aside. The Metrics tab is not affected.")));
+    return;
+  }
+  const { data, view: shown } = settings;
+  body.push(h("section", { class: "block" }, settingsHead("Bookmarks", [
+    button("Add bookmark", null, () => openLinkForm(), "primary", "add"), button("Add group", null, () => openGroupForm()),
+    h("a", { class: "button", href: "/api/bookmarks/backup", download: "" }, "Download backup"), restore]),
+    data.groups.length ? null : h("div", { class: "empty" }, "No bookmarks yet. Add a bookmark to start.")));
+  data.groups.forEach((group, g) => {
+    const name = shown.groups[g].name, count = group.links.length;
+    body.push(h("section", { class: "block" }, settingsHead(name, [
+      button("Rename", `Rename group ${name}`, () => openGroupForm(g)),
+      moveButtons("group", `group ${name}`, g, data.groups.length, (to, key) => quickChange(d => swap(d.groups, g, to), `${name} moved`, key)),
+      button("Delete", `Delete group ${name}`, () => openConfirm(`Delete group "${name}"?`, count ? `This also deletes ${count === 1 ? "the link" : `all ${count} links`} in it.` : "The group is empty.", "Delete", "btn-stop",
+        () => quickChange(d => d.groups.splice(g, 1), `${name} deleted`, "add")), "btn-stop")]),
+      count ? h("div", { class: "card" }, group.links.map((link, i) => linkRow(g, i, link.url.trim(), shown.groups[g].links[i], count))) : h("div", { class: "empty" }, "No links in this group. They do not show on the Bookmarks tab until you add one.")));
+  });
+  const services = data.services || [];
+  body.push(h("section", { class: "block" }, settingsHead("Background services", button("Add service", null, () => openServiceForm())),
+    h("span", { class: "sm" }, "For things without a web page. The Bookmarks tab shows the address, not a link."),
+    services.length ? h("div", { class: "card" }, services.map((s, i) => plainRow("service", i, services.length, s.name, s.address, () => openServiceForm(i),
+      (to, key) => quickChange(d => swap(d.services, i, to), `${s.name} moved`, key), () => quickChange(d => d.services.splice(i, 1), `${s.name} deleted`, "add")))) : null));
+  const hosts = Object.entries(data.hosts || {});
+  body.push(h("section", { class: "block" }, settingsHead("Named machines", button("Add machine", null, () => openMachineForm())),
+    h("span", { class: "sm" }, "Write {name} in an address to use one. When a machine moves, change its address once, here."),
+    hosts.length ? h("div", { class: "card" }, hosts.map(([name, address], i) => plainRow("machine", i, hosts.length, name, address, () => openMachineForm(name),
+      (to, key) => quickChange(d => { const all = Object.entries(d.hosts); swap(all, i, to); d.hosts = Object.fromEntries(all); }, `${name} moved`, key), () => deleteMachine(name)))) : null));
+  clear(view, body);
+}
+function linkRow(g, i, url, shown, count) {
+  const name = shown.name;
+  return h("div", { class: "srow" }, iconOf(shown), h("b", {}, name), h("span", { class: "mono" }, url),
+    h("span", { class: "acts" },
+      moveButtons(`link${g}`, name, i, count, (to, key) => quickChange(d => swap(d.groups[g].links, i, to), `${name} moved`, key)),
+      button("Edit", `Edit ${name}`, () => openLinkForm(g, i), null, `edit:${g}:${i}`),
+      button("Delete", `Delete ${name}`, () => openConfirm(`Delete "${name}"?`, "This removes the link from the dashboard. The app itself is not changed.", "Delete", "btn-stop",
+        () => quickChange(d => d.groups[g].links.splice(i, 1), `${name} deleted`, "add")), "btn-stop")));
+}
+function plainRow(kind, i, count, name, address, edit, move, remove) {
+  return h("div", { class: "srow plain" }, h("b", {}, name), h("span", { class: "mono" }, address), h("span", { class: "acts" },
+    moveButtons(kind, name, i, count, move), button("Edit", `Edit ${kind} ${name}`, edit, null, `edit:${kind}:${i}`),
+    button("Delete", `Delete ${kind} ${name}`, () => openConfirm(`Delete ${kind} "${name}"?`, "This removes it from the dashboard only.", "Delete", "btn-stop", remove), "btn-stop")));
+}
+
+/* Forms. Text goes in as typed; the server checks it, and its message is shown in the form. */
+function closeForm() { if ($("form-dialog").open) $("form-dialog").close(); }
+function field(label, value, options = {}, help) {
+  const input = h("input", { value, autocomplete: "off", spellcheck: "false", ...options });
+  return { input, row: h("label", {}, label, input, help) };
+}
+function openForm(title, rows, save) {
+  const problem = h("div", {}), ok = h("button", { type: "submit", class: "primary" }, "Save");
+  const form = h("form", { onsubmit: async e => {
+    e.preventDefault();
+    ok.disabled = true;
+    clear(problem);
+    try { await save(); closeForm(); }
+    catch (err) { clear(problem, err.status === 409 ? conflictOrError(err) : h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, "."))); problem.scrollIntoView({ block: "nearest" }); }
+    ok.disabled = false;
+  } }, h("h2", { id: "form-title" }, title), rows, problem,
+    h("div", { class: "modal-actions" }, h("button", { type: "button", onclick: closeForm }, "Cancel"), ok));
+  const opener = document.activeElement, dialog = $("form-dialog"), key = opener && opener.dataset.key;
+  clear(dialog, form);
+  dialog.onclose = () => { clear(dialog); if (key) focusOn(key); else if (opener && opener.isConnected) opener.focus(); };
+  dialog.showModal();
+  return { problem, ok };
+}
+/* Leaves out empty fields, so a file that never used them stays as short as it was. */
+function setOrDrop(item, key, value) { if (value) item[key] = value; else delete item[key]; }
+function setCheck(item, on) { if (!on) item.check = false; else if (item.check === false) delete item.check; }
+function checkBox(on) {
+  const input = h("input", { type: "checkbox", checked: on });
+  return { input, row: h("label", { class: "check" }, input, "Show online status") };
+}
+function addressField(value, options, what) {
+  const help = h("span", { class: "sm" }), names = Object.keys(settings.data.hosts || {});
+  const show = () => {
+    const text = f.input.value;
+    help.textContent = text.includes("{") ? `${what} ${fillHosts(text)}` : names.length ? `You can use a named machine, such as {${names[0]}}.` : "";
+  };
+  const f = field("Address", value, { ...options, required: true, oninput: show }, help);
+  show();
+  return f;
+}
+
+function openLinkForm(g, i) {
+  const groups = settings.data.groups, adding = i === undefined, old = adding ? {} : groups[g].links[i];
+  const name = field("Name", old.name, { required: true }), note = field("Purpose", old.note, { placeholder: "What it is for" });
+  const url = addressField(old.url, { placeholder: "http://192.0.2.10:8080", inputmode: "url" }, "Opens");
+  const fresh = field("Name of the new group", groups.length ? "" : "Home");
+  const onGroup = () => { fresh.row.hidden = select.value !== "new"; fresh.input.required = select.value === "new"; };
+  const select = h("select", { onchange: onGroup },
+    settings.view.groups.map((x, n) => h("option", { value: n, selected: n === (g || 0) }, x.name)), h("option", { value: "new", selected: !groups.length }, "New group…"));
+  const check = checkBox(old.check !== false), pick = { icon: old.icon, icon_dark: old.icon_dark, backing: old.backing };
+  const picker = h("div", { style: "display:contents" });
+  const form = openForm(adding ? "Add bookmark" : "Edit bookmark", [name.row, note.row, url.row, h("label", {}, "Group", select), fresh.row, picker, check.row], () => {
+    const link = { ...old, name: name.input.value.trim(), url: url.input.value.trim() };
+    setOrDrop(link, "note", note.input.value.trim());
+    for (const key of ["icon", "icon_dark", "backing"]) setOrDrop(link, key, pick[key]);
+    setCheck(link, check.input.checked);
+    return saveChange(d => {
+      let target = d.groups[select.value];
+      if (select.value === "new") d.groups.push(target = { name: fresh.input.value.trim(), links: [] });
+      if (!adding && target === d.groups[g]) { target.links[i] = link; return; }
+      if (!adding) d.groups[g].links.splice(i, 1);
+      target.links.push(link);
+    }, `${link.name} saved`);
+  });
+  onGroup();
+  const isFile = icon => icon && !BUILTIN_ICONS.includes(icon);
+  const upload = key => pickFile("image/png,image/jpeg,image/webp", async file => {
+    form.ok.disabled = true;
+    clear(form.problem);
+    try {
+      if (file.size > MAX_ICON_BYTES) throw new Error("The image is larger than 256 KB");
+      pick[key] = (await getJson("/api/icons", { method: "POST", body: file })).icon;
+      draw();
+    } catch (err) { clear(form.problem, h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, "."))); }
+    form.ok.disabled = false;
+  });
+  let own = isFile(old.icon) ? old.icon : null;
+  function draw() {
+    if (isFile(pick.icon)) own = pick.icon;
+    const letters = old.mark || "Aa";
+    const choice = (icon, label) => h("button", { type: "button", "aria-label": label, title: label, "aria-pressed": String((pick.icon || null) === icon), style: "border:0;background:none", onclick: e => {
+      pick.icon = icon;
+      draw();
+      picker.querySelector(".icons [aria-pressed=true]").focus();
+    } }, iconFace(icon, letters, pick.backing, ""));
+    const backing = h("select", { onchange: () => { pick.backing = backing.value; draw(); picker.querySelector("select").focus(); } },
+      [["", "Automatic"], ["light", "Light"], ["dark", "Dark"], ["fill", "None, the image fills the square"]].map(([value, text]) => h("option", { value, selected: value === (pick.backing || "") }, text)));
+    clear(picker, h("span", { class: "sm" }, "Icon"),
+      h("div", { class: "icons", role: "group", "aria-label": "Icon" }, own ? choice(own, "Your own image") : null, choice(null, "Letters from the name"), BUILTIN_ICONS.map(x => choice(x, `${x} icon`))),
+      h("div", { class: "drop" }, h("span", { class: "grow" }, "Or use your own image: PNG, JPG or WebP, up to 256 KB"), h("button", { type: "button", onclick: () => upload("icon") }, "Upload icon")),
+      h("div", { class: "drop" }, pick.icon_dark ? iconFace(pick.icon_dark, letters, pick.backing, "") : null,
+        h("span", { class: "grow" }, pick.icon_dark ? "Used in the dark theme. The icon above is for the light theme." : "Optional: a different image for the dark theme"),
+        pick.icon_dark ? h("button", { type: "button", onclick: () => { pick.icon_dark = null; draw(); } }, "Remove") : null,
+        h("button", { type: "button", onclick: () => upload("icon_dark") }, pick.icon_dark ? "Change" : "Upload dark icon")),
+      isFile(pick.icon) || isFile(pick.icon_dark) ? h("label", {}, "Background behind the image", backing) : null);
+  }
+  draw();
+}
+function openGroupForm(g) {
+  const name = field("Name", g === undefined ? "" : settings.view.groups[g].name, { required: true });
+  openForm(g === undefined ? "Add group" : "Rename group", [name.row], () => saveChange(d => {
+    if (g === undefined) d.groups.push({ name: name.input.value.trim(), links: [] }); else d.groups[g].name = name.input.value.trim();
+  }, "Group saved"));
+}
+function openServiceForm(i) {
+  const old = i === undefined ? {} : settings.data.services[i];
+  const name = field("Name", old.name, { required: true }), note = field("Purpose", old.note), address = addressField(old.address, { placeholder: "192.0.2.10:8090" }, "Shows"), check = checkBox(old.check !== false);
+  openForm(i === undefined ? "Add service" : "Edit service", [name.row, note.row, address.row, check.row, h("span", { class: "sm" }, "The status needs an address with a port, such as 192.0.2.10:8090.")], () => {
+    const service = { ...old, name: name.input.value.trim(), address: address.input.value.trim() };
+    setOrDrop(service, "note", note.input.value.trim());
+    setCheck(service, check.input.checked);
+    return saveChange(d => { d.services = d.services || []; if (i === undefined) d.services.push(service); else d.services[i] = service; }, `${service.name} saved`);
+  });
+}
+function addressesIn(data) { return [...data.groups.flatMap(g => g.links).map(l => [l, "url"]), ...(data.services || []).map(s => [s, "address"])]; }
+function openMachineForm(old) {
+  const name = field("Name", old, { required: true, placeholder: "media" }), address = field("Address", old === undefined ? "" : settings.data.hosts[old], { required: true, placeholder: "192.0.2.10" });
+  openForm(old === undefined ? "Add machine" : "Edit machine", [name.row, address.row], async () => {
+    const to = name.input.value.trim();
+    if (/[{}]/.test(to)) throw new Error("The name cannot contain { or }");
+    if (to !== old && Object.hasOwn(settings.data.hosts || {}, to)) throw new Error(`There is already a machine named ${to}`);
+    await saveChange(d => {
+      const all = Object.entries(d.hosts || {}), entry = [to, address.input.value.trim()], at = all.findIndex(([n]) => n === old);
+      if (at < 0) all.push(entry); else all[at] = entry;
+      d.hosts = Object.fromEntries(all);
+      if (old !== undefined && to !== old) for (const [item, key] of addressesIn(d)) item[key] = item[key].replaceAll(`{${old}}`, `{${to}}`);
+    }, `${to} saved`);
+  });
+}
+function deleteMachine(name) {
+  const used = addressesIn(settings.data).filter(([item, key]) => item[key].includes(`{${name}}`)).map(([item]) => item.name);
+  if (used.length) showSettingsError(new Error(`${name} is still used by ${used.join(", ")}. Change ${used.length === 1 ? "that address" : "those addresses"} first`));
+  else quickChange(d => { delete d.hosts[name]; }, `${name} deleted`, "add");
+}
+
+/* Backup and restore */
+let fileInput = null; // kept here so that the browser does not drop it while the file window is open
+function pickFile(accept, use) {
+  const input = fileInput = h("input", { type: "file", accept, onchange: () => { if (input.files[0]) use(input.files[0]); } });
+  input.click();
+}
+async function restoreBackup(file) {
+  try {
+    if (file.size > MAX_BACKUP_BYTES) throw new Error("Not restored. The file is larger than 8 MB");
+    const text = await file.text();
+    let count;
+    try { count = JSON.parse(text).bookmarks.groups.reduce((n, g) => n + g.links.length, 0); } catch (_) { throw new Error("Not restored. This is not a backup file from this dashboard"); }
+    openConfirm("Restore this backup?", `${file.name} has ${plural(count, "link")}. It replaces all bookmarks, groups, services and machines that are here now.`, "Restore", "btn-stop", async () => {
+      try { await send(`/api/bookmarks/restore?revision=${encodeURIComponent(settings.revision)}`, { method: "POST", body: text }, "Backup restored"); }
+      catch (err) {
+        if (err.status === 413 && !err.fromApp) err.message = "Not restored. The web server in front of the dashboard does not accept a file this large (see \"Deploy\" in the README)";
+        showSettingsError(err);
+      }
+    });
+  } catch (err) { showSettingsError(err); }
+}
+function usePrevious() {
+  openConfirm("Use the previous version?", "This brings back the bookmarks from before the last save. The damaged file is kept aside on the server.", "Use it", "primary", async () => {
+    try { await send(`/api/bookmarks/previous?revision=${encodeURIComponent(settings.revision)}`, { method: "POST" }, "Previous version is back"); }
+    catch (err) { showSettingsError(err); }
+  });
+}
+
+
+/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, /#settings opens Settings, any other address opens Bookmarks ---------- */
 let currentView = null;
 function linkedSection() {
   const el = $(location.hash.slice(1));
   return el && $("top").contains(el) ? el : null;
 }
 function showView() {
-  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : "bookmarks";
+  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
-  closeConfirm(); closeLogs(); closeDisk();
+  closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
-  for (const name of ["metrics", "bookmarks"]) {
+  for (const name of ["metrics", "bookmarks", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
+  if (next === "settings") { renderSettings(); loadSettings(); }
   // The browser could not scroll to a section that was still hidden, so do it now.
   if (linkedSection()) linkedSection().scrollIntoView(); else scrollTo(0, 0);
 }
@@ -863,6 +1263,10 @@ showView();
 addEventListener("hashchange", showView);
 settleOnSection(refreshAll());
 setInterval(refreshAll, REFRESH_MS);
+/* Only reads the last results; the server does the checking, however many pages are open. */
+function refreshStatus() { if (currentView === "bookmarks" && !document.hidden) loadBookmarks(); }
+setInterval(refreshStatus, STATUS_REFRESH_MS);
+document.addEventListener("visibilitychange", refreshStatus);
 </script>
 </body>
 </html>

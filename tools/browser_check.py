@@ -5,11 +5,16 @@ Needs: pip install -r requirements-dev.txt && python3 -m playwright install chro
 """
 import json
 import pathlib
+import re
+import socket
 import sys
+import tempfile
 import threading
+import time
 import functools
 import http.server
 
+import uvicorn
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -17,9 +22,27 @@ import sample_data as S  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from app import load_bookmarks  # noqa: E402
+from app import Settings, create_app  # noqa: E402
+from bookmarks import StatusChecker, load_bookmarks, status_key  # noqa: E402
 
-BOOKMARKS = load_bookmarks(ROOT / "bookmarks.example.json")
+
+def sample_bookmarks():
+    """The example file, plus the status and icons that a running server would add."""
+    data = load_bookmarks(ROOT / "bookmarks.example.json")
+    items = {item["name"]: item for item in [*(link for g in data["groups"] for link in g["links"]), *data["services"]]}
+    for item in items.values():
+        item["status"] = "online"
+    items["Example downloads"]["status"] = items["Example models"]["status"] = "down"
+    items["Example router"]["status"] = "unchecked"
+    colour, white, blue, full = S.ICONS
+    items["Example home hub"]["icon"] = colour
+    items["Example player"]["icon"] = full
+    items["Example books"].update(icon=blue, icon_dark=white, backing="dark")
+    items["Example hypervisor"]["icon"] = white
+    return data
+
+
+BOOKMARKS = sample_bookmarks()
 SHOTS = ROOT / "docs" / "screenshots"
 results = []
 
@@ -49,6 +72,9 @@ def install_routes(page, overrides=None, actions=None):
     def handle(route, request):
         path = request.url.split("?")[0].split("127.0.0.1:")[1].split("/", 1)[1]
         path = "/" + path
+        if path.startswith("/api/icons/"):
+            image = S.ICONS.get(path.rsplit("/", 1)[1])
+            return route.fulfill(body=image, content_type="image/png") if image else route.fulfill(status=404, json={"detail": "not found"})
         if "/logs" in path:
             return route.fulfill(json={"host": "x", "container": "x", "tail": 150, "logs": S.LOGS})
         if request.method == "POST":
@@ -93,6 +119,7 @@ def bookmarks_checks(browser, url):
             install_routes(page)
             page.goto(links_url)
             page.wait_for_selector("a.tile")
+            page.wait_for_load_state("networkidle")
             check(f"{name}: every link is shown", page.locator("a.tile").count() == total)
             check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
             page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
@@ -106,21 +133,22 @@ def bookmarks_checks(browser, url):
     ctx.close()
 
     # B2. Which address opens which tab
-    for tail, tab in (("", "bookmarks"), ("#bookmarks", "bookmarks"), ("#unknown", "bookmarks"), ("#metrics", "metrics"),
+    for tail, tab in (("", "bookmarks"), ("#bookmarks", "bookmarks"), ("#unknown", "bookmarks"), ("#settings", "settings"), ("#metrics", "metrics"),
                       ("#top", "metrics"), ("#disks", "metrics"), ("#containers", "metrics")):
         ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
         install_routes(page)
         page.goto(url + tail)
-        page.wait_for_selector("a.tile" if tab == "bookmarks" else "#vms-body .card")
-        other = "metrics" if tab == "bookmarks" else "bookmarks"
+        page.wait_for_selector({"bookmarks": "a.tile", "metrics": "#vms-body .card", "settings": "#settings-view *"}[tab])
         check(f"/{tail} opens {tab}", page.get_attribute(f"#tab-{tab}", "aria-current") == "page"
-              and page.get_attribute(f"#tab-{other}", "aria-current") is None
-              and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks"))
+              and page.locator("nav.tabs [aria-current]").count() == 1
+              and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
+              and page.is_visible("#settings-view") == (tab == "settings"))
         if tail in ("#disks", "#containers"):
             page.wait_for_timeout(200)
             seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
             check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
-        check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
+        if tab != "settings":  # the sample server has no Settings data; settings_checks uses a real one
+            check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
     # B2b. Tab switch, jump links, Back button
@@ -128,7 +156,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a").all_inner_texts() == ["Bookmarks", "Metrics"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a").all_inner_texts() == ["Bookmarks", "Metrics", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -227,6 +255,319 @@ def bookmarks_checks(browser, url):
     check("a non-http address gets no link and is named", page.locator("a.tile").count() == 1 and "Script link" in page.inner_text("#links-view .notice"))
     check("long text does not widen the phone page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
     ctx.close()
+
+    status_and_icon_checks(browser, links_url)
+
+
+def tile(page, name):
+    return page.locator("a.tile", has=page.get_by_text(name, exact=True))
+
+
+def faces(page, name):
+    """The icon boxes of a tile that can be seen: class and image address."""
+    return tile(page, name).locator(".mark").evaluate_all(
+        "els => els.filter(el => el.offsetWidth).map(el => [el.className.trim().split(/\\s+/).join(' '), el.querySelector('img')?.src.split('/').pop() || el.textContent])")
+
+
+def status_and_icon_checks(browser, url):
+    colour, white, blue, full = S.ICONS
+
+    # B6. Status: words and shape, not only colour
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("a.tile")
+    for name, text in (("Example games", "Online"), ("Example downloads", "Not answering"), ("Example router", "Not checked")):
+        check(f"status says {text}", tile(page, name).locator(".st").inner_text() == text)
+    shapes = [tile(page, name).locator(".st i").evaluate("el => { const c = getComputedStyle(el); return c.borderRadius + c.borderTopWidth; }")
+              for name in ("Example games", "Example downloads", "Example router")]
+    check("the three statuses have three shapes", len(set(shapes)) == 3, str(shapes))
+    check("background services show their status", page.locator(".apis .st").all_inner_texts() == ["Online", "Not answering"])
+
+    # B7. Icons: built-in, uploaded, theme pair, backing, missing file
+    page.wait_for_load_state("networkidle")
+    check("built-in icon is drawn", tile(page, "Example games").locator("svg use").evaluate("el => el.getBBox().width > 10"))
+    check("letters when there is no icon", faces(page, "Example photos") == [["mark", "Ph"]], str(faces(page, "Example photos")))
+    check("a coloured icon gets a light background", faces(page, "Example home hub") == [["mark on-light", colour]], str(faces(page, "Example home hub")))
+    check("an almost white icon gets a dark background", faces(page, "Example hypervisor") == [["mark on-dark", white]], str(faces(page, "Example hypervisor")))
+    check("an icon that fills its square gets no border", faces(page, "Example player") == [["mark fill", full]], str(faces(page, "Example player")))
+    check("dark theme shows the dark icon", faces(page, "Example books") == [["mark for-dark on-dark", white]], str(faces(page, "Example books")))
+    page.click("#theme-btn")
+    check("light theme shows the other icon", faces(page, "Example books") == [["mark for-light on-dark", blue]], str(faces(page, "Example books")))
+    check("status and icons: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+    for scheme, icon in (("dark", white), ("light", blue)):
+        ctx = browser.new_context(color_scheme=scheme)
+        page = ctx.new_page()
+        install_routes(page)
+        page.goto(url)
+        page.wait_for_selector("a.tile")
+        check(f"no theme chosen, system is {scheme}: the matching icon shows", [f[1] for f in faces(page, "Example books")] == [icon], str(faces(page, "Example books")))
+        ctx.close()
+
+    # B8. Refresh: new results come in without a reload, focus stays, old results are not shown as current
+    changed = json.loads(json.dumps(BOOKMARKS))
+    changed["groups"][0]["links"][0].update(status="down", icon="e" * 32 + ".png")
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("a.tile")
+    tile(page, "Example music").focus()
+    install_routes(page, overrides={"/api/bookmarks": changed})
+    page.evaluate("refreshStatus()")
+    page.wait_for_function("document.querySelector('a.tile .st').textContent === 'Not answering'")
+    check("a new status shows without a reload", True)
+    check("the focused link keeps the focus", page.evaluate("document.activeElement.textContent").find("Example music") >= 0)
+    page.wait_for_function("""() => {
+        const t = [...document.querySelectorAll('a.tile')].find(a => a.textContent.includes('Example games'));
+        return !!t && !t.querySelector('.mark img');
+    }""")
+    check("a missing icon file falls back to the letters", faces(page, "Example games") == [["mark", "EG"]], str(faces(page, "Example games")))
+    install_routes(page, overrides={"/api/bookmarks": (500, "server trouble")})
+    page.evaluate("refreshStatus()")
+    page.wait_for_selector("#links-view .notice")
+    check("a failed refresh keeps the links", page.locator("a.tile").count() == 11 and "last list that worked" in page.inner_text("#links-view .notice"))
+    check("a failed refresh shows no old status as current", set(page.locator(".st").all_inner_texts()) == {"Not checked"})
+    ctx.close()
+
+
+class RealApp:
+    """The real app in a new empty folder, with fast status checks. Nothing outside this computer is contacted."""
+
+    def __init__(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.file = pathlib.Path(self.folder.name) / "bookmarks.json"
+        settings = Settings(pve_host="", pve_node="", pve_token_id="", pve_token_secret="", pve_verify_ssl=True, podman_hosts={})
+
+        def targets():
+            view = load_bookmarks(self.file)
+            return {k for k in map(status_key, [*(link for g in view["groups"] for link in g["links"]), *view["services"]]) if k}
+
+        app = create_app(settings, bookmarks_file=self.file, status_checker=StatusChecker(targets, interval=0.3))
+        self.socket = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
+        self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [self.socket]}, daemon=True)
+        self.thread.start()
+        while not self.server.started:
+            time.sleep(0.05)
+
+    def data(self):
+        return json.loads(self.file.read_text(encoding="utf-8"))
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join(10)
+        self.folder.cleanup()
+
+
+def settings_checks(browser, web_url):
+    site = RealApp()
+    png = list(S.ICONS.values())
+    web = re.match(r"http://(127\.0\.0\.1):(\d+)", web_url)
+    closed = socket.create_server(("127.0.0.1", 0))
+    closed_port = closed.getsockname()[1]
+    closed.close()
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    dialog = page.locator("#form-dialog")
+
+    def save(text="saved"):
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("t => document.querySelector('#toast').textContent.includes(t)", arg=text)
+        dialog.wait_for(state="hidden")
+
+    def names():
+        return [[link["name"] for link in g["links"]] for g in site.data()["groups"]]
+
+    # S1. From nothing: the empty page leads to the form
+    page.goto(site.url)
+    page.get_by_role("button", name="Add a bookmark").click()
+    dialog.wait_for()
+    check("Settings: the empty page opens the add form", page.url.endswith("#settings") and page.evaluate("document.activeElement.closest('dialog') !== null"))
+    dialog.get_by_label("Name", exact=True).fill("Player")
+    dialog.get_by_label("Purpose").fill("Films")
+    dialog.get_by_label("Address").fill("javascript:alert(1)")
+    dialog.get_by_role("button", name="Save").click()
+    dialog.locator("[role=alert]").wait_for()
+    check("Settings: a bad address is refused in the form, which stays filled in",
+          "http://" in dialog.locator("[role=alert]").inner_text() and dialog.get_by_label("Name", exact=True).input_value() == "Player" and not site.file.exists())
+    dialog.get_by_label("Address").fill(web_url)
+    with page.expect_file_chooser() as chooser:
+        dialog.get_by_role("button", name="Upload icon").click()
+    chooser.value.set_files({"name": "drawing.png", "mimeType": "image/png", "buffer": b"<svg xmlns='http://www.w3.org/2000/svg'/>"})
+    dialog.locator("[role=alert]").wait_for()
+    check("Settings: a file that only looks like a PNG is refused", "not a PNG" in dialog.locator("[role=alert]").inner_text())
+    with page.expect_file_chooser() as chooser:
+        dialog.get_by_role("button", name="Upload icon").click()
+    chooser.value.set_files({"name": "big.png", "mimeType": "image/png", "buffer": png[0] + bytes(300 * 1024)})
+    page.wait_for_function("document.querySelector('dialog [role=alert]')?.textContent.includes('256 KB')")
+    check("Settings: a file over 256 KB is refused", True)
+    for label, content in (("Upload icon", png[2]), ("Upload dark icon", png[1])):
+        with page.expect_file_chooser() as chooser:
+            dialog.get_by_role("button", name=label).click()
+        chooser.value.set_files({"name": "x.png", "mimeType": "image/png", "buffer": content})
+        page.wait_for_function("n => document.querySelectorAll('dialog .mark img').length >= n", arg=1 if label == "Upload icon" else 2)
+    save()
+    link = site.data()["groups"][0]["links"][0]
+    check("Settings: link, group and both icons are saved", names() == [["Player"]] and site.data()["groups"][0]["name"] == "Home"
+          and link["icon"] != link["icon_dark"] and len(list((site.file.parent / "icons").iterdir())) == 2, str(link))
+
+    # S2. Named machines, and an address with {name} that stays as written
+    page.get_by_role("button", name="Add machine").click()
+    dialog.get_by_label("Name", exact=True).fill("media")
+    dialog.get_by_label("Address").fill(web[1])
+    save()
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Books")
+    dialog.get_by_label("Address").fill(f"http://{{media}}:{closed_port}")
+    check("Settings: the form shows where {name} leads", f"http://127.0.0.1:{closed_port}" in dialog.inner_text())
+    dialog.locator("select").first.select_option("new")
+    dialog.get_by_label("Name of the new group").fill("Media")
+    dialog.get_by_role("button", name="book icon").click()
+    check("Settings: the chosen icon is marked", dialog.locator(".icons [aria-pressed=true]").get_attribute("aria-label") == "book icon")
+    save()
+    page.get_by_role("button", name="Edit Books").click()
+    dialog.get_by_label("Purpose").fill("Ebooks")
+    save()
+    book = site.data()["groups"][1]["links"][0]
+    check("Settings: editing keeps {name} in the address", book == {"name": "Books", "url": f"http://{{media}}:{closed_port}", "note": "Ebooks", "icon": "book"}, str(book))
+    page.get_by_role("button", name="Edit machine media").click()
+    dialog.get_by_label("Name", exact=True).fill("shelf")
+    save()
+    check("Settings: renaming a machine follows through in the addresses", site.data()["hosts"] == {"shelf": web[1]} and "{shelf}" in site.data()["groups"][1]["links"][0]["url"])
+    page.get_by_role("button", name="Delete machine shelf").click()
+    page.locator("#confirm-modal").get_by_role("button", name="Delete").click()
+    check("Settings: a machine in use cannot be deleted", "still used by Books" in page.inner_text("#settings-view [role=alert]") and not page.is_visible("#confirm-modal"))
+    page.locator("#settings-view [role=alert]").get_by_role("button", name="Close").click()
+
+    # S3. Background service, group and link changes
+    page.get_by_role("button", name="Add service").click()
+    dialog.get_by_label("Name", exact=True).fill("Speech")
+    dialog.get_by_label("Address").fill(f"{{shelf}}:{web[2]}")
+    save()
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Quiet")
+    dialog.get_by_label("Address").fill("http://192.0.2.9")
+    dialog.get_by_label("Show online status").uncheck()
+    save()
+    check("Settings: status can be turned off for one link", site.data()["groups"][0]["links"][1].get("check") is False)
+    page.get_by_role("button", name="Move Quiet up").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Quiet moved'")
+    page.wait_for_function("document.activeElement.ariaLabel === 'Move Quiet down'")
+    check("Settings: links can be moved with the keyboard, and the focus follows", names()[0] == ["Quiet", "Player"])
+    page.get_by_role("button", name="Edit Quiet").click()
+    dialog.locator("select").first.select_option(label="Media")
+    save()
+    check("Settings: a link can move to another group", names() == [["Player"], ["Books", "Quiet"]], str(names()))
+    page.get_by_role("button", name="Move group Media up").click()
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Media moved'")
+    page.get_by_role("button", name="Rename group Home").click()
+    dialog.get_by_label("Name", exact=True).fill("House")
+    save("Group saved")
+    check("Settings: groups can be moved and renamed", [g["name"] for g in site.data()["groups"]] == ["Media", "House"])
+
+    # S4. The live status of real addresses on this computer
+    page.click("#tab-bookmarks")
+    page.wait_for_selector("a.tile")
+    deadline = time.time() + 10
+    seen = {}
+    while time.time() < deadline and seen != {"Player": "Online", "Books": "Not answering", "Quiet": "Not checked"}:
+        page.evaluate("refreshStatus()")
+        page.wait_for_timeout(200)
+        seen = {n: tile(page, n).locator(".st").inner_text() for n in ("Player", "Books", "Quiet")}
+    check("live status: online, not answering and not checked", seen == {"Player": "Online", "Books": "Not answering", "Quiet": "Not checked"}, str(seen))
+    check("live status of a background service", page.locator(".apis .st").inner_text() == "Online")
+    check("uploaded icons load on the page", tile(page, "Player").locator(".for-dark img").evaluate("el => el.naturalWidth") == 64)
+    page.click("#tab-settings")
+
+    # S5. Two tabs: the older one cannot overwrite
+    page.wait_for_selector("text=Background services")
+    other = ctx.new_page()
+    other.goto(site.url + "#settings")
+    other.get_by_role("button", name="Rename group Media").click()
+    other.locator("#form-dialog").get_by_label("Name", exact=True).fill("Media room")
+    other.locator("#form-dialog").get_by_role("button", name="Save").click()
+    other.locator("#form-dialog").wait_for(state="hidden")
+    other.close()
+    page.get_by_role("button", name="Edit Books").click()
+    dialog.get_by_label("Purpose").fill("Old tab")
+    dialog.get_by_role("button", name="Save").click()
+    dialog.locator("[role=alert]").wait_for()
+    check("Settings: an out-of-date tab is told so and changes nothing", "not saved" in dialog.locator("[role=alert]").inner_text() and "Old tab" not in site.file.read_text())
+    dialog.get_by_role("button", name="Load the latest").click()
+    page.wait_for_selector("text=Media room")
+    errors[:] = [e for e in errors if not re.search("status of 4(09|13|15|22)", e)]  # the refusals above, as the browser logs them
+
+    # S6. Backup, delete with a confirm step, restore
+    with page.expect_download() as download:
+        page.get_by_role("link", name="Download backup").click()
+    backup = pathlib.Path(site.folder.name) / "download.json"
+    download.value.save_as(backup)
+    before = site.data()
+    page.get_by_role("button", name="Delete group Media room").click()
+    check("Settings: deleting a group asks first and says what goes with it", "all 2 links" in page.inner_text("#confirm-modal"))
+    page.keyboard.press("Escape")
+    check("Settings: Escape cancels the delete", site.data() == before and page.evaluate("document.activeElement.ariaLabel") == "Delete group Media room")
+    page.get_by_role("button", name="Delete group Media room").click()
+    page.click("#confirm-ok")
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Media room deleted'")
+    page.get_by_role("button", name="Delete Player").click()
+    page.click("#confirm-ok")
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Player deleted'")
+    check("Settings: groups and links can be deleted", names() == [[]])
+    for path in (site.file.parent / "icons").iterdir():
+        path.unlink()
+
+    def restore(content):
+        with page.expect_file_chooser() as chooser:
+            page.get_by_role("button", name="Restore", exact=True).first.click()
+        chooser.value.set_files({"name": "backup.json", "mimeType": "application/json", "buffer": content})
+
+    restore(b'{"hello": 1}')
+    page.wait_for_selector("#settings-view [role=alert]")
+    check("Settings: a file that is not a backup is refused", "not a backup" in page.inner_text("#settings-view [role=alert]") and names() == [[]])
+    restore(backup.read_bytes())
+    page.wait_for_selector("#confirm-modal:visible")
+    check("Settings: restore says what it will replace", "3 links" in page.inner_text("#confirm-modal"))
+    page.click("#confirm-ok")
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Backup restored'")
+    check("Settings: restore brings back links and icons", site.data() == before and len(list((site.file.parent / "icons").iterdir())) == 2)
+
+    # S7. A damaged file: Metrics still opens, nothing is overwritten, the previous version can be used
+    site.file.write_text('{"groups": [', encoding="utf-8")
+    page.reload()
+    page.wait_for_selector("text=The saved bookmarks are damaged")
+    check("Settings: a damaged file blocks changes", page.get_by_role("button", name="Add bookmark").count() == 0 and site.file.read_text() == '{"groups": [')
+    page.get_by_role("button", name="Use the previous version").click()
+    page.click("#confirm-ok")
+    page.wait_for_function("document.querySelector('#toast').textContent === 'Previous version is back'")
+    check("Settings: the previous version is back and the damaged file is kept", names() == [[]] and (site.file.parent / "bookmarks.damaged.json").read_text() == '{"groups": [')
+    check("Settings: no console errors", not [e for e in errors if "503" not in e], "; ".join(errors)[:200])  # 503: no Proxmox here
+    ctx.close()
+
+    # S8. The example file with icons, in both themes and sizes
+    site.file.write_text((ROOT / "bookmarks.example.json").read_text(encoding="utf-8"), encoding="utf-8")
+    example = site.data()
+    for theme in ("dark", "light"):
+        for size, width, height in (("", 1280, 900), ("-phone", 390, 844)):
+            name = f"settings{size}-{theme}"
+            ctx, page, errors = new_page(browser, width, height, theme=theme)
+            page.goto(site.url + "#settings")
+            page.wait_for_selector(".srow")
+            check(f"{name}: every link, service and machine has a row", page.locator(".srow").count() == 11 + 2 + 3)
+            check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+            page.get_by_role("button", name="Edit Example music").click()
+            page.locator("#form-dialog").wait_for()
+            check(f"{name}: the form fits the screen", page.evaluate("(() => { const d = document.querySelector('dialog'), r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth; })()"))
+            page.screenshot(path=str(SHOTS / f"settings-edit{size}-{theme}.png"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+            check(f"{name}: Escape closes the form, focus returns to Edit", not page.is_visible("#form-dialog") and page.evaluate("document.activeElement.ariaLabel") == "Edit Example music")
+            ctx.close()
+    check("Settings: looking changes nothing in the file", site.data() == example)
+    site.stop()
 
 
 def main():
@@ -404,6 +745,7 @@ def main():
         ctx.close()
 
         bookmarks_checks(browser, url)
+        settings_checks(browser, url)
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]
