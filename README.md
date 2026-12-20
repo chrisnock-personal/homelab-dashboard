@@ -87,6 +87,15 @@ If Home Assistant is unreachable, refuses the token, or the file has a mistake, 
 
 **Anyone on your network can use these controls.** There is no login yet.
 
+## Over-time charts
+
+Click a Host card (CPU, memory or disk) or a VM row to open its history. Buttons in a row keep their own job. The chart pop-up shows CPU %, memory %, disk and network over 1 h, 24 h or 7 d, refreshes every 5 s, and has **Download CSV** (UTC times, units in the header).
+
+- The figures come from Proxmox's own history, so nothing is saved on this machine. The 1 h and 24 h views have 1-minute points; the 7 d view has 30-minute points.
+- The host's disk chart shows **I/O wait** (%), because Proxmox does not keep a host disk rate. VM disk and network are MB/s, 1 MB = 1,000,000 bytes.
+- A gap means no data, not zero. A stopped VM shows "no data" for its charts.
+- No new permission: the same read token and Sys.Audit as the other figures.
+
 ## Setup
 Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
 
