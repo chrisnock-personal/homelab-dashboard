@@ -50,6 +50,20 @@ def test_anyone_reads_the_month_but_only_signed_in_people_change_it(tmp_path):
     assert admin.delete(f"/api/calendar/events/{event_id}").status_code == 200
 
 
+def test_an_admin_can_save_a_former_members_event_from_the_page(tmp_path):
+    app = make_app(tmp_path)
+    people_path = tmp_path / "people.json"
+    admin = admin_client(people_path, app)
+    _, sam_id = member_client(app, people_path, "Sam", "2222")
+    event_id = admin.post("/api/calendar/events", json=event_body(sam_id)).json()["event"]["id"]
+    assert admin.delete(f"/api/people/{sam_id}").status_code == 200
+    saved = admin.patch(f"/api/calendar/events/{event_id}", json={**event_body(sam_id), "title": "Renamed", "all_day": False})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["event"]["title"] == "Renamed" and saved.json()["event"]["person_id"] == sam_id
+    moved = admin.patch(f"/api/calendar/events/{event_id}", json={"person_id": "nobody"})
+    assert moved.status_code == 400  # a new owner must still be a known person
+
+
 def test_bad_month_and_unknown_people_are_refused(tmp_path):
     app = make_app(tmp_path)
     admin = admin_client(tmp_path / "people.json", app)

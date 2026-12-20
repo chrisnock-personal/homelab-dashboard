@@ -1024,7 +1024,9 @@ def create_app(
         body = await read_json(request, 4096)
         if not person["admin"] and "person_id" in body and body["person_id"] != person["id"]:
             raise PeopleError(403, "Members can give events only to themselves.")
-        if "person_id" in body:
+        # The page always sends person_id. Only a new owner must be a known person; keeping the current owner is fine
+        # even when that person has been removed.
+        if "person_id" in body and body["person_id"] != events.find(event_id)["person_id"]:
             known_person(body["person_id"])
         return {"event": await run_in_threadpool(events.edit, event_id, body)}
 
