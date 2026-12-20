@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Homelab Control Center</title>
+  <style>
+    :root {
+      --bg: #070a0f; --surface: #0f141d; --card: #131924; --card-hover: #18202e;
+      --border: #222b3a; --border-soft: #1b2330; --text: #e6edf3; --muted: #8b949e;
+      --green: #22c55e; --green-bg: rgba(34,197,94,.14);
+      --red: #ef4444; --red-bg: rgba(239,68,68,.14);
+      --amber: #f59e0b; --amber-bg: rgba(245,158,11,.14);
+      --blue: #3b82f6; --blue-bg: rgba(59,130,246,.14);
+      --purple: #8b5cf6; --cyan: #06b6d4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(59,130,246,.08), transparent 36%),
+        radial-gradient(circle at 88% 0%, rgba(139,92,246,.07), transparent 34%),
+        var(--bg);
+      color: var(--text); line-height: 1.45; padding: 24px; min-height: 100vh;
+    }
+    .wrap { max-width: 1260px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    .title h1 { font-size: 1.45rem; font-weight: 700; letter-spacing: -0.025em; }
+    .title p { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(34,197,94,.6); }
+    .dot.err { background: var(--red); box-shadow: 0 0 8px rgba(239,68,68,.6); }
+    input[type="search"], select { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 7px 12px; border-radius: 9px; font-size: 0.84rem; outline: none; }
+    input[type="search"] { width: 220px; }
+    input[type="search"]:focus, select:focus { border-color: var(--blue); }
+    button { cursor: pointer; border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px; font-size: 0.78rem; font-weight: 600; background: #1a2230; color: var(--text); transition: all 0.15s ease; }
+    button:hover:not(:disabled) { filter: brightness(1.16); border-color: #3a465e; }
+    button:disabled { opacity: 0.38; cursor: not-allowed; }
+    .btn-start { color: var(--green); border-color: rgba(34,197,94,.35); background: var(--green-bg); }
+    .btn-stop { color: var(--red); border-color: rgba(239,68,68,.35); background: var(--red-bg); }
+    .btn-restart { color: var(--amber); border-color: rgba(245,158,11,.35); background: var(--amber-bg); }
+    .btn-logs { color: var(--blue); border-color: rgba(59,130,246,.35); background: var(--blue-bg); }
+    .section { margin-bottom: 22px; }
+    .section-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; color: var(--text); text-align: left; }
+    .section-toggle:hover { background: #141b26; border-color: #2f3b52; filter: none; }
+    .section-left { display: flex; align-items: center; gap: 10px; }
+    .chevron { display: inline-block; font-size: 0.75rem; color: var(--muted); transition: transform 0.18s ease; }
+    .section.collapsed .chevron { transform: rotate(-90deg); }
+    .section-toggle h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+    .section.collapsed .section-body { display: none; }
+    .section.collapsed .section-toggle { margin-bottom: 0; }
+    .kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; }
+    .kpi-label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; }
+    .kpi-val { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 0.75rem; color: var(--muted); }
+    .bar { width: 100%; height: 6px; background: #0a0e16; border-radius: 999px; overflow: hidden; }
+    .bar > div { height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.35s ease; }
+    .bar > div.mem { background: var(--purple); }
+    .bar > div.disk { background: var(--cyan); }
+    .bar > div.warn { background: var(--amber); }
+    .bar > div.crit { background: var(--red); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(295px, 1fr)); gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
+    .card:hover { background: var(--card-hover); border-color: #2f3b52; transform: translateY(-1px); }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .name { font-size: 1rem; font-weight: 650; word-break: break-word; }
+    .sub { font-size: 0.77rem; color: var(--muted); margin-top: 2px; word-break: break-all; }
+    .host-tag { display: inline-block; margin-top: 5px; padding: 2px 8px; border-radius: 6px; font-size: 0.71rem; font-weight: 600; background: rgba(59,130,246,.12); color: #93c5fd; border: 1px solid rgba(59,130,246,.25); }
+    .badge { padding: 3px 9px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+    .badge.running { background: var(--green-bg); color: var(--green); }
+    .badge.stopped, .badge.exited, .badge.created { background: var(--red-bg); color: var(--red); }
+    .badge.error { background: var(--amber-bg); color: var(--amber); }
+    .badge.other { background: var(--blue-bg); color: var(--blue); }
+    .stats { display: flex; flex-direction: column; gap: 7px; font-size: 0.77rem; color: var(--muted); }
+    .stat-row { display: flex; justify-content: space-between; gap: 8px; }
+    .actions { display: flex; gap: 7px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--border-soft); flex-wrap: wrap; }
+    .actions button { flex: 1; min-width: 58px; }
+    .empty { grid-column: 1 / -1; color: var(--muted); font-size: 0.875rem; padding: 20px; border: 1px dashed var(--border); border-radius: 12px; text-align: center; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(4,6,10,.78); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 100; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--card); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 440px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,.65); }
+    .modal.wide { max-width: 920px; max-height: 86vh; display: flex; flex-direction: column; }
+    .modal h3 { font-size: 1.05rem; font-weight: 700; margin-bottom: 6px; }
+    .modal p { font-size: 0.875rem; color: var(--muted); margin-bottom: 18px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+    .logs-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .logs-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    pre#logs-output { background: #06090e; border: 1px solid var(--border); border-radius: 9px; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: #d1d9e0; overflow: auto; flex: 1; min-height: 300px; max-height: 60vh; white-space: pre-wrap; word-break: break-word; }
+    #toast { position: fixed; bottom: 20px; right: 20px; max-width: 360px; background: #1a2230; border: 1px solid var(--border); color: var(--text); padding: 11px 15px; border-radius: 10px; font-size: 0.83rem; box-shadow: 0 10px 30px rgba(0,0,0,.45); opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease; z-index: 200; }
+    #toast.show { opacity: 1; transform: translateY(0); }
+    #toast.err { border-color: rgba(239,68,68,.55); color: #fecaca; }
+    #toast.ok { border-color: rgba(34,197,94,.5); color: #bbf7d0; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <h1>Homelab Control Center</h1>
+        <p id="node-subtitle">Proxmox Host • VMs &amp; Podman Containers</p>
+      </div>
+      <div class="controls">
+        <span class="pill" id="status-pill"><span class="dot" id="status-dot"></span><span id="status-text">Syncing…</span></span>
+        <input type="search" id="search" placeholder="Filter VMs or containers…" />
+        <button onclick="refreshAll()">Refresh</button>
+      </div>
+    </header>
+
+    <section class="section" id="sec-host">
+      <button class="section-toggle" onclick="toggleSection('sec-host')">
+        <span class="section-left"><span class="chevron">▼</span><h2>Host Overview</h2></span>
+        <span class="sub" id="host-summary"></span>
+      </button>
+      <div class="section-body">
+        <div class="kpi-strip">
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host CPU</span><span class="kpi-sub" id="kpi-uptime">—</span></div><div class="kpi-val" id="kpi-cpu">—</div><div class="bar"><div id="kpi-cpu-bar" style="width:0%"></div></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host Memory</span><span class="kpi-sub" id="kpi-mem-sub">—</span></div><div class="kpi-val" id="kpi-mem">—</div><div class="bar"><div id="kpi-mem-bar" class="mem" style="width:0%"></div></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Host Disk (rootfs)</span><span class="kpi-sub" id="kpi-disk-sub">—</span></div><div class="kpi-val" id="kpi-disk">—</div><div class="bar"><div id="kpi-disk-bar" class="disk" style="width:0%"></div></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Proxmox VMs</span><span class="kpi-sub">Online</span></div><div class="kpi-val" id="kpi-vms">—</div><div class="bar"><div id="kpi-vms-bar" style="width:0%; background:var(--green)"></div></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Podman Containers</span><span class="kpi-sub">Running</span></div><div class="kpi-val" id="kpi-cts">—</div><div class="bar"><div id="kpi-cts-bar" style="width:0%; background:var(--green)"></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="sec-vms">
+      <button class="section-toggle" onclick="toggleSection('sec-vms')">
+        <span class="section-left"><span class="chevron">▼</span><h2>Proxmox VMs</h2></span>
+        <span class="sub" id="vm-count"></span>
+      </button>
+      <div class="section-body"><div class="grid" id="vm-grid"><div class="empty">Loading VMs…</div></div></div>
+    </section>
+
+    <section class="section" id="sec-cts">
+      <button class="section-toggle" onclick="toggleSection('sec-cts')">
+        <span class="section-left"><span class="chevron">▼</span><h2>Podman Containers</h2></span>
+        <span class="sub" id="ct-count"></span>
+      </button>
+      <div class="section-body"><div class="grid" id="ct-grid"><div class="empty">Loading containers…</div></div></div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="confirm-modal">
+    <div class="modal">
+      <h3 id="confirm-title">Confirm Action</h3>
+      <p id="confirm-message">Are you sure?</p>
+      <div class="modal-actions"><button onclick="closeConfirm()">Cancel</button><button id="confirm-ok-btn" class="btn-stop">Confirm</button></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="logs-modal">
+    <div class="modal wide">
+      <div class="logs-header">
+        <div><h3 id="logs-title">Container Logs</h3><div class="sub" id="logs-subtitle"></div></div>
+        <div class="logs-controls">
+          <select id="logs-tail" onchange="fetchLogs()"><option value="50">Last 50 lines</option><option value="150" selected>Last 150 lines</option><option value="500">Last 500 lines</option></select>
+          <button id="logs-pause-btn" onclick="toggleLogsPause()">Pause</button>
+          <button onclick="fetchLogs()">Refresh</button>
+          <button onclick="closeLogs()">Close</button>
+        </div>
+      </div>
+      <pre id="logs-output">Loading logs…</pre>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    let hostData = null, vmsData = [], ctsData = [], toastTimer = null, pendingConfirmFn = null;
+    let activeLogTarget = null, logsInterval = null, logsPaused = false;
+    const COLLAPSE_KEY = "homelab_collapsed_sections_v1";
+
+    function loadCollapsedState() {
+      try {
+        JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]").forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.classList.add("collapsed");
+        });
+      } catch (_) {}
+    }
+    function toggleSection(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle("collapsed");
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll(".section.collapsed")].map(s => s.id)));
+    }
+    function barTone(pct, baseClass = "") { return pct >= 90 ? "crit" : pct >= 75 ? "warn" : baseClass; }
+    function toast(msg, kind = "ok") {
+      const el = document.getElementById("toast");
+      el.textContent = msg; el.className = "show " + kind;
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.className = ""; }, 3500);
+    }
+    function openConfirm(title, message, btnLabel, btnClass, onConfirm) {
+      document.getElementById("confirm-title").textContent = title;
+      document.getElementById("confirm-message").textContent = message;
+      const okBtn = document.getElementById("confirm-ok-btn");
+      okBtn.textContent = btnLabel; okBtn.className = btnClass;
+      pendingConfirmFn = onConfirm;
+      okBtn.onclick = () => { const fn = pendingConfirmFn; closeConfirm(); if (fn) fn(); };
+      document.getElementById("confirm-modal").classList.add("open");
+    }
+    function closeConfirm() { document.getElementById("confirm-modal").classList.remove("open"); pendingConfirmFn = null; }
+    function openLogs(host, name) {
+      activeLogTarget = { host, name }; logsPaused = false;
+      document.getElementById("logs-pause-btn").textContent = "Pause";
+      document.getElementById("logs-title").textContent = `Logs: ${name}`;
+      document.getElementById("logs-subtitle").textContent = `${host} • Auto-refreshing every 3s`;
+      document.getElementById("logs-output").textContent = "Loading logs…";
+      document.getElementById("logs-modal").classList.add("open");
+      fetchLogs(); clearInterval(logsInterval);
+      logsInterval = setInterval(() => { if (!logsPaused) fetchLogs(); }, 3000);
+    }
+    function toggleLogsPause() {
+      logsPaused = !logsPaused;
+      document.getElementById("logs-pause-btn").textContent = logsPaused ? "Resume" : "Pause";
+      if (activeLogTarget) document.getElementById("logs-subtitle").textContent = `${activeLogTarget.host} • ${logsPaused ? "Paused" : "Auto-refreshing every 3s"}`;
+    }
+    function closeLogs() { document.getElementById("logs-modal").classList.remove("open"); clearInterval(logsInterval); logsInterval = null; activeLogTarget = null; }
+    async function fetchLogs() {
+      if (!activeLogTarget) return;
+      const { host, name } = activeLogTarget;
+      const tail = document.getElementById("logs-tail").value;
+      const pre = document.getElementById("logs-output");
+      const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 60;
+      try {
+        const res = await fetch(`/api/containers/${encodeURIComponent(host)}/${encodeURIComponent(name)}/logs?tail=${tail}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        pre.textContent = data.logs || "(No log output returned)";
+        if (nearBottom) pre.scrollTop = pre.scrollHeight;
+      } catch (err) { pre.textContent = `Error fetching logs: ${err.message}`; }
+    }
+    function fmtUptime(sec) {
+      if (!sec) return "—";
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+      return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+    function badgeClass(status) {
+      const s = (status || "").toLowerCase();
+      return s === "running" ? "running" : (s === "stopped" || s === "exited" || s === "created") ? "stopped" : s === "error" ? "error" : "other";
+    }
+    function requestVmAction(vmid, name, action, btn) {
+      if (action === "shutdown" || action === "reboot" || action === "stop") {
+        const label = action.charAt(0).toUpperCase() + action.slice(1);
+        openConfirm(`${label} VM "${name}"?`, `This will send a ${action} command to Proxmox VM ${vmid} (${name}).`, label, action === "reboot" ? "btn-restart" : "btn-stop", () => vmAction(vmid, name, action, btn));
+      } else { vmAction(vmid, name, action, btn); }
+    }
+    async function vmAction(vmid, name, action, btn) {
+      btn.disabled = true; toast(`${action.toUpperCase()} sent to ${name} (VM ${vmid})…`, "ok");
+      try {
+        const res = await fetch(`/api/vms/${vmid}/${action}`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        toast(`${name}: ${action} accepted`, "ok"); setTimeout(refreshAll, 1500);
+      } catch (err) { toast(`Failed ${action} on ${name}: ${err.message}`, "err"); btn.disabled = false; }
+    }
+    function requestCtAction(host, name, action, btn) {
+      if (action === "stop" || action === "restart") {
+        const label = action.charAt(0).toUpperCase() + action.slice(1);
+        openConfirm(`${label} container "${name}"?`, `This will ${action} Podman container "${name}" on ${host}.`, label, action === "restart" ? "btn-restart" : "btn-stop", () => ctAction(host, name, action, btn));
+      } else { ctAction(host, name, action, btn); }
+    }
+    async function ctAction(host, name, action, btn) {
+      btn.disabled = true; toast(`${action.toUpperCase()} sent to ${name} on ${host}…`, "ok");
+      try {
+        const res = await fetch(`/api/containers/${encodeURIComponent(host)}/${encodeURIComponent(name)}/${action}`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        toast(`${name}: ${action} complete`, "ok"); setTimeout(refreshAll, 1000);
+      } catch (err) { toast(`Failed ${action} on ${name}: ${err.message}`, "err"); btn.disabled = false; }
+    }
+    function renderKPIs() {
+      if (hostData) {
+        const cpuPct = Math.min(100, Math.round(hostData.cpu || 0));
+        const memPct = hostData.mem_total > 0 ? Math.min(100, Math.round((hostData.mem_used / hostData.mem_total) * 100)) : 0;
+        const diskPct = hostData.disk_total > 0 ? Math.min(100, Math.round((hostData.disk_used / hostData.disk_total) * 100)) : 0;
+        document.getElementById("node-subtitle").textContent = `Node: ${hostData.node} • VMs & Podman Containers`;
+        document.getElementById("host-summary").textContent = `CPU ${hostData.cpu}% • RAM ${memPct}% • Disk ${diskPct}%`;
+        document.getElementById("kpi-uptime").textContent = `Up ${fmtUptime(hostData.uptime)}`;
+        document.getElementById("kpi-cpu").textContent = `${hostData.cpu}%`;
+        const cpuBar = document.getElementById("kpi-cpu-bar"); cpuBar.style.width = `${cpuPct}%`; cpuBar.className = barTone(cpuPct, "");
+        document.getElementById("kpi-mem").textContent = `${memPct}%`;
+        document.getElementById("kpi-mem-sub").textContent = `${hostData.mem_used} / ${hostData.mem_total} GB`;
+        const memBar = document.getElementById("kpi-mem-bar"); memBar.style.width = `${memPct}%`; memBar.className = barTone(memPct, "mem");
+        document.getElementById("kpi-disk").textContent = `${diskPct}%`;
+        document.getElementById("kpi-disk-sub").textContent = `${hostData.disk_used} / ${hostData.disk_total} GB`;
+        const diskBar = document.getElementById("kpi-disk-bar"); diskBar.style.width = `${diskPct}%`; diskBar.className = barTone(diskPct, "disk");
+      }
+      const vmRun = vmsData.filter(v => v.status === "running").length;
+      document.getElementById("kpi-vms").textContent = `${vmRun} / ${vmsData.length}`;
+      document.getElementById("kpi-vms-bar").style.width = `${vmsData.length ? Math.round((vmRun / vmsData.length) * 100) : 0}%`;
+      const ctRun = ctsData.filter(c => c.status === "running").length;
+      document.getElementById("kpi-cts").textContent = `${ctRun} / ${ctsData.length}`;
+      document.getElementById("kpi-cts-bar").style.width = `${ctsData.length ? Math.round((ctRun / ctsData.length) * 100) : 0}%`;
+    }
+    function render() {
+      renderKPIs();
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      const filteredVms = vmsData.filter(v => !q || v.name.toLowerCase().includes(q) || String(v.vmid).includes(q) || v.status.toLowerCase().includes(q));
+      document.getElementById("vm-count").textContent = `${filteredVms.filter(v => v.status === "running").length}/${filteredVms.length} running`;
+      document.getElementById("vm-grid").innerHTML = !filteredVms.length ? `<div class="empty">No matching VMs.</div>` : filteredVms.map(vm => {
+        const isRunning = vm.status === "running";
+        const memPct = vm.maxmem > 0 ? Math.min(100, Math.round((vm.mem / vm.maxmem) * 100)) : 0;
+        const cpuPct = Math.min(100, Math.round(vm.cpu || 0));
+        return `<div class="card"><div class="card-top"><div><div class="name">${vm.name}</div><div class="sub">VM ${vm.vmid} • Uptime ${fmtUptime(vm.uptime)}</div></div><span class="badge ${badgeClass(vm.status)}">${vm.status}</span></div><div class="stats"><div class="stat-row"><span>CPU</span><span>${vm.cpu}%</span></div><div class="bar"><div class="${barTone(cpuPct, "")}" style="width:${cpuPct}%"></div></div><div class="stat-row"><span>Memory</span><span>${vm.mem} / ${vm.maxmem} GB (${memPct}%)</span></div><div class="bar"><div class="${barTone(memPct, "mem")}" style="width:${memPct}%"></div></div></div><div class="actions"><button class="btn-start" ${isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'start', this)">Start</button><button class="btn-restart" ${!isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'reboot', this)">Reboot</button><button class="btn-stop" ${!isRunning ? "disabled" : ""} onclick="requestVmAction(${vm.vmid}, '${vm.name}', 'shutdown', this)">Shutdown</button></div></div>`;
+      }).join("");
+      const filteredCts = ctsData.filter(c => !q || c.name.toLowerCase().includes(q) || c.host.toLowerCase().includes(q) || (c.host_ip || "").toLowerCase().includes(q) || (c.image || "").toLowerCase().includes(q));
+      document.getElementById("ct-count").textContent = `${filteredCts.filter(c => c.status === "running").length}/${filteredCts.length} running`;
+      document.getElementById("ct-grid").innerHTML = !filteredCts.length ? `<div class="empty">No matching containers.</div>` : filteredCts.map(c => {
+        const isRunning = c.status === "running", isError = c.status === "error";
+        const ports = Array.isArray(c.ports) && c.ports.length ? c.ports.map(p => `${p.host_port}→${p.container_port}/${p.protocol}`).join(", ") : "host / internal";
+        const cpuPct = Math.min(100, Math.round(c.cpu || 0)), memPct = Math.min(100, Math.round(c.mem_pct || 0));
+        const memLabel = c.mem_usage ? `${c.mem_usage} (${c.mem_pct || 0}%)` : `${c.mem_pct || 0}%`;
+        return `<div class="card"><div class="card-top"><div><div class="name">${c.name}</div><div class="host-tag">Host: ${c.host}${c.host_ip ? ` (${c.host_ip})` : ""}</div></div><span class="badge ${badgeClass(c.status)}">${c.status}</span></div><div class="stats"><div class="sub">${isError ? (c.error || "Connection failed") : `${c.id} • ${c.image}`}</div>${isError ? "" : `<div class="stat-row"><span>CPU</span><span>${c.cpu ?? 0}%</span></div><div class="bar"><div class="${barTone(cpuPct, "")}" style="width:${cpuPct}%"></div></div><div class="stat-row"><span>Memory</span><span>${memLabel}</span></div><div class="bar"><div class="${barTone(memPct, "mem")}" style="width:${memPct}%"></div></div><div class="stat-row"><span>Ports</span><span>${ports}</span></div>`}</div>${isError ? "" : `<div class="actions"><button class="btn-start" ${isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'start', this)">Start</button><button class="btn-restart" ${!isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'restart', this)">Restart</button><button class="btn-stop" ${!isRunning ? "disabled" : ""} onclick="requestCtAction('${c.host}', '${c.name}', 'stop', this)">Stop</button><button class="btn-logs" onclick="openLogs('${c.host}', '${c.name}')">Logs</button></div>`}</div>`;
+      }).join("");
+    }
+    async function refreshAll() {
+      const dot = document.getElementById("status-dot"), text = document.getElementById("status-text");
+      try {
+        const [hr, vr, cr] = await Promise.all([fetch("/api/host"), fetch("/api/vms"), fetch("/api/containers")]);
+        if (!vr.ok) throw new Error(`VMs API HTTP ${vr.status}`);
+        if (!cr.ok) throw new Error(`Containers API HTTP ${cr.status}`);
+        hostData = hr.ok ? await hr.json() : null;
+        vmsData = await vr.json(); ctsData = await cr.json();
+        dot.className = "dot"; text.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+        render();
+      } catch (err) { dot.className = "dot err"; text.textContent = "API Error"; toast(err.message, "err"); }
+    }
+    document.getElementById("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
+    document.getElementById("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeConfirm(); closeLogs(); } });
+    loadCollapsedState();
+    document.getElementById("search").addEventListener("input", render);
+    refreshAll();
+    setInterval(refreshAll, 10000);
+  </script>
+</body>
+</html>
