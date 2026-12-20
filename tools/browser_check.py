@@ -898,6 +898,39 @@ def memory_gap(page, name):
     }""", name)
 
 
+def family_checks(browser, url):
+    """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    week = "2026-12-14"
+    chores = {
+        "week": week, "today": week, "is_current_week": True,
+        "people": [{"id": "p1", "name": "Sam", "colour": "#cc6633", "admin": True},
+                   {"id": "p2", "name": "Mia", "colour": "#3366cc", "admin": False}],
+        "items": [
+            {"id": "c1", "title": "Bins", "person_id": "p1", "points": 3, "due": "by 8pm", "repeat": "weekly",
+             "date": week, "done": {"by": "p1", "at": "2026-12-14T18:00:00+00:00"}, "editable_today": True},
+            {"id": "c2", "title": "Homework", "person_id": "p2", "points": 5, "due": None, "repeat": "daily",
+             "date": week, "done": None, "editable_today": True},
+        ],
+        "totals": {"p1": {"due": 1, "done": 1, "points": 3, "points_due": 3},
+                   "p2": {"due": 1, "done": 0, "points": 0, "points_due": 5}},
+    }
+    install_routes(page, overrides={"/api/chores": chores})
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.click("#tab-family")
+    page.wait_for_selector("#family-view .family-cards")
+    cards = page.locator("#family-view .family-card")
+    check("family: one card per person", cards.count() == 2)
+    check("family: card shows done count", "1 of 1 done" in cards.nth(0).inner_text())
+    boxes = page.locator("#family-view .family-row input[type=checkbox]")
+    check("family: signed-out ticks are disabled", boxes.count() == 2 and all(boxes.nth(i).is_disabled() for i in range(boxes.count())))
+    check("family: visitor sees no Add chore button", page.locator("#family-view button", has_text="Add chore").count() == 0)
+    check("family: week switcher present", page.locator("#family-view button", has_text="Next week").count() == 1)
+    check("family: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+
+
 def signin_checks(browser, url):
     """Sign-in dialog with the mock server: people tiles, keypad PIN entry, and the signed-out Settings message."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -1275,6 +1308,7 @@ def main():
         smarthome_checks(browser, url)
         settings_checks(browser, url)
         signin_checks(browser, url)
+        family_checks(browser, url)
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]

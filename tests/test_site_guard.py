@@ -9,7 +9,9 @@ WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/containers/container-ho
           ("PUT", "/api/bookmarks"), ("POST", "/api/icons"), ("POST", "/api/bookmarks/restore?revision=new"),
           ("POST", "/api/bookmarks/previous?revision=new"), ("POST", "/api/smarthome/lounge-lamp"),
           ("POST", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/setup"), ("POST", "/api/people"),
-          ("PATCH", "/api/people/abc123"), ("POST", "/api/people/abc123/pin"), ("DELETE", "/api/people/abc123")]
+          ("PATCH", "/api/people/abc123"), ("POST", "/api/people/abc123/pin"), ("DELETE", "/api/people/abc123"),
+          ("POST", "/api/chores"), ("PATCH", "/api/chores/abc123"), ("DELETE", "/api/chores/abc123"),
+          ("POST", "/api/chores/abc123/done"), ("DELETE", "/api/chores/abc123/done")]
 
 
 @pytest.mark.parametrize("method,url", WRITES)

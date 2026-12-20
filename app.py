@@ -21,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 from urllib.parse import quote, urlsplit
@@ -46,6 +46,7 @@ from bookmarks import (
     status_key,
 )
 import history
+from chores import ChoreStore, monday_of, parse_day, total_by_person
 from people import (
     PeopleError, PeopleStore, SetupCode, SignInGuard, Sessions, PIN_RE, SESSION_DAYS,
 )
@@ -69,6 +70,7 @@ STATIC_DIR = BASE_DIR / "static"
 SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
 BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
 PEOPLE_FILE = BASE_DIR / "people.json"
+CHORES_FILE = BASE_DIR / "chores.json"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 
@@ -460,6 +462,7 @@ def create_app(
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
     people_file: Path = PEOPLE_FILE,
+    chores_file: Path = CHORES_FILE,
     status_checker: Optional[StatusChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -899,6 +902,84 @@ def create_app(
         people.remove(person_id)
         sessions.drop_person(person_id)
         return {"ok": True}
+
+    chores = ChoreStore(chores_file)
+
+    def chore_owner_or_admin(request: Request, chore_id: str) -> dict[str, Any]:
+        """Members may tick only their own chores; the server checks it, not the page."""
+        person = signed_in(request)
+        if person is None:
+            raise PeopleError(401, "Sign in to tick a chore.")
+        if person["admin"]:
+            return person
+        mine = [c for c in chores.raw() if c["id"] == chore_id]
+        if not mine:
+            raise PeopleError(404, "No such chore.")
+        if mine[0]["person_id"] != person["id"]:
+            raise PeopleError(403, "Members can tick only their own chores.")
+        return person
+
+    def known_person(person_id: Any) -> None:
+        if not isinstance(person_id, str) or people.get(person_id) is None:
+            raise PeopleError(400, "Pick a person from the list.")
+
+    def day_param(value: Optional[str]) -> date:
+        return parse_day(value, "Date") if value else date.today()
+
+    @app.get("/api/chores")
+    def list_chores(week: Optional[str] = None):
+        """The Monday-to-Sunday week (any day in it works). Everyone can see it; only ticking is limited."""
+        today = date.today()
+        monday = monday_of(parse_day(week, "Week") if week else today)
+        items = chores.week(monday, today)
+        totals = total_by_person(items)
+        return {
+            "week": monday.isoformat(), "today": today.isoformat(), "items": items, "totals": totals,
+            "people": people.list(), "is_current_week": monday == monday_of(today),
+        }
+
+    @app.post("/api/chores")
+    async def add_chore(request: Request):
+        require_admin(request)
+        body = await read_json(request, 4096)
+        known_person(body.get("person_id"))
+        chore = await run_in_threadpool(chores.add, body, date.today())
+        return {"chore": chore}
+
+    @app.patch("/api/chores/{chore_id}")
+    async def edit_chore(chore_id: str, request: Request):
+        """Changes the chore from this week onwards. Past weeks keep the chore as it was."""
+        require_admin(request)
+        body = await read_json(request, 4096)
+        fields = {k: body[k] for k in ("title", "person_id", "points", "due", "repeat") if k in body}
+        if "person_id" in fields:
+            known_person(fields["person_id"])
+        return {"chore": await run_in_threadpool(chores.edit, chore_id, fields, date.today())}
+
+    @app.delete("/api/chores/{chore_id}")
+    def remove_chore(chore_id: str, request: Request):
+        require_admin(request)
+        chores.delete(chore_id, date.today())
+        return {"ok": True}
+
+    @app.post("/api/chores/{chore_id}/done")
+    def tick_chore(chore_id: str, request: Request, date_: Optional[str] = Query(None, alias="date")):
+        person = chore_owner_or_admin(request, chore_id)
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return {"done": chores.tick(chore_id, day_param(date_), person["id"], now, date.today())}
+
+    @app.delete("/api/chores/{chore_id}/done")
+    def untick_chore(chore_id: str, request: Request, date_: Optional[str] = Query(None, alias="date")):
+        chore_owner_or_admin(request, chore_id)
+        chores.untick(chore_id, day_param(date_), date.today())
+        return {"ok": True}
+
+    @app.get("/api/chores/backup")
+    def download_chores(request: Request):
+        require_admin(request)
+        name = f"homelab-chores-{datetime.now():%Y-%m-%d}.json"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+        return JSONResponse({"version": 1, "chores": chores.raw()}, headers=headers)
 
     @app.get("/api/smarthome")
     async def get_smarthome():
