@@ -187,20 +187,20 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#metrics" id="tab-metrics">Metrics</a><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a></nav>
-  <nav class="sections" aria-label="Sections" data-view="metrics">
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a></nav>
+  <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
   <div class="tools">
-    <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers">
-    <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links" hidden>
-    <span class="pill" id="status" data-view="metrics"><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
+    <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
+    <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
+    <span class="pill" id="status" data-view="metrics" hidden><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
     <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
-    <button type="button" id="refresh-btn" data-view="metrics">Refresh</button>
+    <button type="button" id="refresh-btn" data-view="metrics" hidden>Refresh</button>
   </div>
 </header>
 
-<main id="top" data-view="metrics">
+<main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
     <div class="head"><div class="head-l"><h2>Host overview</h2></div><span class="sm" id="overview-sub"></span></div>
@@ -232,7 +232,7 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
   </section>
 </main>
 
-<main id="links-view" data-view="bookmarks" hidden></main>
+<main id="links-view" data-view="bookmarks"></main>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
@@ -768,12 +768,15 @@ function searchKey(e) {
   }
 }
 
-/* ---------- tabs: /#bookmarks opens Bookmarks, any other address opens Metrics ---------- */
+/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, any other address opens Bookmarks ---------- */
 let currentView = null;
+function linkedSection() {
+  const el = $(location.hash.slice(1));
+  return el && $("top").contains(el) ? el : null;
+}
 function showView() {
-  const next = location.hash === "#bookmarks" ? "bookmarks" : "metrics";
+  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : "bookmarks";
   if (next === currentView) return;
-  const switched = currentView !== null;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
@@ -781,10 +784,16 @@ function showView() {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
-  if (!switched) return;
   // The browser could not scroll to a section that was still hidden, so do it now.
-  const section = next === "metrics" && $(location.hash.slice(1));
-  if (section) section.scrollIntoView(); else scrollTo(0, 0);
+  if (linkedSection()) linkedSection().scrollIntoView(); else scrollTo(0, 0);
+}
+/* On a fresh /#disks the sections above are still empty. Scroll again once they have data, unless the reader has moved on. */
+function settleOnSection(firstLoad) {
+  const start = linkedSection();
+  if (!start) return;
+  let moved = false;
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"]) addEventListener(type, () => { moved = true; }, { once: true, passive: true });
+  firstLoad.then(() => { if (!moved) start.scrollIntoView(); });
 }
 
 /* ---------- collapsible sections (state kept in localStorage) ---------- */
@@ -852,7 +861,7 @@ initTheme();
 initSections();
 showView();
 addEventListener("hashchange", showView);
-refreshAll();
+settleOnSection(refreshAll());
 setInterval(refreshAll, REFRESH_MS);
 </script>
 </body>

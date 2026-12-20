@@ -82,7 +82,7 @@ def overflow_of(page):
 
 
 def bookmarks_checks(browser, url):
-    links_url = url + "#bookmarks"
+    links_url, metrics_url = url, url + "#metrics"
     total = sum(len(g["links"]) for g in BOOKMARKS["groups"])
 
     # B1. Both tabs, both themes, desktop and phone. overview-dark, overview-light and phone-dark come from checks 1 to 3.
@@ -100,17 +100,35 @@ def bookmarks_checks(browser, url):
             ctx.close()
     ctx, page, errors = new_page(browser, 390, 844, theme="light")
     install_routes(page)
-    page.goto(url)
+    page.goto(metrics_url)
     page.wait_for_selector("text=vm_example_a")
     page.screenshot(path=str(SHOTS / "phone-light.png"), full_page=True)
     ctx.close()
 
-    # B2. Addresses, tab switch, jump links, Back button
+    # B2. Which address opens which tab
+    for tail, tab in (("", "bookmarks"), ("#bookmarks", "bookmarks"), ("#unknown", "bookmarks"), ("#metrics", "metrics"),
+                      ("#top", "metrics"), ("#disks", "metrics"), ("#containers", "metrics")):
+        ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
+        install_routes(page)
+        page.goto(url + tail)
+        page.wait_for_selector("a.tile" if tab == "bookmarks" else "#vms-body .card")
+        other = "metrics" if tab == "bookmarks" else "bookmarks"
+        check(f"/{tail} opens {tab}", page.get_attribute(f"#tab-{tab}", "aria-current") == "page"
+              and page.get_attribute(f"#tab-{other}", "aria-current") is None
+              and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks"))
+        if tail in ("#disks", "#containers"):
+            page.wait_for_timeout(200)
+            seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
+            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
+        check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+    # B2b. Tab switch, jump links, Back button
     ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
     install_routes(page)
-    page.goto(url)
+    page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("plain address opens Metrics", page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a").all_inner_texts() == ["Bookmarks", "Metrics"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -158,7 +176,7 @@ def bookmarks_checks(browser, url):
     with ctx.expect_page() as opened:
         page.keyboard.press("Enter")
     opened.value.wait_for_url("http://192.0.2.20:8080/")
-    check("Enter opens the first match in a new tab", opened.value.evaluate("window.opener === null") and page.url.endswith("#bookmarks"))
+    check("Enter opens the first match in a new tab", opened.value.evaluate("window.opener === null") and page.url == links_url)
     opened.value.close()
     page.keyboard.press("Tab")
     check("Tab from the search box reaches Theme, then the first link", page.evaluate("document.activeElement.id") == "theme-btn")
@@ -214,13 +232,14 @@ def bookmarks_checks(browser, url):
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
+    metrics_url = url + "#metrics"
     with sync_playwright() as p:
         browser = p.chromium.launch()
 
         # 1. Dark desktop overview
         ctx, page, errors = new_page(browser, 1280, 1000, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=vm_example_a")
         check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
         check("dark: attention lists high memory", "vm_example_c memory 100%" in page.inner_text("#attention-block"))
@@ -234,7 +253,7 @@ def main():
         # 2. Light desktop
         ctx, page, errors = new_page(browser, 1280, 1000, theme="light")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=vm_example_a")
         bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
         check("light: light background applied", bg in ("rgb(245, 248, 252)",), bg)
@@ -245,7 +264,7 @@ def main():
         # 3. Phone width
         ctx, page, errors = new_page(browser, 390, 844, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=vm_example_a")
         overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         check("phone: no horizontal page overflow", overflow <= 0, f"overflow {overflow}px")
@@ -256,7 +275,7 @@ def main():
         # 4. Disk panel opens from a row, closes with Escape
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#disks-body tbody tr")
         page.locator("#disks-body tbody tr").first.click()
         check("disk drawer opens", page.is_visible("#disk-drawer"))
@@ -271,7 +290,7 @@ def main():
         actions = []
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, actions=actions)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#vms-body .card")
         page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
         check("reboot asks for confirmation", page.is_visible("#confirm-modal") and "vm_example_b" in page.inner_text("#confirm-title"))
@@ -286,7 +305,7 @@ def main():
         # 6. Logs viewer: pause and line count
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#ct-body tbody tr")
         page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
         page.wait_for_selector("text=model loaded")
@@ -302,7 +321,7 @@ def main():
         # 7. Filter narrows VMs and containers
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#vms-body .card")
         page.fill("#filter", "app_example_d")
         check("filter hides non-matching containers", page.locator("#ct-body tbody tr").count() == 1)
@@ -317,7 +336,7 @@ def main():
         hostile["hosts"][1] = {"host": "container-host-b", "host_ip": "192.0.2.11", "ok": False, "error": evil, "containers": []}
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/containers": hostile})
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=<img src=x", timeout=5000)
         check("hostile name shown as literal text", "<b>boom</b>" in page.inner_text("#ct-body"))
         check("hostile name does not run script", page.evaluate("window.__xss === undefined"))
@@ -327,7 +346,7 @@ def main():
         # 9. One section failing keeps the others and marks old data
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/disks": (403, "Proxmox refused access (HTTP 403). The token needs Sys.Audit on the node.")})
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=vm_example_a")
         check("disk error shows its own notice naming Sys.Audit", "Sys.Audit" in page.inner_text("#disks-notice"))
         check("VMs still load when disks fail", page.locator("#vms-body .card").count() == 4)
@@ -336,7 +355,7 @@ def main():
         # 11. Sections collapse and the choice is remembered
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#vms-body .card")
         page.locator("#vms .collapse-btn").click()
         check("section collapses on Hide", not page.is_visible("#vms-body"))
@@ -351,7 +370,7 @@ def main():
         # 10. Storage empty message names the permission
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/storage": {"items": [], "message": "No storage is visible to this token. The token needs Datastore.Audit on /storage."}})
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("text=Datastore.Audit")
         check("empty storage names Datastore.Audit", "Datastore.Audit" in page.inner_text("#storage-body"))
         ctx.close()
@@ -361,7 +380,7 @@ def main():
         unknown[0]["health"] = "UNKNOWN"
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/disks": {"items": unknown}})
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#disks-body tbody tr")
         unknown_cls = page.locator("#disks-body .badge", has_text="UNKNOWN").get_attribute("class") or ""
         passed_cls = page.locator("#disks-body .badge", has_text="PASSED").first.get_attribute("class") or ""
@@ -373,7 +392,7 @@ def main():
         # 13. Whole /api/containers failure keeps rows, marks them old, and says so
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page)
-        page.goto(url)
+        page.goto(metrics_url)
         page.wait_for_selector("#ct-body tbody tr")
         install_routes(page, overrides={"/api/containers": (500, "container query failed")})
         page.evaluate("refreshAll()")

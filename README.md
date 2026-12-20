@@ -1,6 +1,6 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. A second tab holds bookmarks to your other services.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services; the rest is on the Metrics tab.
 
 **Warning: there is no sign-in.** Anyone who can reach the port can stop VMs and containers. Run it only on a trusted network, and never expose it to the internet.
 
@@ -9,7 +9,7 @@ A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage
 Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [dark](docs/screenshots/phone-dark.png), [light](docs/screenshots/phone-light.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
 
 ## What it shows
-The page has two tabs. The plain address opens **Metrics**, described here. `/#bookmarks` opens [Bookmarks](#bookmarks).
+The page has two tabs. The plain address opens [Bookmarks](#bookmarks). `/#metrics` opens **Metrics**, described here, and section links such as `/#disks` open Metrics at that section.
 
 - **Needs attention** strip: memory at 90% or more, storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
 - **Host overview**: CPU, memory, system disk, VM and container counts.
