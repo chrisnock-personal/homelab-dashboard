@@ -48,6 +48,7 @@ from bookmarks import (
     status_key,
 )
 import backups
+import certificates
 import causes
 import history
 from chores import ChoreStore, monday_of, parse_day, total_by_person
@@ -115,6 +116,8 @@ class Settings:
     backup_warn_days: float = 2.0
     backup_bad_days: float = 7.0
     backup_skip_vms: frozenset[int] = frozenset()
+    cert_warn_days: float = 30.0
+    cert_bad_days: float = 7.0
     allowed_hosts: frozenset[str] = frozenset()
     ha_url: str = ""
     ha_token: str = ""
@@ -214,6 +217,18 @@ def parse_backup_days(warn: str, bad: str) -> tuple[float, float]:
     return 2.0, 7.0
 
 
+def parse_cert_days(warn: str, bad: str) -> tuple[float, float]:
+    """CERT_WARN_DAYS and CERT_BAD_DAYS. If either makes no sense, both go back to 30 and 7."""
+    try:
+        days = float(warn or 30), float(bad or 7)
+    except ValueError:
+        days = 0.0, 0.0
+    if 0 < days[1] <= days[0] <= 3650:
+        return days
+    log.warning("CERT_WARN_DAYS and CERT_BAD_DAYS must be days above 0, the warning the larger; using 30 and 7")
+    return 30.0, 7.0
+
+
 def parse_vm_ids(raw: str) -> frozenset[int]:
     """BACKUP_SKIP_VMS: comma-separated VM IDs."""
     parts = [p.strip() for p in raw.split(",") if p.strip()]
@@ -236,6 +251,7 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     node = env.get("PVE_NODE", "pve").strip() or "pve"
     podman_hosts = parse_podman_hosts(env.get("PODMAN_HOSTS", ""))
     warn_days, bad_days = parse_backup_days(env.get("BACKUP_WARN_DAYS", "").strip(), env.get("BACKUP_BAD_DAYS", "").strip())
+    cert_warn, cert_bad = parse_cert_days(env.get("CERT_WARN_DAYS", "").strip(), env.get("CERT_BAD_DAYS", "").strip())
     return Settings(
         pve_host=env.get("PVE_HOST", "").strip().rstrip("/"),
         pve_node=node,
@@ -248,6 +264,8 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         backup_warn_days=warn_days,
         backup_bad_days=bad_days,
         backup_skip_vms=parse_vm_ids(env.get("BACKUP_SKIP_VMS", "")),
+        cert_warn_days=cert_warn,
+        cert_bad_days=cert_bad,
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
@@ -511,6 +529,7 @@ def create_app(
     chores_file: Path = CHORES_FILE,
     events_file: Path = EVENTS_FILE,
     status_checker: Optional[StatusChecker] = None,
+    certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
@@ -527,13 +546,23 @@ def create_app(
 
     checker = status_checker or StatusChecker(addresses_to_check)
 
+    def certificates_to_check() -> list[tuple[str, str]]:
+        view = load_bookmarks(bookmarks_file)
+        links = [link for group in view["groups"] for link in group["links"]]
+        proxmox = [("Proxmox", settings.pve_host)] if settings.pve_configured else []
+        return proxmox + [(link["name"], link["url"]) for link in links if status_key(link)]
+
+    certs = certificate_checker or certificates.CertificateChecker(
+        certificates_to_check, bookmarks_file.with_name("certificates.json"))
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        task = asyncio.create_task(checker.run())
+        tasks = [asyncio.create_task(job.run()) for job in (checker, certs)]
         yield
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     app = FastAPI(title="Homelab Control API", version="2.2.0", lifespan=lifespan)
     app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
@@ -735,6 +764,11 @@ def create_app(
     backup_lock = threading.Lock()
     backup_cache: dict[str, Any] = {}
 
+    @app.get("/api/certificates")
+    async def list_certificates():
+        """Read-only. Days left on the certificates of Proxmox and the https bookmarks, from the last daily check."""
+        return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days)}
+
     @app.get("/api/backups")
     def list_backups():
         """Read-only. How old each VM's last good backup is, from Proxmox's backup tasks and their logs."""
@@ -870,6 +904,7 @@ def create_app(
     async def changed(action: Callable[..., None], *args: Any) -> dict[str, Any]:
         await run_in_threadpool(action, *args)
         checker.bookmarks_changed()
+        certs.bookmarks_changed()
         return await run_in_threadpool(store.for_settings)
 
     @app.put("/api/bookmarks")

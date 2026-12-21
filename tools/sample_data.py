@@ -1,6 +1,7 @@
 """Sample API replies for the browser checks and README screenshots. Placeholder names and 192.0.2.x addresses only."""
 import math
 import struct
+import time
 import zlib
 
 
@@ -21,6 +22,22 @@ BACKUPS = {"items": [
     {"vmid": 110, "state": "ok", "age": 50400, "failed_age": None, "running": False},
     {"vmid": 111, "state": "warn", "age": 270000, "failed_age": 50400, "running": False},
     {"vmid": 112, "state": "ok", "age": 50400, "failed_age": None, "running": False},
+]}
+
+_DAY = 86400
+_NOW = int(time.time())
+
+
+def cert(name, address, state, kind, days, signer=None, **extra):
+    """One row of /api/certificates. days=None: it could not be read."""
+    return {"names": [name], "address": address, "state": state, "problem": None, "kind": kind, "signer": signer,
+            "not_after": None if days is None else _NOW + days * _DAY + 3600, "days_left": days, "early": False, "name_ok": True, "changed_at": None, **extra}
+
+
+CERTIFICATES = {"items": [
+    cert("Photos", "photos.example.com:443", "warn", "known", 21, "Example Public CA"),
+    cert("Proxmox", "192.0.2.10:8006", "ok", "private", 540, "Example Proxmox CA"),
+    cert("Router", "192.0.2.1:443", "ok", "self", 3100, "router", name_ok=False),
 ]}
 
 DISKS = [

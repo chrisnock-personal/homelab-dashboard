@@ -68,7 +68,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/backups": S.BACKUPS, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/session": {"setup_needed": False, "person": None},
@@ -962,6 +962,51 @@ def backup_checks(browser, url):
     ctx.close()
 
 
+def certificate_checks(browser, url):
+    """Issue #24: days left in words and colour, self-signed as information, a change pointed out."""
+    rows = [
+        S.cert("Old", "192.0.2.2:443", "bad", "known", -3, "Example Public CA"),
+        S.cert("Soon", "192.0.2.3:443", "bad", "self", 0),
+        S.cert("Amber", "192.0.2.4:443", "warn", "known", 1, "Example Public CA"),
+        S.cert("Fine", "192.0.2.5:443", "ok", "self", 400, changed_at=S._NOW - 3600),
+        S.cert("Odd", "192.0.2.6:443", "ok", "private", 400, "<b>Example</b>", name_ok=False),
+        S.cert("Early", "192.0.2.7:443", "bad", "self", 400, early=True),
+        S.cert("Silent", "192.0.2.8:443", "unknown", None, None, name_ok=None, problem="No answer on the last check"),
+        S.cert("New", "192.0.2.9:443", "pending", None, None, name_ok=None),
+    ]
+    for theme, width in (("dark", 1280), ("light", 1280), ("dark", 360)):
+        label = f"certificates {theme} {width}"
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
+        install_routes(page, overrides={"/api/certificates": {"items": rows}})
+        page.goto(url)
+        page.wait_for_selector(".cert")
+        words = page.locator(".cert").all_inner_texts()
+        check(f"{label}: days in words", words == ["Expired", "Ends within a day", "1 day left", "400 days left", "400 days left", "Not valid yet", "Could not read it", "Not checked yet"], str(words))
+        colours = page.locator(".cert").evaluate_all("list => list.map(e => getComputedStyle(e).color)")
+        check(f"{label}: red, amber, green, and grey when unknown", len({colours[0], colours[2], colours[3], colours[6]}) == 4
+              and colours[0] == colours[1] == colours[5] and colours[6] == colours[7], str(colours))
+        text = page.inner_text("#certs-body")
+        check(f"{label}: self-signed is expected, a change and a wrong name are said", all(x in text for x in (
+            "Self-signed, so your browser will warn you. That is expected.", "Changed around", "is not in the certificate", "(<b>Example</b>)", "No answer on the last check")), text[:300])
+        check(f"{label}: an end date is not presented as trust", "does not mean the page can be trusted" in page.inner_text("#certificates"))
+        attention = page.inner_text("#attention-block")
+        check(f"{label}: summary lists ended, ending and changed only", all(x in attention for x in (
+            "Old certificate: expired", "Soon certificate: ends within a day", "Amber certificate: 1 day left", "Early certificate: not valid yet", "Fine certificate changed"))
+            and not any(x in attention for x in ("Odd", "Silent", "New ")), attention)
+        check(f"{label}: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        install_routes(page, overrides={"/api/certificates": (500, "broken")})
+        page.evaluate("refreshAll()")
+        page.wait_for_selector("#certs-notice .notice")
+        after = set(page.locator(".cert").evaluate_all("list => list.map(e => getComputedStyle(e).color)"))
+        check(f"{label}: old data loses its colour and is called old", after == {colours[6]} and "Certificates not refreshing" in page.inner_text("#attention-block"), str(after))
+        check(f"{label}: only the expected console message", all("500" in e for e in errors), "; ".join(errors)[:200])
+        install_routes(page, overrides={"/api/certificates": {"items": []}})
+        page.evaluate("refreshAll()")
+        page.wait_for_selector("#certificates", state="hidden")
+        check(f"{label}: hidden when there is nothing to show", page.locator("#jump-certs").is_hidden())
+        ctx.close()
+
+
 def family_checks(browser, url):
     """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
@@ -1395,6 +1440,7 @@ def main():
         ctx.close()
 
         backup_checks(browser, metrics_url)
+        certificate_checks(browser, metrics_url)
         bookmarks_checks(browser, url)
         compact_checks(browser, url)
         smarthome_checks(browser, url)
