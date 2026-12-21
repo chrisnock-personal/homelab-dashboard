@@ -869,12 +869,35 @@ def smarthome_checks(browser, url):
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
             ctx.close()
 
+    # H4b. The dashboard server itself is gone: its own message, not the browser's wording, and old data stays
+    for name, answer, words in (
+        ("server gone", lambda route: route.abort("connectionrefused"), "This page can't reach the dashboard server"),
+        ("proxy only", lambda route: route.fulfill(status=502, body="<html>Bad Gateway</html>"), "The dashboard server is not answering (HTTP 502)"),
+    ):
+        ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+        install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+        page.goto(home_url)
+        page.wait_for_selector('[data-room="Lounge"]')
+        page.unroute("**/api/**")
+        page.route("**/api/**", answer)
+        page.evaluate("Promise.all([refreshAll(), loadSmartHome(true)])")
+        home = page.inner_text("#home-view")
+        page.click("#tab-metrics")
+        page.wait_for_selector("#top:visible")
+        metrics = page.inner_text("#top")
+        check(f"{name}: both tabs say so", words in home and words in metrics and "Failed to fetch" not in home + metrics, home[:200])
+        check(f"{name}: the last data stays, with its time", "Showing data from" in metrics, metrics[:200])
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        ctx.close()
+
     # H5. Failure states say which, turn controls off, and leave Metrics working
     for kind, message, words in (
         ("refused", "Home Assistant refused the token. Make a new one and put it in HA_TOKEN", "refused the token"),
         ("settings", "HA_URL is not a valid web address. Check the address and port in .env", "mistake in the settings"),
         ("config", 'smarthome.json item 1 "name" must be text', "file has a mistake"),
-        ("unreachable", "Home Assistant is unreachable", "cannot be reached"),
+        ("forbidden", "Home Assistant does not allow this request. Look in its ip_bans.yaml", "refused access"),
+        ("reply", "Home Assistant answered with a redirect. Put the final address in HA_URL", "unexpected reply"),
+        ("unreachable", "Home Assistant refused the connection. Check that it is running", "cannot be reached"),
     ):
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": None, "error": {"kind": kind, "message": message}}})

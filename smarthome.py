@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -24,6 +25,10 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 
 import httpx
+
+from causes import HOME_ASSISTANT, describe, http_cause, token_refused, unexpected_reply
+
+log = logging.getLogger("homelab-dashboard")
 
 TIMEOUT = 4.0  # seconds, for reading states from Home Assistant
 ACTION_TIMEOUT = 10.0  # seconds, for one control: Home Assistant can take longer to finish it
@@ -303,46 +308,45 @@ class HomeAssistant:
             transport=self._transport,
         )
 
-    async def states(self) -> dict[str, dict[str, Any]]:
+    async def _send(self, method: str, path: str, timeout: float, data: Optional[dict[str, Any]] = None) -> httpx.Response:
+        """One request. Every fault that states() and call() share ends here, with its cause and fix."""
         try:
-            async with self._client() as client:
-                reply = await client.get("/api/states")
-        except httpx.InvalidURL:
-            raise HomeAssistantError("settings", "HA_URL is not a valid web address. Check the address and port in .env")
-        except httpx.TimeoutException:
-            raise HomeAssistantError("unreachable", "Home Assistant did not answer in time", 504)
-        except httpx.HTTPError:
-            raise HomeAssistantError("unreachable", "Home Assistant is unreachable")
-        if reply.status_code in (401, 403):
-            raise HomeAssistantError("refused", "Home Assistant refused the token. Make a new one and put it in HA_TOKEN")
+            async with self._client(timeout) as client:
+                reply = await client.request(method, path, json=data)
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
+            log.warning("Home Assistant request failed (%s %s): %s", method, path, describe(exc))
+            cause = http_cause(exc, HOME_ASSISTANT)
+            if method == "POST" and isinstance(exc, httpx.ReadTimeout):
+                raise HomeAssistantError("unreachable", "Home Assistant did not answer in time. The action may still have gone through", 504)
+            kind = cause.code if cause.code in ("settings", "reply") else "unreachable"
+            raise HomeAssistantError(kind, cause.text, 504 if cause.code == "timeout" else 502)
+        if reply.status_code >= 300:
+            log.warning("Home Assistant answered HTTP %s (%s %s)", reply.status_code, method, path)
+        if reply.status_code == 401:
+            raise HomeAssistantError("refused", token_refused(HOME_ASSISTANT).text)
+        if reply.status_code == 403:
+            raise HomeAssistantError(
+                "forbidden", "Home Assistant does not allow this request. It may have blocked this server after failed sign-ins (look in its ip_bans.yaml), or the token's user lacks the permission")
         if 300 <= reply.status_code < 400:
-            raise HomeAssistantError("unreachable", "Home Assistant answered with a redirect, which is not followed")
+            raise HomeAssistantError("reply", "Home Assistant answered with a redirect, which is not followed. Put the final address in HA_URL")
+        return reply
+
+    async def states(self) -> dict[str, dict[str, Any]]:
+        reply = await self._send("GET", "/api/states", TIMEOUT)
         if reply.status_code >= 400:
-            raise HomeAssistantError("unreachable", f"Home Assistant returned HTTP {reply.status_code}")
+            raise HomeAssistantError("reply", f"Home Assistant reported a fault (HTTP {reply.status_code}). Check HA_URL, then look in the Home Assistant log")
         try:
             data = reply.json()
         except ValueError:
-            raise HomeAssistantError("unreachable", "Home Assistant returned an unexpected reply")
+            data = None
         if not isinstance(data, list):
-            raise HomeAssistantError("unreachable", "Home Assistant returned an unexpected reply")
+            raise HomeAssistantError("reply", unexpected_reply(HOME_ASSISTANT).text)
         return {entry["entity_id"]: entry for entry in data if isinstance(entry, dict) and isinstance(entry.get("entity_id"), str)}
 
     async def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
-        try:
-            async with self._client(ACTION_TIMEOUT) as client:
-                reply = await client.post(f"/api/services/{domain}/{service}", json=data)
-        except httpx.InvalidURL:
-            raise HomeAssistantError("settings", "HA_URL is not a valid web address. Check the address and port in .env")
-        except httpx.TimeoutException:
-            raise HomeAssistantError("unreachable", "Home Assistant did not answer in time. The action may still have gone through", 504)
-        except httpx.HTTPError:
-            raise HomeAssistantError("unreachable", "Home Assistant is unreachable")
-        if reply.status_code in (401, 403):
-            raise HomeAssistantError("refused", "Home Assistant refused the token. Make a new one and put it in HA_TOKEN")
-        if 300 <= reply.status_code < 400:
-            raise HomeAssistantError("unreachable", "Home Assistant answered with a redirect, which is not followed")
+        reply = await self._send("POST", f"/api/services/{domain}/{service}", ACTION_TIMEOUT, data)
         if reply.status_code >= 400:
-            raise HomeAssistantError("failed", f"Home Assistant refused the action (HTTP {reply.status_code})")
+            raise HomeAssistantError("failed", f"Home Assistant refused the action (HTTP {reply.status_code}). Look in the Home Assistant log")
 
 
 class StateCache:
