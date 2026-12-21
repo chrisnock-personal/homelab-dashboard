@@ -82,6 +82,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
 
 .badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
+.backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}
 .badge.running{background:var(--goodbg);color:var(--good)}
 .badge.bad{background:var(--badbg);color:var(--bad)}
 .badge.warn{background:var(--warnbg);color:var(--warn)}
@@ -476,7 +477,7 @@ const REFRESH_MS = 10000;
 const LOG_REFRESH_MS = 3000;
 const STATUS_REFRESH_MS = 30000;
 const WARN_PCT = 90;
-const store = { host: null, vms: null, disks: null, storage: null, containers: null, hosts: {} };
+const store = { host: null, vms: null, disks: null, storage: null, containers: null, backups: null, hosts: {} };
 let refreshing = false, drawerDisk = null, confirmFn = null, confirmOpener = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
 
 /* ---------- small helpers: build DOM with textContent only ---------- */
@@ -572,9 +573,19 @@ async function loadContainers() {
   }
 }
 
+/* Backups are fetched beside the rest: the first read goes through task logs and may take some seconds. */
+let backupsLoading = false;
+async function loadBackups() {
+  if (backupsLoading) return;
+  backupsLoading = true;
+  await load("backups", "/api/backups");
+  backupsLoading = false;
+  if (store.vms) { renderAttention(); renderVms(); }
+}
 async function refreshAll() {
   if (refreshing) return;
   refreshing = true;
+  loadBackups();
   setStatus("busy", "Refreshing…");
   await Promise.all([
     load("host", "/api/host"), load("vms", "/api/vms"), load("disks", "/api/disks"),
@@ -622,6 +633,14 @@ function attentionItems() {
     const p = pct(vm.mem, vm.maxmem);
     if (p >= WARN_PCT) items.push(`${vm.name} memory ${p}%`);
   }
+  for (const vm of store.vms && store.vms.data || []) {
+    const b = backupOf(vm);
+    if (!b || !store.backups || store.backups.error) continue;
+    if (b.state === "warn" || b.state === "bad") items.push(`${vm.name} last backed up ${agoWords(b.age)}`);
+    else if (b.state === "none") items.push(`${vm.name} has no backup`);
+    else if (b.state === "unknown") items.push(`${vm.name} backup state unknown`);
+    if (b.failed_age !== null && b.state !== "none") items.push(`${vm.name} last backup try failed`);
+  }
   for (const s of store.storage && store.storage.data && store.storage.data.items || []) {
     if (s.used_pct !== null && s.used_pct >= WARN_PCT) items.push(`${s.storage} ${Math.round(s.used_pct)}% full`);
   }
@@ -631,16 +650,39 @@ function attentionItems() {
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} could not be read`);
   }
-  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"]]) {
+  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"], ["backups", "Backups"]]) {
     if (store[key] && store[key].error) items.push(`${label} not refreshing`);
   }
   return items;
+}
+/* ---------- backups ---------- */
+function agoWords(sec) {
+  if (sec < 3600) return "less than an hour ago";
+  if (sec < 48 * 3600) return `${Math.floor(sec / 3600)} h ago`;
+  return `${Math.floor(sec / 86400)} days ago`;
+}
+function backupOf(vm) { return (store.backups && store.backups.data && store.backups.data.items || []).find(b => b.vmid === vm.vmid) || null; }
+/* [words, class]. Anything that could not be read is "unknown", never green. */
+function backupWords(vm) {
+  if (!store.backups) return ["Checking…", ""];
+  const b = backupOf(vm);
+  if (store.backups.error || !b || b.state === "unknown") return ["Backup state unknown", "u"];
+  if (b.state === "skipped") return ["Not backed up on purpose", ""];
+  if (b.state === "none") return ["No backup found", "bad"];
+  return [`Backed up ${agoWords(b.age)}`, { ok: "ok", warn: "warn", bad: "bad" }[b.state] || "u"];
+}
+function backupLine(vm) {
+  const [words, cls] = backupWords(vm), b = backupOf(vm), fresh = b && !store.backups.error;
+  const notes = [];
+  if (fresh && b.failed_age !== null) notes.push(`Last try failed, ${agoWords(b.failed_age)}`);
+  if (fresh && b.running) notes.push("A backup is running now");
+  return [h("div", { class: "stat" }, h("span", {}, "Backup"), h("span", { class: `backup ${cls}` }, words)), notes.map(n => h("div", { class: "sm" }, n))];
 }
 function renderAttention() {
   const items = attentionItems();
   const box = $("attention-block");
   if (!items.length) {
-    clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, "Nothing needs attention right now.")));
+    clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, store.backups ? "Nothing needs attention right now." : "Backups are still being checked.")));
   } else {
     clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, items.join(" · "))));
   }
@@ -779,7 +821,7 @@ function renderVms() {
         onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
-      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
+      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote, backupLine(vm),
       h("div", { class: "btns" },
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
