@@ -125,6 +125,27 @@ def item(body, item_id):
     return next(x for x in body["home"]["items"] if x["id"] == item_id)
 
 
+@pytest.mark.parametrize("state, shown", [
+    ("1800000", None), ("600012.5", None), ("60000", None),  # every try, one try, the limit
+    ("43", "43"), ("950.2", "950.2"), ("fast", "fast"),
+])
+def test_a_ping_nobody_answered_is_not_measured(ha, home_file, state, shown):
+    config = json.loads(home_file.read_text(encoding="utf-8"))
+    config["internet"].append({"id": "ping", "name": "Ping", "entity": "sensor.example_ping"})
+    home_file.write_text(json.dumps(config), encoding="utf-8")
+    ha.states = [*STATES, {"entity_id": "sensor.example_ping", "state": state, "attributes": {"unit_of_measurement": "ms"}}]
+    download, ping = make_client(ha, home_file).get("/api/smarthome").json()["home"]["internet"]
+    assert download["state"] == "99.2" and download["known"] is True
+    assert ping["state"] == shown and ping["known"] is (shown is not None)
+    assert ping.get("not_measured", False) is (shown is None)
+
+
+def test_a_large_number_that_is_not_a_ping_stays(ha, home_file):
+    ha.states = [{**x, "state": "1800000"} if x["entity_id"] in ("sensor.example_speed", "sensor.example_power") else x for x in STATES]
+    home = make_client(ha, home_file).get("/api/smarthome").json()["home"]
+    assert home["internet"][0]["state"] == "1800000" and home["whole_house"][0]["state"] == "1800000"
+
+
 def test_not_configured_hides_the_tab(tmp_path):
     client = TestClient(create_app(Settings(), smarthome_file=tmp_path / "none.json"), base_url=SITE)
     assert client.get("/api/smarthome").json() == {"configured": False}

@@ -79,7 +79,7 @@ cp smarthome.example.json smarthome.json
 | `ha_link` | Optional. The address behind "Open Home Assistant". |
 | `rooms[]` | `name`, plus optional `temperature` and `humidity` sensor entities. Every item belongs to a listed room. |
 | `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool; `[]` means no mode buttons, only a heating target), `power` (`true` on a media player such as a TV: one on/off switch instead of play and volume), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
-| `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. |
+| `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. An `internet` reading in `ms` of a minute or more is what a speed test stores when it gets no ping reply, so it shows as "not measured". |
 
 What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume, or switch on and off with `"power": true`. Sensors, the alarm, people and weather are shown only.
 

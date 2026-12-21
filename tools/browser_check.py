@@ -788,6 +788,19 @@ def smarthome_checks(browser, url):
     check("smart home: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
+    # H2a. A speed test without a ping reply keeps its speeds and invents no ping
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    no_ping = {**S.SMART_HOME, "internet": [*S.SMART_HOME["internet"][:2],
+                                            {**S._reading("ping", "Ping", None, "ms"), "not_measured": True}]}
+    install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": no_ping, "error": None}})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Lounge"]')
+    net_card = page.locator(".glance .box").nth(4).inner_text()
+    check("a ping nobody answered says not measured",
+          "99.2 Mbit/s" in net_card and net_card.strip().endswith("Upload 69 Mbit/s, Ping not measured"), net_card)
+    check("no ping: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
     # H2b. Nobody's location is known: one clear answer, not "Unknown" and "Everyone is out"
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     unknown_people = {**S.SMART_HOME, "people": [S._reading("alex", "Alex", "unknown"), S._reading("sam", "Sam", "unknown")]}
