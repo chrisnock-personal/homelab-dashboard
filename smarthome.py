@@ -396,6 +396,23 @@ def _float(value: Any) -> Optional[float]:
     return float(value)
 
 
+# A speed test that gets no ping reply still reports a number: a stand-in of many
+# minutes (1800000 ms when every try fails). No real ping takes a minute.
+MAX_PING_MS = 60_000
+
+
+def _internet_view(reading: Reading, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    view = _reading_view(reading, states)
+    if view["known"] and view["unit"] == "ms":
+        try:
+            failed = float(view["state"]) >= MAX_PING_MS
+        except ValueError:
+            failed = False
+        if failed:
+            view.update(state=None, known=False, not_measured=True)
+    return view
+
+
 def _reading_view(reading: Reading, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
     entry = _state_of(states, reading.entity) or {}
     state = entry.get("state") if isinstance(entry.get("state"), str) else None
@@ -485,7 +502,7 @@ def home_view(home: Home, states: dict[str, dict[str, Any]]) -> dict[str, Any]:
         ],
         "items": [item_view(item, states) for item in home.items],
         "people": [_reading_view(x, states) for x in home.people],
-        "internet": [_reading_view(x, states) for x in home.internet],
+        "internet": [_internet_view(x, states) for x in home.internet],
         "whole_house": [_reading_view(x, states) for x in home.whole],
         "alarm": _reading_view(home.alarm, states) if home.alarm else None,
         "weather": _reading_view(home.weather, states) if home.weather else None,
