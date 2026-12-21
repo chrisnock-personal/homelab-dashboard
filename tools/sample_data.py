@@ -38,7 +38,7 @@ CERTIFICATES = {"items": [
     cert("Photos", "photos.example.com:443", "warn", "known", 21, "Example Public CA"),
     cert("Proxmox", "192.0.2.10:8006", "ok", "private", 540, "Example Proxmox CA"),
     cert("Router", "192.0.2.1:443", "ok", "self", 3100, "router", name_ok=False),
-]}
+], "checked_age": 5 * 3600 + 60}
 
 DISKS = [
     {"device": "/dev/sda", "model": "EXAMPLE SSD 1000", "type": "ssd", "size_gb": 931.5, "used": "LVM", "health": "PASSED", "wear": 97, "serial": "EX-0001"},

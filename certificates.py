@@ -190,6 +190,7 @@ class CertificateChecker:
         self._names: dict[tuple[str, int], list[str]] = {}
         self._results: dict[tuple[str, int], dict[str, Any]] = {}
         self._due: dict[tuple[str, int], float] = {}
+        self._read_at: dict[tuple[str, int], float] = {}
         self._seen: Optional[dict[str, dict[str, Any]]] = None
         self._changed: Optional[asyncio.Event] = None
 
@@ -223,6 +224,7 @@ class CertificateChecker:
         for gone in self._due.keys() - names.keys():
             del self._due[gone]
             self._results.pop(gone, None)
+            self._read_at.pop(gone, None)
         labels = {self._label(where) for where in names}
         self._seen = {k: v for k, v in self._seen.items() if k in labels}
         if self._fetch is None:
@@ -244,7 +246,7 @@ class CertificateChecker:
             self._due[where] = now + (RETRY_AFTER if "problem" in result else CHECK_EVERY)
             if "problem" not in result:
                 self._remember(where, result, now)
-            self._results[where] = result
+            self._results[where], self._read_at[where] = result, now
 
         now = self._clock()
         await asyncio.gather(*(one(where) for where in names if self._due.get(where, 0) <= now))
@@ -271,6 +273,10 @@ class CertificateChecker:
             changed_at = now
         self._seen[label] = {"fingerprint": result["fingerprint"], "changed_at": changed_at}
         result["changed_at"] = changed_at
+
+    def checked_age(self) -> Optional[float]:
+        """Seconds since the check that is longest ago, or None before the first one."""
+        return max(0.0, self._clock() - min(self._read_at.values())) if self._read_at else None
 
     def rows(self, warn_days: float, bad_days: float) -> list[dict[str, Any]]:
         """What the page shows, soonest end first. Days are counted now, not when the certificate was read."""

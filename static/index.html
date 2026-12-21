@@ -15,6 +15,9 @@ body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-appl
 h1,h2,h3{font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 button,input,select{font:inherit;color:inherit}
+/* Without its own background a select takes the device's colours, which may not be the theme's. */
+:root[data-theme="dark"]{color-scheme:dark}:root[data-theme="light"]{color-scheme:light}
+select{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
 button{cursor:pointer;border:1px solid var(--border);background:var(--surface2);border-radius:8px;padding:6px 12px;font-size:13px;font-weight:600}
 button:hover:not(:disabled){border-color:var(--accent)}
 button:disabled{opacity:.4;cursor:not-allowed}
@@ -142,7 +145,10 @@ table.tbl{width:100%;border-collapse:collapse}
 #toast.ok{border-color:rgba(79,195,141,.6)}
 
 .block.collapsed > :not(.head){display:none}
-.collapse-btn{padding:3px 10px;font-size:12px;font-weight:600}
+.collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
+.refresh-one[aria-busy=true]{opacity:.6}
+.head-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.age{font-variant-numeric:tabular-nums}.age.late{color:var(--warn);font-weight:700}
 .empty{padding:18px;text-align:center;color:var(--muted);font-size:14px;border:1px dashed var(--border);border-radius:12px}
 
 .links{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:12px}
@@ -483,8 +489,11 @@ const REFRESH_MS = 10000;
 const LOG_REFRESH_MS = 3000;
 const STATUS_REFRESH_MS = 30000;
 const WARN_PCT = 90;
+const LATE_MS = 35000;            // three missed refreshes and a little more
+const CERTS_LATE_MS = 26 * 3600e3; // the server checks certificates once a day
+const MAX_WAIT_MS = 30000;        // then a request counts as failed, so it cannot hold up the next one
 const store = { host: null, vms: null, disks: null, storage: null, containers: null, backups: null, certs: null, hosts: {} };
-let refreshing = false, drawerDisk = null, confirmFn = null, confirmOpener = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
+let drawerDisk = null, confirmFn = null, confirmOpener = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null;
 
 /* ---------- small helpers: build DOM with textContent only ---------- */
 function h(tag, attrs, ...kids) {
@@ -535,7 +544,23 @@ function errorNotice(entry, label) {
   const when = entry.at ? `Showing data from ${fmtTime(entry.at)}.` : "No data yet.";
   return h("div", { class: "notice err", role: "alert" }, h("b", {}, `${label} could not be refreshed. `), `${entry.error}. ${when}`);
 }
-function staleTag(entry) { return entry && entry.error && entry.data ? h("span", { class: "old-badge" }, "old") : null; }
+/* When the shown data was read, by this browser's own clock. Only differences are used, so a wrong clock does no harm. */
+function readAt(key) {
+  const entry = store[key];
+  if (!entry || !entry.data) return null;
+  if (key === "certs") return entry.data.checked_age == null ? null : entry.at - entry.data.checked_age * 1000;
+  if (key !== "containers") return entry.at;
+  // The oldest host that still answers. A host that does not has its own message with its own time.
+  const hosts = Object.values(store.hosts), good = hosts.filter(x => x.ok);
+  const times = (good.length ? good : hosts).map(x => x.at).filter(Boolean);
+  return times.length ? Math.min(...times) : entry.at;
+}
+function isLate(key) {
+  const entry = store[key], at = readAt(key), now = Date.now();
+  if (key === "certs") return !!(entry && entry.data) && (now - entry.at > LATE_MS || (at !== null && now - at > CERTS_LATE_MS));
+  return at !== null && now - at > LATE_MS;
+}
+function isOld(key) { return !!(store[key] && store[key].data) && (!!store[key].error || isLate(key)); }
 
 /* ---------- network ---------- */
 function detailOf(body, status) {
@@ -546,87 +571,124 @@ function detailOf(body, status) {
   return `HTTP ${status}`;
 }
 const NO_SERVER = "This page can't reach the dashboard server. Check that the server is on, and that this device is on the same network";
+const TOO_SLOW = "The dashboard server took too long to answer";
 async function getJson(url, opts = {}) {
   let res;
   try { res = await fetch(url, { cache: "no-store", ...opts }); }
-  catch (_) { throw new Error(NO_SERVER); }
+  catch (_) { throw new Error(opts.signal && opts.signal.aborted ? TOO_SLOW : NO_SERVER); }
   let body = null;
   try { body = await res.json(); } catch (_) { body = null; }
+  if (opts.signal && opts.signal.aborted) throw new Error(TOO_SLOW);
   if (!res.ok) throw Object.assign(new Error(detailOf(body, res.status)), { status: res.status, fromApp: !!body });
   return body;
 }
-async function load(key, url) {
-  const prev = store[key] || { data: null, error: null, at: null };
-  try {
-    store[key] = { data: await getJson(url), error: null, at: Date.now() };
-  } catch (err) {
-    store[key] = { data: prev.data, error: err.message, at: prev.at };
+/* Every source is read and drawn on its own, so a slow one holds up only itself. */
+const SOURCES = {
+  host: { url: "/api/host", draw: () => renderKpis() },
+  vms: { url: "/api/vms", draw: () => { renderKpis(); renderVms(); } },
+  disks: { url: "/api/disks", draw: () => renderDisks() },
+  storage: { url: "/api/storage", draw: () => renderStorage() },
+  certs: { url: "/api/certificates", draw: () => renderCerts() },
+  containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
+  // Shown inside the VM cards. The first read goes through task logs and may take a while.
+  backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
+};
+const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
+const inFlight = {};
+/* Read one source. While a read is on its way, more calls share it. */
+function refresh(key) {
+  const going = inFlight[key], wait = SOURCES[key].wait || MAX_WAIT_MS, start = Date.now();
+  if (going && start - going.start < wait + 5000) return going.done; // the timer below ends it
+  if (going) going.stop.abort(); // the device slept, and so did that timer
+  const run = inFlight[key] = { start, stop: new AbortController() };
+  const timer = setTimeout(() => run.stop.abort(), wait);
+  run.done = (async () => {
+    let body = null, error = null;
+    try { body = await getJson(SOURCES[key].url, { signal: run.stop.signal }); } catch (err) { error = err.message; }
+    if (error === null && body === null) error = "The reply could not be read";
+    clearTimeout(timer);
+    if (inFlight[key] !== run) return inFlight[key] && inFlight[key].done; // a newer read took over
+    delete inFlight[key];
+    keep(key, body, error, start);
+    SOURCES[key].draw();
+    renderAttention();
+    updateStatus();
+    tick();
+  })();
+  return run.done;
+}
+/* `at` is when the read began, never when it was drawn. A failed read keeps the last good data and its time. */
+function keep(key, body, error, at) {
+  if (error !== null) {
+    const prev = store[key] || { data: null, at: null };
+    store[key] = { data: prev.data, error, at: prev.at };
+    return;
+  }
+  store[key] = { data: key === "containers" ? true : body, error: null, at };
+  if (key !== "containers") return;
+  for (const r of body.hosts || []) {
+    const prev = store.hosts[r.host] || { containers: [], at: null };
+    if (r.ok) store.hosts[r.host] = { ok: true, error: null, host_ip: r.host_ip, containers: r.containers || [], at };
+    else store.hosts[r.host] = { ok: false, error: r.error || "unknown error", host_ip: r.host_ip, containers: prev.containers, at: prev.at };
   }
 }
-async function loadContainers() {
-  try {
-    const body = await getJson("/api/containers");
-    store.containers = { data: true, error: null, at: Date.now() };
-    for (const r of body.hosts || []) {
-      const prev = store.hosts[r.host] || { containers: [], at: null };
-      if (r.ok) store.hosts[r.host] = { ok: true, error: null, host_ip: r.host_ip, containers: r.containers || [], at: Date.now() };
-      else store.hosts[r.host] = { ok: false, error: r.error || "unknown error", host_ip: r.host_ip, containers: prev.containers, at: prev.at };
-    }
-  } catch (err) {
-    // Keep the last good data and its time, so the rows are shown as old.
-    const prev = store.containers || { data: null, at: null };
-    store.containers = { data: prev.data, error: err.message, at: prev.at };
-  }
+function refreshAll() {
+  if (!Object.keys(inFlight).length) setStatus("busy", "Refreshing…");
+  refresh("backups"); // not waited for
+  return Promise.all([...MAIN_SOURCES, "certs"].map(refresh));
 }
 
-/* Backups are fetched beside the rest: the first read goes through task logs and may take some seconds. */
-let backupsLoading = false;
-async function loadBackups() {
-  if (backupsLoading) return;
-  backupsLoading = true;
-  await load("backups", "/api/backups");
-  backupsLoading = false;
-  if (store.vms) { renderAttention(); renderVms(); }
+/* ---------- how old each section is ---------- */
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", vms: "vms", containers: "containers" };
+function shortAge(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 3) return "just now";
+  if (sec < 60) return `${sec} s ago`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`;
+  return sec < 48 * 3600 ? `${Math.floor(sec / 3600)} h ago` : `${Math.floor(sec / 86400)} days ago`;
 }
-async function refreshAll() {
-  if (refreshing) return;
-  refreshing = true;
-  loadBackups();
-  setStatus("busy", "Refreshing…");
-  await Promise.all([
-    load("host", "/api/host"), load("vms", "/api/vms"), load("disks", "/api/disks"),
-    load("storage", "/api/storage"), load("certs", "/api/certificates"), loadContainers(),
-  ]);
-  lastRefresh = Date.now();
-  renderAll();
-  refreshing = false;
+let lastTick = Date.now(), lateBefore = "";
+/* Once a second. The text is not in a live region, so screen readers do not read out the counting. */
+function tick() {
+  const now = Date.now(), slept = now - lastTick > 5000;
+  lastTick = now;
+  if (document.hidden) return;
+  for (const [id, key] of Object.entries(SECTION_SOURCE)) {
+    const el = $(`${id}-age`), at = readAt(key), late = isLate(key);
+    const words = at === null ? (late ? "old" : "") : `${key === "certs" ? "checked" : "updated"} ${shortAge(now - at)}${late ? " · old" : ""}`;
+    if (el.textContent !== words) el.textContent = words;
+    el.classList.toggle("late", late);
+  }
+  const lateNow = MAIN_SOURCES.filter(isLate).join();
+  if (lateNow !== lateBefore) { lateBefore = lateNow; renderKpis(); updateStatus(); }
+  if (slept) refreshAll();
+}
+async function refreshSection(key, btn) {
+  if (btn.getAttribute("aria-busy") === "true") return;
+  btn.setAttribute("aria-busy", "true"); // not disabled, which would lose the keyboard focus
+  btn.textContent = "Refreshing…";
+  await refresh(key);
+  btn.removeAttribute("aria-busy");
+  btn.textContent = "Refresh";
 }
 function setStatus(kind, text) {
   $("status-dot").className = "dot" + (kind === "ok" ? "" : " " + kind);
   $("status-text").textContent = text;
 }
 function updateStatus() {
-  const sections = [store.host, store.vms, store.disks, store.storage, store.containers];
+  const sections = MAIN_SOURCES.map(key => store[key]);
+  if (sections.some(s => !s)) return; // still loading
+  // The oldest of them, so one that hangs is not hidden behind the others.
+  const lastRefresh = Math.min(...MAIN_SOURCES.map(readAt).filter(at => at !== null));
   const hostErrs = Object.values(store.hosts).filter(x => !x.ok).length;
-  const failing = sections.filter(s => s && s.error).length + hostErrs;
-  const allFailed = sections.every(s => s && s.error && !s.data);
+  const failing = MAIN_SOURCES.filter(isOld).length + sections.filter(s => s.error && !s.data).length + hostErrs;
+  const allFailed = sections.every(s => s.error && !s.data);
   if (allFailed) setStatus("bad", "API error");
   else if (failing) setStatus("warn", `Partly old · ${fmtTime(lastRefresh)}`);
   else setStatus("ok", `Updated ${fmtTime(lastRefresh)}`);
 }
 
 /* ---------- rendering ---------- */
-function renderAll() {
-  renderAttention();
-  renderKpis();
-  renderDisks();
-  renderStorage();
-  renderCerts();
-  renderVms();
-  renderContainers();
-  updateStatus();
-}
-
 function attentionItems() {
   const items = [];
   const host = store.host && store.host.data;
@@ -727,9 +789,16 @@ function renderCerts() {
       h("tbody", {}, rows))) : null);
 }
 
+let attentionShown = null;
 function renderAttention() {
   const items = attentionItems();
   const box = $("attention-block");
+  // "All clear" has to wait until everything was read once.
+  if (!items.length && [...MAIN_SOURCES, "certs"].some(key => !store[key])) return;
+  // Screen readers read this block out, so only touch it when it says something new.
+  const now = JSON.stringify([items, !!store.backups]);
+  if (now === attentionShown) return;
+  attentionShown = now;
   if (!items.length) {
     clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, store.backups ? "Nothing needs attention right now." : "Backups are still being checked.")));
   } else {
@@ -742,31 +811,31 @@ function renderKpis() {
   const vms = store.vms && store.vms.data || [];
   const cts = Object.values(store.hosts).flatMap(r => r.containers || []);
   const cards = [];
-  const kpi = (label, value, sub, p, entry, extraClass, openable) => {
-    const open = openable ? { class: `card kpi clickable ${entry && entry.error ? "old" : ""}`, tabindex: "0", "aria-label": `${label}: open history`, onclick: (e) => openHistory("host", null, e.currentTarget), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("host", null, e.currentTarget); } } } : { class: `card kpi ${entry && entry.error ? "old" : ""}` };
+  const kpi = (label, value, sub, p, key, extraClass, openable) => {
+    const open = openable ? { class: `card kpi clickable ${isOld(key) ? "old" : ""}`, tabindex: "0", "aria-label": `${label}: open history`, onclick: (e) => openHistory("host", null, e.currentTarget), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("host", null, e.currentTarget); } } } : { class: `card kpi ${isOld(key) ? "old" : ""}` };
     cards.push(h("div", open,
-      h("div", { class: "lab row" }, h("span", {}, label), staleTag(entry)),
+      h("div", { class: "lab row" }, h("span", {}, label), isOld(key) ? h("span", { class: "old-badge" }, "old") : null),
       h("div", { class: "big" }, value),
       h("div", { class: "sm" }, sub),
       p === null ? null : bar(p, extraClass)));
   };
   if (host) {
     const memP = pct(host.mem_used, host.mem_total), diskP = pct(host.disk_used, host.disk_total);
-    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), hostE, "", true);
-    kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, hostE, "", true);
-    kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, hostE, "", true);
+    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), "host", "", true);
+    kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, "host", "", true);
+    kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, "host", "", true);
   } else {
-    kpi("Host CPU", "—", hostE && hostE.error ? hostE.error : "loading", null, hostE);
-    kpi("Host memory", "—", "loading", null, hostE);
-    kpi("System disk", "—", "loading", null, hostE);
+    kpi("Host CPU", "—", hostE && hostE.error ? hostE.error : "loading", null, "host");
+    kpi("Host memory", "—", "loading", null, "host");
+    kpi("System disk", "—", "loading", null, "host");
   }
   const running = vms.filter(v => v.status === "running").length;
   const vmP = vms.length ? Math.round((running / vms.length) * 100) : 0;
-  kpi("VMs", `${running} / ${vms.length}`, "running", vmP, store.vms, "g");
+  kpi("VMs", `${running} / ${vms.length}`, "running", vmP, "vms", "g");
   const ctRun = cts.filter(c => c.status === "running").length;
   const ctP = cts.length ? Math.round((ctRun / cts.length) * 100) : 0;
-  kpi("Containers", `${ctRun} / ${cts.length}`, "running", ctP, store.containers, "g");
-  $("overview-sub").textContent = host ? `${host.node} · updated ${fmtTime(lastRefresh)}` : "";
+  kpi("Containers", `${ctRun} / ${cts.length}`, "running", ctP, "containers", "g");
+  $("overview-sub").textContent = host ? host.node : "";
   clear($("kpis-body"), h("div", { class: "kpis" }, cards));
 }
 
@@ -2368,7 +2437,10 @@ function initSections() {
       btn.setAttribute("aria-expanded", String(!nowCollapsed));
       localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll("section.block.collapsed[id]")].map(x => x.id)));
     });
-    head.append(btn);
+    const age = h("span", { class: "sm age", id: `${sec.id}-age` });
+    const again = h("button", { type: "button", class: "refresh-one", "aria-label": `Refresh ${head.querySelector("h2").textContent}` }, "Refresh");
+    again.addEventListener("click", () => refreshSection(SECTION_SOURCE[sec.id], again));
+    head.append(h("div", { class: "head-tools" }, age, again, btn));
     if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = "Show"; btn.setAttribute("aria-expanded", "false"); }
   });
 }
@@ -2463,7 +2535,9 @@ loadSmartHome();
 showView();
 addEventListener("hashchange", showView);
 settleOnSection(refreshAll());
-setInterval(refreshAll, REFRESH_MS);
+setInterval(() => refreshAll(), REFRESH_MS);
+setInterval(tick, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); refreshAll(); } });
 /* Only reads the last results; the server does the checking, however many pages are open. */
 function refreshStatus() {
   if (document.hidden) return;

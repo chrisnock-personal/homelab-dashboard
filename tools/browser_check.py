@@ -1,6 +1,6 @@
 """Opens the page in headless Chromium with sample data and checks it. Writes screenshots to docs/screenshots/.
 
-Usage (from the repo root):  python3 tools/browser_check.py
+Usage (from the repo root):  python3 tools/browser_check.py [overview backups ...]   (no names: everything)
 Needs: pip install -r requirements-dev.txt && python3 -m playwright install chromium
 """
 import json
@@ -945,7 +945,7 @@ def backup_checks(browser, url):
         good = looks["b"][1]
         # The next read fails: the old answer must not stay green.
         install_routes(page, overrides={"/api/backups": (403, "Proxmox accepted the token, but it lacks a permission")})
-        page.evaluate("loadBackups()")
+        page.evaluate("refresh('backups')")
         page.wait_for_selector(".backup.u")
         after = [colour(page, f"vm_example_{n}") for n in "abcd"]
         check(f"backups {theme}: refused access is unknown and not green", all(w == "Backup state unknown" and c != good for w, c in after), str(after))
@@ -1004,6 +1004,150 @@ def certificate_checks(browser, url):
         page.evaluate("refreshAll()")
         page.wait_for_selector("#certificates", state="hidden")
         check(f"{label}: hidden when there is nothing to show", page.locator("#jump-certs").is_hidden())
+        ctx.close()
+
+
+def section_age_checks(browser, url):
+    """Issue #28: each section has its own age and refresh button. The page's clock is set by the test."""
+    ages = lambda page: {i: page.inner_text(f"#{i}-age") for i in ("overview", "disks", "storage", "certificates", "vms", "containers")}
+
+    def about(text, seconds):
+        """The test's own work also takes a moment, so a few seconds more are fine."""
+        found = re.fullmatch(r"updated (\d+) s ago", text)
+        return bool(found) and seconds <= int(found[1]) <= seconds + 4
+
+    def start(clock="2026-01-02T03:04:05Z", held=(), **kw):
+        """held: paths that get no answer until the test lets them go."""
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        page.clock.install(time=clock)
+        install_routes(page, **kw)
+        seen, waiting, hold = [], [], set(held)
+
+        def watch(route, request):
+            path = urlparse(request.url).path
+            seen.append(path)
+            waiting.append(route) if path in hold else route.fallback()
+        page.route("**/api/**", watch)
+        page.goto(url)
+        page.wait_for_selector("#ct-body tbody tr" if "/api/containers" not in hold else ".backup.ok")
+        page.wait_for_function("Object.keys(inFlight).length === " + str(len(hold)))
+        return ctx, page, seen, waiting, hold
+
+    # Counting, one section at a time, repeated presses.
+    ctx, page, seen, waiting, hold = start()
+    page.evaluate("refreshAll = () => Promise.resolve()")  # only the buttons read from here on
+    page.clock.run_for(20000)
+    got = ages(page)
+    check("ages: every section counts up", all(about(got[i], 20) for i in got if i != "certificates"), str(got))
+    check("ages: certificates count from the server's daily check", got["certificates"] == "checked 5 h ago", got["certificates"])
+    check("ages: the counter is not read out", page.evaluate("[...document.querySelectorAll('.age')].every(e => !e.closest('[aria-live],[role=status],[role=alert]'))"))
+    seen.clear(); hold.add("/api/disks")
+    button = page.get_by_role("button", name="Refresh Physical disks")
+    for _ in range(3):
+        button.click()
+    check("refresh one: three presses send one request and nothing else reloads", seen == ["/api/disks"], str(seen))
+    check("refresh one: shown as busy and still focusable", button.get_attribute("aria-busy") == "true" and button.is_enabled())
+    page.clock.run_for(5000)
+    hold.clear(); waiting.pop().fallback()
+    page.wait_for_function("!document.querySelector('.refresh-one[aria-busy]')")
+    got = ages(page)
+    check("refresh one: age counts from when the read began", about(got["disks"], 5) and about(got["storage"], 25), str(got))
+    ctx.close()
+
+    # One slow source: the others keep going, it becomes old, then fails, then recovers.
+    ctx, page, seen, waiting, hold = start()
+    hold.add("/api/storage"); seen.clear()
+    for _ in range(4):
+        page.clock.run_for(10000)
+        page.wait_for_function("Object.keys(inFlight).join() === 'storage' || !!store.storage.error")
+    page.clock.run_for(5000)
+    page.wait_for_function("!!store.storage.error")
+    got = ages(page)
+    check("slow source: only that section is old", got["storage"].endswith("· old") and not any("old" in got[i] for i in got if i != "storage"), str(got))
+    check("slow source: amber", page.locator("#storage-age.late").count() == 1 and page.locator(".age.late").count() == 1)
+    check("slow source: the others were read each time", seen.count("/api/disks") == 4, str(seen.count("/api/disks")))
+    check("slow source: given up after 30 s, with a reason", "took too long" in page.inner_text("#storage-notice") and "Storage not refreshing" in page.inner_text("#attention-block"))
+    check("slow source: the status says partly old", "Partly old" in page.inner_text("#status-text"), page.inner_text("#status-text"))
+    hold.clear()
+    page.clock.run_for(11000)
+    page.wait_for_function("!isOld('storage')")
+    check("slow source: recovers", page.locator(".age.late").count() == 0 and page.locator("#storage-notice .notice").count() == 0)
+    ctx.close()
+
+    # Never answered at all: no false "All clear", and the rest is drawn.
+    ctx, page, seen, waiting, hold = start(held=["/api/containers"], overrides={
+        "/api/host": {**S.HOST, "mem_used": 1}, "/api/backups": {"items": [{"vmid": v["vmid"], "state": "ok", "age": 50000, "failed_age": None, "running": False} for v in S.VMS]},
+        "/api/certificates": {"items": []}, "/api/storage": {"items": []}, "/api/vms": [{**v, "mem": 1} for v in S.VMS]})
+    check("first load: the rest is drawn while one is slow", page.locator("#disks-body tbody tr").count() > 0)
+    check("first load: not called all clear yet", "All clear" not in page.inner_text("#attention-block"), page.inner_text("#attention-block"))
+    ctx.close()
+
+    # A failed refresh keeps the time of the last good read.
+    ctx, page, seen, waiting, hold = start()
+    install_routes(page, overrides={"/api/disks": (502, "Proxmox did not answer")})
+    for _ in range(4):
+        page.clock.run_for(10000)
+        page.wait_for_function("!Object.keys(inFlight).length")
+    got = ages(page)
+    check("failed refresh: the age keeps counting and turns old", got["disks"].endswith(" · old") and about(got["disks"][:-6], 40) and "old" not in got["vms"], str(got))
+    check("failed refresh: the message is still there", "Proxmox did not answer" in page.inner_text("#disks-notice"))
+    ctx.close()
+
+    # Sleep: requests on their way are lost, three hours pass at once.
+    ctx, page, seen, waiting, hold = start()
+    hold.update({"/api/vms", "/api/disks", "/api/storage", "/api/host", "/api/containers"})
+    page.clock.run_for(10000)
+    seen.clear()
+    page.clock.pause_at("2026-01-02T06:10:00Z")
+    got = ages(page)
+    check("sleep: the right age at once, called old", all(got[i] == "updated 3 h ago · old" for i in got if i != "certificates"), str(got))
+    check("sleep: overview cards are marked old", page.locator("#kpis-body .old-badge").count() == 5, str(page.locator("#kpis-body .old-badge").count()))
+    hold.clear()
+    page.clock.resume()
+    page.clock.run_for(11000)
+    page.wait_for_function("!document.querySelector('.age.late')")
+    check("sleep: lost requests do not block a new read", "/api/vms" in seen and page.locator("#kpis-body .old-badge").count() == 0)
+    # The timer that ends a read can sleep too. A read that began hours ago is replaced.
+    hold.add("/api/disks"); seen.clear()
+    page.evaluate("void refresh('disks'); inFlight.disks.start -= 3 * 3600e3")
+    hold.clear()
+    page.evaluate("refresh('disks')")
+    check("sleep: a read from before the sleep is replaced", seen.count("/api/disks") == 2 and page.evaluate("!inFlight.disks && !store.disks.error"), str(seen))
+    ctx.close()
+
+    # A clock that is years wrong.
+    for name, clock in (("behind", "2009-01-01T00:00:00Z"), ("ahead", "2041-01-01T00:00:00Z")):
+        ctx, page, seen, waiting, hold = start(clock=clock)
+        page.evaluate("refreshAll = () => Promise.resolve()")
+        page.clock.run_for(10000)
+        got = ages(page)
+        check(f"wrong clock, {name}: ages are right", about(got["vms"], 10) and got["certificates"] == "checked 5 h ago" and page.locator(".age.late").count() == 0, str(got))
+        ctx.close()
+
+    # Phone
+    ctx, page, errors = new_page(browser, 360, 780, theme="light")
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("#ct-body tbody tr")
+    check("ages phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+
+
+def select_checks(browser):
+    """A drop-down has to be readable when the theme picked on the page is not the one of the device."""
+    site = RealApp()
+    for theme, device in (("dark", "light"), ("light", "dark"), ("dark", "dark"), ("light", "light")):
+        ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme=theme)
+        page.emulate_media(color_scheme=device)
+        page.goto(site.url + "#settings")
+        page.wait_for_selector("#settings-view select")
+        worst = page.evaluate(r"""() => {
+          const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+          return Math.min(...[...document.querySelectorAll("#settings-view select, #settings-view option")].map(e => { const s = getComputedStyle(e), p = getComputedStyle(e.closest("select"));
+            const back = s.backgroundColor === "rgba(0, 0, 0, 0)" ? p.backgroundColor : s.backgroundColor, a = light(s.color), b = light(back);
+            return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); })); }""")
+        check(f"drop-down readable, {theme} page on a {device} device", worst >= 4.5, f"{worst:.1f}")
+        check(f"drop-down list follows the page, {theme} on {device}", page.evaluate("getComputedStyle(document.documentElement).colorScheme") == theme)
         ctx.close()
 
 
@@ -1099,6 +1243,345 @@ def signin_checks(browser, url):
     ctx.close()
 
 
+def overview_checks(browser, url):
+    metrics_url = url + "#metrics"
+
+    # 1. Dark desktop overview
+    ctx, page, errors = new_page(browser, 1280, 1000, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_a")
+    check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
+    attention = page.inner_text("#attention-block")
+    check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
+    check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c memory" not in attention)
+    check("dark: old guest reading gives no memory warning", "vm_example_d memory" not in attention)
+    check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
+    check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
+    check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="old, read").count() == 1
+          and "from inside the VM" not in page.inner_text("#vms-body"))
+    gap = memory_gap(page, "vm_example_b")
+    check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
+    check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
+    cpu = page.locator("#ct-body td[data-label=CPU]").all_inner_texts()
+    check("dark: container CPU shows a dash until it is measured", sorted(cpu) == ["0%", "3.2%", "3.5%", "–"], str(cpu))
+    link = page.locator("a[href^='http://192.0.2.10:11434']").first
+    check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")
+    page.screenshot(path=str(SHOTS / "overview-dark.png"), full_page=True)
+    check("dark: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 2. Light desktop
+    ctx, page, errors = new_page(browser, 1280, 1000, theme="light")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_a")
+    bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    check("light: light background applied", bg in ("rgb(245, 248, 252)",), bg)
+    page.screenshot(path=str(SHOTS / "overview-light.png"), full_page=True)
+    check("light: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 3. Phone width
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_a")
+    overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    check("phone: no horizontal page overflow", overflow <= 0, f"overflow {overflow}px")
+    gap = memory_gap(page, "vm_example_b")
+    check("phone: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
+    page.screenshot(path=str(SHOTS / "phone-dark.png"), full_page=True)
+    check("phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 4. Disk panel opens from a row, closes with Escape
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#disks-body tbody tr")
+    page.locator("#disks-body tbody tr").first.click()
+    check("disk drawer opens", page.is_visible("#disk-drawer"))
+    check("disk drawer shows Serial and PHASE 2 note", "EX-0001" in page.inner_text("#disk-drawer") and "PHASE 2" in page.inner_text("#disk-drawer"))
+    page.screenshot(path=str(SHOTS / "disk-detail-dark.png"))
+    page.keyboard.press("Escape")
+    check("disk drawer closes with Escape", not page.is_visible("#disk-drawer"))
+    check("missing disk values say not reported", "not reported" in page.inner_text("#disks-body"))
+    ctx.close()
+
+    # 5. Confirm dialog and VM action
+    actions = []
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, actions=actions)
+    page.goto(metrics_url)
+    page.wait_for_selector("#vms-body .card")
+    page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
+    check("reboot asks for confirmation", page.is_visible("#confirm-modal") and "vm_example_b" in page.inner_text("#confirm-title"))
+    page.keyboard.press("Escape")
+    check("Escape cancels confirmation without sending", not page.is_visible("#confirm-modal") and not actions)
+    page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
+    page.click("#confirm-ok")
+    page.wait_for_timeout(300)
+    check("confirmed reboot sends one POST to the VM path", any(a[0] == "POST" and a[1].endswith("/api/vms/110/reboot") for a in actions), str(actions))
+    ctx.close()
+
+    # 6. Logs viewer: pause, line count, and the export menu
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#ct-body tbody tr")
+    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    page.wait_for_selector("text=model loaded")
+    check("logs show text", "model loaded" in page.inner_text("#logs-output"))
+    page.click("#logs-pause")
+    check("logs pause button toggles to Resume", page.inner_text("#logs-pause") == "Resume")
+    page.select_option("#logs-tail", "50")
+    page.screenshot(path=str(SHOTS / "logs-dark.png"))
+
+    # 6a. Export menu: keyboard, Escape closes only the menu, and each item works
+    export = page.locator("#logs-export")
+    menu = page.locator("#logs-export-menu")
+    check("export: the button says it opens a menu", export.get_attribute("aria-haspopup") == "menu" and export.get_attribute("aria-expanded") == "false")
+    export.focus()
+    page.keyboard.press("ArrowDown")
+    check("export: ArrowDown opens the menu on the first item", menu.is_visible() and page.evaluate("document.activeElement.dataset.export") == "log")
+    check("export: the button says the menu is open", export.get_attribute("aria-expanded") == "true")
+    page.keyboard.press("ArrowDown")
+    check("export: ArrowDown moves to the next item", page.evaluate("document.activeElement.dataset.export") == "txt")
+    page.keyboard.press("Escape")
+    check("export: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal") and page.evaluate("document.activeElement.id") == "logs-export")
+    page.keyboard.press("Enter")
+    check("export: Enter opens the menu again", menu.is_visible())
+    page.keyboard.press("Escape")
+    unsafe = page.evaluate("safeFilePart('../My App: logs/..\\\\n<script>')")
+    check("export: file names keep only safe characters", re.fullmatch(r"[a-z0-9][a-z0-9._-]*", unsafe) is not None and ".." not in unsafe and "/" not in unsafe and "\\\\" not in unsafe, unsafe)
+    check("export: an empty name still gives a usable one", page.evaluate("safeFilePart('')") == "container")
+
+    shown = page.evaluate("document.getElementById('logs-output').textContent")
+    for ext, label in (("log", "Download as .log"), ("txt", "Download as .txt")):
+        export.click()
+        with page.expect_download() as info:
+            page.get_by_role("menuitem", name=label).click()
+        dl = info.value
+        name = dl.suggested_filename
+        text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
+        check(f"export: {ext} file name is safe and dated", re.fullmatch(r"logs-app_example_d-\d{4}-\d{2}-\d{2}-\d{4}\." + ext, name) is not None, name)
+        check(f"export: {ext} file holds exactly what is on screen", text == shown)
+        check(f"export: {ext} says it saved", f"Saved {name}" in page.inner_text("#toast"))
+
+    export.click()
+    page.get_by_role("menuitem", name="Copy to clipboard").click()
+    page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
+    check("export: Copy says the logs were copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
+    check("export: no console errors", not errors, "; ".join(errors)[:200])
+    export.click()
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    page.keyboard.press("Escape")
+    check("export: Esc with focus outside the menu closes only the menu", not page.is_visible("#logs-export-menu") and page.is_visible("#logs-modal"))
+    page.click("#logs-close")
+    check("logs close", not page.is_visible("#logs-modal"))
+    ctx.close()
+
+    # 6b. Over plain http the clipboard API is not offered, so Copy uses the selection fallback
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url.replace("127.0.0.1", "dashboard.test"))
+    page.wait_for_selector("#ct-body tbody tr")
+    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    page.wait_for_selector("text=model loaded")
+    check("export over plain http: the page is not a secure page", page.evaluate("!window.isSecureContext"))
+    page.click("#logs-export")
+    page.get_by_role("menuitem", name="Copy to clipboard").click()
+    page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
+    check("export over plain http: Copy falls back and says copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
+    ctx.close()
+
+    # 6c. The export menu fits a phone
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#ct-body tbody tr")
+    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    page.wait_for_selector("text=model loaded")
+    page.tap("#logs-export")
+    menu = page.locator("#logs-export-menu")
+    box = menu.bounding_box()
+    check("export: the menu fits a phone", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, str(box))
+    page.keyboard.press("Escape")
+    check("export on a phone: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal"))
+    ctx.close()
+
+    # 8. Over-time charts: one pop-up from a host card or a VM row
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_a")
+    page.locator(".card.kpi.clickable", has_text="Host CPU").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("history: host card opens one pop-up with four charts", page.locator("#history-body .hchart").count() == 4, str(page.locator("#history-body .hchart").count()))
+    check("history: title and 1 h range shown", page.inner_text("#history-title") == "Host history" and page.get_attribute("#history-range [data-range=hour]", "aria-pressed") == "true")
+    check("history: a gap draws a break, not a zero", page.locator("#history-body polyline").count() >= 4)
+    page.click("#history-range [data-range=day]")
+    page.wait_for_function("document.querySelector('#history-range [data-range=day]').getAttribute('aria-pressed') === 'true'")
+    check("history: 24 h range is chosen", page.get_attribute("#history-range [data-range=day]", "aria-pressed") == "true")
+    check("history: stats line names current, average and peak", all(w in page.inner_text("#history-body .hstats") for w in ["average", "peak"]))
+    check("history: pop-up says it refreshes live, in UTC", "live every 5 s" in page.inner_text("#history-sub") and "UTC" in page.inner_text("#history-sub"))
+    with page.expect_download() as info:
+        page.click("#history-csv")
+    dl = info.value
+    name = dl.suggested_filename
+    text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
+    check("history CSV: safe dated file name", re.fullmatch(r"history-pve-node-day-\d{12}\.csv", name) is not None, name)
+    check("history CSV: units and time zone in the header", '"Time zone","UTC (times are ISO 8601)"' in text and '"CPU (%)"' in text and '"Network (MB/s)"' in text)
+    check("history CSV: times in ISO UTC", re.search(r'(?m)^"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z"', text) is not None)
+    check("history CSV: a gap is an empty cell", re.search(r'(?m)^"[^"]+",.*"",""\r?$', text) is not None)
+    check("history CSV: formulas are neutralised", page.evaluate("csvCell('=1+1')") == '"\'=1+1"' and page.evaluate("csvCell('@x')") == '"\'@x"')
+    page.click("#history-pause")
+    check("history: Pause stops live refresh and says so", page.inner_text("#history-pause") == "Resume" and "paused" in page.inner_text("#history-sub"))
+    page.click("#history-pause")
+    page.keyboard.press("Escape")
+    check("history: Esc closes the pop-up", page.is_hidden("#history-modal"))
+    check("history: focus returns to the host card", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "Host CPU: open history")
+    check("history: no console errors on the desktop path", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_c")
+    page.locator("#vms-body .card", has_text="vm_example_a").locator("button", has_text="Start").click()
+    page.wait_for_timeout(400)
+    check("history: a button inside a VM row keeps its own job", page.is_hidden("#history-modal"))
+    if page.is_visible("#confirm-modal"):
+        page.keyboard.press("Escape")
+    page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("history: a click on a VM row opens its history", page.inner_text("#history-title") == "History: vm_example_c")
+    page.keyboard.press("Escape")
+    page.locator("#vms-body .card", has_text="vm_example_c").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#history-modal:not([hidden])")
+    check("history: Enter on a focused VM row opens it", not page.is_hidden("#history-modal"))
+    page.keyboard.press("Escape")
+    page.locator("#vms-body .card", has_text="vm_example_a").click(position={"x": 6, "y": 6})
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("history: a stopped VM says so and shows no data, not zero", "is stopped" in page.inner_text("#history-body") and page.locator("#history-body .hgap").count() == 4)
+    page.keyboard.press("Escape")
+    check("history: no console errors on the VM path", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_c")
+    page.locator(".card.kpi.clickable", has_text="Host CPU").tap()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    first = page.locator("#history-body .hchart").nth(0).bounding_box()
+    second = page.locator("#history-body .hchart").nth(1).bounding_box()
+    check("history phone: charts stack in one column", second["y"] > first["y"] and abs(second["x"] - first["x"]) < 2)
+    sheet = page.locator("#history-modal .modal").bounding_box()
+    check("history phone: pop-up is a bottom sheet inside the screen", sheet["x"] >= 0 and sheet["x"] + sheet["width"] <= 391 and sheet["y"] + sheet["height"] <= 845)
+    check("history phone: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+    page.screenshot(path=str(SHOTS / "history-phone-dark.png"))
+    check("history phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_c")
+    page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    page.screenshot(path=str(SHOTS / "history-light.png"))
+    check("history light: pop-up opens", not page.is_hidden("#history-modal"))
+    ctx.close()
+
+    # 7. Filter narrows VMs and containers
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#vms-body .card")
+    page.fill("#filter", "app_example_d")
+    check("filter hides non-matching containers", page.locator("#ct-body tbody tr").count() == 1)
+    check("filter hides non-matching VMs", "No matching VMs" in page.inner_text("#vms-body"))
+    ctx.close()
+
+    # 8. Hostile names and text are shown as text, never run
+    evil = "<img src=x onerror=\"window.__xss=1\"><b>boom</b>"
+    hostile = json.loads(json.dumps(S.HOSTS))
+    hostile["hosts"][0]["containers"][0]["name"] = evil
+    hostile["hosts"][0]["containers"][0]["ports"] = [{"host_port": 1, "container_port": 1, "protocol": "tcp"}]
+    hostile["hosts"][1] = {"host": "container-host-b", "host_ip": "192.0.2.11", "ok": False, "error": evil, "containers": []}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": hostile})
+    page.goto(metrics_url)
+    page.wait_for_selector("text=<img src=x", timeout=5000)
+    check("hostile name shown as literal text", "<b>boom</b>" in page.inner_text("#ct-body"))
+    check("hostile name does not run script", page.evaluate("window.__xss === undefined"))
+    check("hostile host error shown as text", "<b>boom</b>" in page.inner_text("#ct-notice") or "<b>boom</b>" in page.inner_text("#ct-body"))
+    ctx.close()
+
+    # 9. One section failing keeps the others and marks old data
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/disks": (403, "Proxmox refused access (HTTP 403). The token needs Sys.Audit on the node.")})
+    page.goto(metrics_url)
+    page.wait_for_selector("text=vm_example_a")
+    check("disk error shows its own notice naming Sys.Audit", "Sys.Audit" in page.inner_text("#disks-notice"))
+    check("VMs still load when disks fail", page.locator("#vms-body .card").count() == 4)
+    ctx.close()
+
+    # 11. Sections collapse and the choice is remembered
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#vms-body .card")
+    page.locator("#vms .collapse-btn").click()
+    check("section collapses on Hide", not page.is_visible("#vms-body"))
+    page.reload()
+    page.wait_for_selector("#vms .collapse-btn")
+    check("collapsed section stays collapsed after reload", not page.is_visible("#vms-body"))
+    page.locator("#vms .collapse-btn").click()
+    check("section expands again on Show", page.is_visible("#vms-body"))
+    check("collapse section: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 10. Storage empty message names the permission
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/storage": {"items": [], "message": "No storage is visible to this token. The token needs Datastore.Audit on /storage."}})
+    page.goto(metrics_url)
+    page.wait_for_selector("text=Datastore.Audit")
+    check("empty storage names Datastore.Audit", "Datastore.Audit" in page.inner_text("#storage-body"))
+    ctx.close()
+
+    # 12. Unknown disk health is not shown as healthy; PASSED still is
+    unknown = json.loads(json.dumps(S.DISKS))
+    unknown[0]["health"] = "UNKNOWN"
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/disks": {"items": unknown}})
+    page.goto(metrics_url)
+    page.wait_for_selector("#disks-body tbody tr")
+    unknown_cls = page.locator("#disks-body .badge", has_text="UNKNOWN").get_attribute("class") or ""
+    passed_cls = page.locator("#disks-body .badge", has_text="PASSED").first.get_attribute("class") or ""
+    check("UNKNOWN disk health has no green badge", "running" not in unknown_cls.split(), unknown_cls)
+    check("PASSED disk health still shows green", "running" in passed_cls.split(), passed_cls)
+    check("unknown health: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 13. Whole /api/containers failure keeps rows, marks them old, and says so
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#ct-body tbody tr")
+    install_routes(page, overrides={"/api/containers": (500, "container query failed")})
+    page.evaluate("refreshAll()")
+    page.wait_for_selector("#ct-notice .notice")
+    check("containers failure keeps the old rows", page.locator("#ct-body tbody tr").count() == 4)
+    check("containers failure marks rows old", page.locator("#ct-body tbody tr.old").count() == 4)
+    check("containers failure says data is from an earlier time", "Showing data from" in page.inner_text("#ct-notice") and "No data yet" not in page.inner_text("#ct-notice"))
+    check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -1106,349 +1589,24 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--host-resolver-rules=MAP dashboard.test 127.0.0.1"])
 
-        # 1. Dark desktop overview
-        ctx, page, errors = new_page(browser, 1280, 1000, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
-        check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
-        attention = page.inner_text("#attention-block")
-        check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
-        check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c memory" not in attention)
-        check("dark: old guest reading gives no memory warning", "vm_example_d memory" not in attention)
-        check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
-        check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
-        check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="old, read").count() == 1
-              and "from inside the VM" not in page.inner_text("#vms-body"))
-        gap = memory_gap(page, "vm_example_b")
-        check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
-        check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
-        cpu = page.locator("#ct-body td[data-label=CPU]").all_inner_texts()
-        check("dark: container CPU shows a dash until it is measured", sorted(cpu) == ["0%", "3.2%", "3.5%", "–"], str(cpu))
-        link = page.locator("a[href^='http://192.0.2.10:11434']").first
-        check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")
-        page.screenshot(path=str(SHOTS / "overview-dark.png"), full_page=True)
-        check("dark: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        # 2. Light desktop
-        ctx, page, errors = new_page(browser, 1280, 1000, theme="light")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
-        bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
-        check("light: light background applied", bg in ("rgb(245, 248, 252)",), bg)
-        page.screenshot(path=str(SHOTS / "overview-light.png"), full_page=True)
-        check("light: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        # 3. Phone width
-        ctx, page, errors = new_page(browser, 390, 844, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
-        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        check("phone: no horizontal page overflow", overflow <= 0, f"overflow {overflow}px")
-        gap = memory_gap(page, "vm_example_b")
-        check("phone: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
-        page.screenshot(path=str(SHOTS / "phone-dark.png"), full_page=True)
-        check("phone: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        # 4. Disk panel opens from a row, closes with Escape
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#disks-body tbody tr")
-        page.locator("#disks-body tbody tr").first.click()
-        check("disk drawer opens", page.is_visible("#disk-drawer"))
-        check("disk drawer shows Serial and PHASE 2 note", "EX-0001" in page.inner_text("#disk-drawer") and "PHASE 2" in page.inner_text("#disk-drawer"))
-        page.screenshot(path=str(SHOTS / "disk-detail-dark.png"))
-        page.keyboard.press("Escape")
-        check("disk drawer closes with Escape", not page.is_visible("#disk-drawer"))
-        check("missing disk values say not reported", "not reported" in page.inner_text("#disks-body"))
-        ctx.close()
-
-        # 5. Confirm dialog and VM action
-        actions = []
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page, actions=actions)
-        page.goto(metrics_url)
-        page.wait_for_selector("#vms-body .card")
-        page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
-        check("reboot asks for confirmation", page.is_visible("#confirm-modal") and "vm_example_b" in page.inner_text("#confirm-title"))
-        page.keyboard.press("Escape")
-        check("Escape cancels confirmation without sending", not page.is_visible("#confirm-modal") and not actions)
-        page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
-        page.click("#confirm-ok")
-        page.wait_for_timeout(300)
-        check("confirmed reboot sends one POST to the VM path", any(a[0] == "POST" and a[1].endswith("/api/vms/110/reboot") for a in actions), str(actions))
-        ctx.close()
-
-        # 6. Logs viewer: pause, line count, and the export menu
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#ct-body tbody tr")
-        page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
-        page.wait_for_selector("text=model loaded")
-        check("logs show text", "model loaded" in page.inner_text("#logs-output"))
-        page.click("#logs-pause")
-        check("logs pause button toggles to Resume", page.inner_text("#logs-pause") == "Resume")
-        page.select_option("#logs-tail", "50")
-        page.screenshot(path=str(SHOTS / "logs-dark.png"))
-
-        # 6a. Export menu: keyboard, Escape closes only the menu, and each item works
-        export = page.locator("#logs-export")
-        menu = page.locator("#logs-export-menu")
-        check("export: the button says it opens a menu", export.get_attribute("aria-haspopup") == "menu" and export.get_attribute("aria-expanded") == "false")
-        export.focus()
-        page.keyboard.press("ArrowDown")
-        check("export: ArrowDown opens the menu on the first item", menu.is_visible() and page.evaluate("document.activeElement.dataset.export") == "log")
-        check("export: the button says the menu is open", export.get_attribute("aria-expanded") == "true")
-        page.keyboard.press("ArrowDown")
-        check("export: ArrowDown moves to the next item", page.evaluate("document.activeElement.dataset.export") == "txt")
-        page.keyboard.press("Escape")
-        check("export: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal") and page.evaluate("document.activeElement.id") == "logs-export")
-        page.keyboard.press("Enter")
-        check("export: Enter opens the menu again", menu.is_visible())
-        page.keyboard.press("Escape")
-        unsafe = page.evaluate("safeFilePart('../My App: logs/..\\\\n<script>')")
-        check("export: file names keep only safe characters", re.fullmatch(r"[a-z0-9][a-z0-9._-]*", unsafe) is not None and ".." not in unsafe and "/" not in unsafe and "\\\\" not in unsafe, unsafe)
-        check("export: an empty name still gives a usable one", page.evaluate("safeFilePart('')") == "container")
-
-        shown = page.evaluate("document.getElementById('logs-output').textContent")
-        for ext, label in (("log", "Download as .log"), ("txt", "Download as .txt")):
-            export.click()
-            with page.expect_download() as info:
-                page.get_by_role("menuitem", name=label).click()
-            dl = info.value
-            name = dl.suggested_filename
-            text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
-            check(f"export: {ext} file name is safe and dated", re.fullmatch(r"logs-app_example_d-\d{4}-\d{2}-\d{2}-\d{4}\." + ext, name) is not None, name)
-            check(f"export: {ext} file holds exactly what is on screen", text == shown)
-            check(f"export: {ext} says it saved", f"Saved {name}" in page.inner_text("#toast"))
-
-        export.click()
-        page.get_by_role("menuitem", name="Copy to clipboard").click()
-        page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
-        check("export: Copy says the logs were copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
-        check("export: no console errors", not errors, "; ".join(errors)[:200])
-        export.click()
-        page.evaluate("document.activeElement && document.activeElement.blur()")
-        page.keyboard.press("Escape")
-        check("export: Esc with focus outside the menu closes only the menu", not page.is_visible("#logs-export-menu") and page.is_visible("#logs-modal"))
-        page.click("#logs-close")
-        check("logs close", not page.is_visible("#logs-modal"))
-        ctx.close()
-
-        # 6b. Over plain http the clipboard API is not offered, so Copy uses the selection fallback
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url.replace("127.0.0.1", "dashboard.test"))
-        page.wait_for_selector("#ct-body tbody tr")
-        page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
-        page.wait_for_selector("text=model loaded")
-        check("export over plain http: the page is not a secure page", page.evaluate("!window.isSecureContext"))
-        page.click("#logs-export")
-        page.get_by_role("menuitem", name="Copy to clipboard").click()
-        page.wait_for_function("document.querySelector('#toast') && document.querySelector('#toast').textContent.includes('Logs copied')", timeout=5000)
-        check("export over plain http: Copy falls back and says copied", "Logs copied" in page.inner_text("#toast"), page.inner_text("#toast"))
-        ctx.close()
-
-        # 6c. The export menu fits a phone
-        ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#ct-body tbody tr")
-        page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
-        page.wait_for_selector("text=model loaded")
-        page.tap("#logs-export")
-        menu = page.locator("#logs-export-menu")
-        box = menu.bounding_box()
-        check("export: the menu fits a phone", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, str(box))
-        page.keyboard.press("Escape")
-        check("export on a phone: Escape closes the menu and keeps the pop-up", not menu.is_visible() and page.is_visible("#logs-modal"))
-        ctx.close()
-
-        # 8. Over-time charts: one pop-up from a host card or a VM row
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
-        page.locator(".card.kpi.clickable", has_text="Host CPU").click()
-        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
-        check("history: host card opens one pop-up with four charts", page.locator("#history-body .hchart").count() == 4, str(page.locator("#history-body .hchart").count()))
-        check("history: title and 1 h range shown", page.inner_text("#history-title") == "Host history" and page.get_attribute("#history-range [data-range=hour]", "aria-pressed") == "true")
-        check("history: a gap draws a break, not a zero", page.locator("#history-body polyline").count() >= 4)
-        page.click("#history-range [data-range=day]")
-        page.wait_for_function("document.querySelector('#history-range [data-range=day]').getAttribute('aria-pressed') === 'true'")
-        check("history: 24 h range is chosen", page.get_attribute("#history-range [data-range=day]", "aria-pressed") == "true")
-        check("history: stats line names current, average and peak", all(w in page.inner_text("#history-body .hstats") for w in ["average", "peak"]))
-        check("history: pop-up says it refreshes live, in UTC", "live every 5 s" in page.inner_text("#history-sub") and "UTC" in page.inner_text("#history-sub"))
-        with page.expect_download() as info:
-            page.click("#history-csv")
-        dl = info.value
-        name = dl.suggested_filename
-        text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
-        check("history CSV: safe dated file name", re.fullmatch(r"history-pve-node-day-\d{12}\.csv", name) is not None, name)
-        check("history CSV: units and time zone in the header", '"Time zone","UTC (times are ISO 8601)"' in text and '"CPU (%)"' in text and '"Network (MB/s)"' in text)
-        check("history CSV: times in ISO UTC", re.search(r'(?m)^"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z"', text) is not None)
-        check("history CSV: a gap is an empty cell", re.search(r'(?m)^"[^"]+",.*"",""\r?$', text) is not None)
-        check("history CSV: formulas are neutralised", page.evaluate("csvCell('=1+1')") == '"\'=1+1"' and page.evaluate("csvCell('@x')") == '"\'@x"')
-        page.click("#history-pause")
-        check("history: Pause stops live refresh and says so", page.inner_text("#history-pause") == "Resume" and "paused" in page.inner_text("#history-sub"))
-        page.click("#history-pause")
-        page.keyboard.press("Escape")
-        check("history: Esc closes the pop-up", page.is_hidden("#history-modal"))
-        check("history: focus returns to the host card", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "Host CPU: open history")
-        check("history: no console errors on the desktop path", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_c")
-        page.locator("#vms-body .card", has_text="vm_example_a").locator("button", has_text="Start").click()
-        page.wait_for_timeout(400)
-        check("history: a button inside a VM row keeps its own job", page.is_hidden("#history-modal"))
-        if page.is_visible("#confirm-modal"):
-            page.keyboard.press("Escape")
-        page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
-        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
-        check("history: a click on a VM row opens its history", page.inner_text("#history-title") == "History: vm_example_c")
-        page.keyboard.press("Escape")
-        page.locator("#vms-body .card", has_text="vm_example_c").focus()
-        page.keyboard.press("Enter")
-        page.wait_for_selector("#history-modal:not([hidden])")
-        check("history: Enter on a focused VM row opens it", not page.is_hidden("#history-modal"))
-        page.keyboard.press("Escape")
-        page.locator("#vms-body .card", has_text="vm_example_a").click(position={"x": 6, "y": 6})
-        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
-        check("history: a stopped VM says so and shows no data, not zero", "is stopped" in page.inner_text("#history-body") and page.locator("#history-body .hgap").count() == 4)
-        page.keyboard.press("Escape")
-        check("history: no console errors on the VM path", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_c")
-        page.locator(".card.kpi.clickable", has_text="Host CPU").tap()
-        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
-        first = page.locator("#history-body .hchart").nth(0).bounding_box()
-        second = page.locator("#history-body .hchart").nth(1).bounding_box()
-        check("history phone: charts stack in one column", second["y"] > first["y"] and abs(second["x"] - first["x"]) < 2)
-        sheet = page.locator("#history-modal .modal").bounding_box()
-        check("history phone: pop-up is a bottom sheet inside the screen", sheet["x"] >= 0 and sheet["x"] + sheet["width"] <= 391 and sheet["y"] + sheet["height"] <= 845)
-        check("history phone: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-        page.screenshot(path=str(SHOTS / "history-phone-dark.png"))
-        check("history phone: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        ctx, page, errors = new_page(browser, 1280, 900, theme="light")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_c")
-        page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
-        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
-        page.screenshot(path=str(SHOTS / "history-light.png"))
-        check("history light: pop-up opens", not page.is_hidden("#history-modal"))
-        ctx.close()
-
-        # 7. Filter narrows VMs and containers
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#vms-body .card")
-        page.fill("#filter", "app_example_d")
-        check("filter hides non-matching containers", page.locator("#ct-body tbody tr").count() == 1)
-        check("filter hides non-matching VMs", "No matching VMs" in page.inner_text("#vms-body"))
-        ctx.close()
-
-        # 8. Hostile names and text are shown as text, never run
-        evil = "<img src=x onerror=\"window.__xss=1\"><b>boom</b>"
-        hostile = json.loads(json.dumps(S.HOSTS))
-        hostile["hosts"][0]["containers"][0]["name"] = evil
-        hostile["hosts"][0]["containers"][0]["ports"] = [{"host_port": 1, "container_port": 1, "protocol": "tcp"}]
-        hostile["hosts"][1] = {"host": "container-host-b", "host_ip": "192.0.2.11", "ok": False, "error": evil, "containers": []}
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page, overrides={"/api/containers": hostile})
-        page.goto(metrics_url)
-        page.wait_for_selector("text=<img src=x", timeout=5000)
-        check("hostile name shown as literal text", "<b>boom</b>" in page.inner_text("#ct-body"))
-        check("hostile name does not run script", page.evaluate("window.__xss === undefined"))
-        check("hostile host error shown as text", "<b>boom</b>" in page.inner_text("#ct-notice") or "<b>boom</b>" in page.inner_text("#ct-body"))
-        ctx.close()
-
-        # 9. One section failing keeps the others and marks old data
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page, overrides={"/api/disks": (403, "Proxmox refused access (HTTP 403). The token needs Sys.Audit on the node.")})
-        page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
-        check("disk error shows its own notice naming Sys.Audit", "Sys.Audit" in page.inner_text("#disks-notice"))
-        check("VMs still load when disks fail", page.locator("#vms-body .card").count() == 4)
-        ctx.close()
-
-        # 11. Sections collapse and the choice is remembered
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#vms-body .card")
-        page.locator("#vms .collapse-btn").click()
-        check("section collapses on Hide", not page.is_visible("#vms-body"))
-        page.reload()
-        page.wait_for_selector("#vms .collapse-btn")
-        check("collapsed section stays collapsed after reload", not page.is_visible("#vms-body"))
-        page.locator("#vms .collapse-btn").click()
-        check("section expands again on Show", page.is_visible("#vms-body"))
-        check("collapse section: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        # 10. Storage empty message names the permission
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page, overrides={"/api/storage": {"items": [], "message": "No storage is visible to this token. The token needs Datastore.Audit on /storage."}})
-        page.goto(metrics_url)
-        page.wait_for_selector("text=Datastore.Audit")
-        check("empty storage names Datastore.Audit", "Datastore.Audit" in page.inner_text("#storage-body"))
-        ctx.close()
-
-        # 12. Unknown disk health is not shown as healthy; PASSED still is
-        unknown = json.loads(json.dumps(S.DISKS))
-        unknown[0]["health"] = "UNKNOWN"
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page, overrides={"/api/disks": {"items": unknown}})
-        page.goto(metrics_url)
-        page.wait_for_selector("#disks-body tbody tr")
-        unknown_cls = page.locator("#disks-body .badge", has_text="UNKNOWN").get_attribute("class") or ""
-        passed_cls = page.locator("#disks-body .badge", has_text="PASSED").first.get_attribute("class") or ""
-        check("UNKNOWN disk health has no green badge", "running" not in unknown_cls.split(), unknown_cls)
-        check("PASSED disk health still shows green", "running" in passed_cls.split(), passed_cls)
-        check("unknown health: no console errors", not errors, "; ".join(errors)[:200])
-        ctx.close()
-
-        # 13. Whole /api/containers failure keeps rows, marks them old, and says so
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-        install_routes(page)
-        page.goto(metrics_url)
-        page.wait_for_selector("#ct-body tbody tr")
-        install_routes(page, overrides={"/api/containers": (500, "container query failed")})
-        page.evaluate("refreshAll()")
-        page.wait_for_selector("#ct-notice .notice")
-        check("containers failure keeps the old rows", page.locator("#ct-body tbody tr").count() == 4)
-        check("containers failure marks rows old", page.locator("#ct-body tbody tr.old").count() == 4)
-        check("containers failure says data is from an earlier time", "Showing data from" in page.inner_text("#ct-notice") and "No data yet" not in page.inner_text("#ct-notice"))
-        check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
-        ctx.close()
-
-        backup_checks(browser, metrics_url)
-        certificate_checks(browser, metrics_url)
-        bookmarks_checks(browser, url)
-        compact_checks(browser, url)
-        smarthome_checks(browser, url)
-        settings_checks(browser, url)
-        signin_checks(browser, url)
-        family_checks(browser, url)
+        groups = {
+            "overview": lambda: overview_checks(browser, url),
+            "backups": lambda: backup_checks(browser, metrics_url),
+            "certificates": lambda: certificate_checks(browser, metrics_url),
+            "ages": lambda: section_age_checks(browser, metrics_url),
+            "dropdowns": lambda: select_checks(browser),
+            "bookmarks": lambda: bookmarks_checks(browser, url),
+            "compact": lambda: compact_checks(browser, url),
+            "smarthome": lambda: smarthome_checks(browser, url),
+            "settings": lambda: settings_checks(browser, url),
+            "signin": lambda: signin_checks(browser, url),
+            "family": lambda: family_checks(browser, url),
+        }
+        unknown = set(sys.argv[1:]) - groups.keys()
+        if unknown:
+            sys.exit(f"No such checks: {', '.join(sorted(unknown))}. There are: {', '.join(groups)}")
+        for name in sys.argv[1:] or groups:
+            groups[name]()
         browser.close()
     srv.shutdown()
     failed = [r for r in results if not r[1]]
