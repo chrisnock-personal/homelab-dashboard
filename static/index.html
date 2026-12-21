@@ -1070,7 +1070,7 @@ function containerRow(c) {
     h("td", { "data-label": "Name", class: "name-cell" }, h("b", {}, c.name), c._old ? h("span", { class: "old-badge" }, "old") : null, h("div", { class: "cell-sub" }, c.image || "")),
     h("td", { "data-label": "Runs on" }, h("div", {}, c.host), h("div", { class: "cell-sub" }, c.host_ip || "")),
     h("td", { "data-label": "State" }, badgeFor(c.status)),
-    h("td", { "data-label": "CPU" }, `${c.cpu ?? 0}%`),
+    h("td", { "data-label": "CPU", title: c.cpu == null ? "Not measured yet" : "Use now. 100% is one processor core" }, c.cpu == null ? "–" : `${c.cpu}%`),
     h("td", { "data-label": "Memory" }, c.mem_usage ? `${c.mem_usage} (${c.mem_pct || 0}%)` : `${c.mem_pct || 0}%`),
     h("td", { "data-label": "Open" }, portText),
     h("td", { "data-label": "Actions", class: "actions-cell" },

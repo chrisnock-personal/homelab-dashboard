@@ -1123,6 +1123,8 @@ def main():
         gap = memory_gap(page, "vm_example_b")
         check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
         check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
+        cpu = page.locator("#ct-body td[data-label=CPU]").all_inner_texts()
+        check("dark: container CPU shows a dash until it is measured", sorted(cpu) == ["0%", "3.2%", "3.5%", "–"], str(cpu))
         link = page.locator("a[href^='http://192.0.2.10:11434']").first
         check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")
         page.screenshot(path=str(SHOTS / "overview-dark.png"), full_page=True)

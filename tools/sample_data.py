@@ -57,7 +57,7 @@ HOSTS = {"hosts": [
         {"host": "container-host-a", "host_ip": "192.0.2.10", "id": "1111222233334444", "name": "app_example_c", "image": "localhost/app_example_c", "status": "running", "ports": [{"host_port": 8081, "container_port": 8081, "protocol": "tcp"}], "cpu": 3.5, "mem_pct": 1.2, "mem_usage": "93MB / 8GB"},
     ]},
     {"host": "container-host-b", "host_ip": "192.0.2.11", "ok": True, "error": None, "containers": [
-        {"host": "container-host-b", "host_ip": "192.0.2.11", "id": "9999888877776666", "name": "app_example_a", "image": "ghcr.io/example/app_example_a", "status": "running", "ports": [], "cpu": 0.7, "mem_pct": 4.0, "mem_usage": "1.3GB / 8GB"},
+        {"host": "container-host-b", "host_ip": "192.0.2.11", "id": "9999888877776666", "name": "app_example_a", "image": "ghcr.io/example/app_example_a", "status": "running", "ports": [], "cpu": None, "mem_pct": 4.0, "mem_usage": "1.3GB / 8GB"},
         {"host": "container-host-b", "host_ip": "192.0.2.11", "id": "5555444433332222", "name": "app_example_b", "image": "ghcr.io/example/music", "status": "exited", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 8GB"},
     ]},
 ], "generated_at": "2026-12-20T09:30:00+00:00"}

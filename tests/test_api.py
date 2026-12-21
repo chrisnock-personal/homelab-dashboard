@@ -140,7 +140,7 @@ def test_containers_normal_two_hosts(client_factory):
     a = next(h for h in hosts if h["host"] == "container-host-a")
     assert a["ok"] is True and a["host_ip"] == "192.0.2.10"
     app_example_d = next(c for c in a["containers"] if c["name"] == "app_example_d")
-    assert app_example_d["cpu"] == 3.2 and app_example_d["mem_usage"] == "9MB / 8GB"
+    assert app_example_d["cpu"] is None and app_example_d["mem_usage"] == "9MB / 8GB"
     assert app_example_d["ports"] == [{"host_port": 11434, "container_port": 11434, "protocol": "tcp"}]
     stopped = next(c for c in a["containers"] if c["name"] == "app_example_c")
     assert stopped["status"] == "exited"  # stopped containers stay visible
