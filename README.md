@@ -128,7 +128,8 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_NODE` | Node name, for example `pve-node` |
 | `PVE_TOKEN_ID` | API token id, for example `dashboard@pve!readonly-and-vm-ops` |
 | `PVE_TOKEN_SECRET` | API token secret |
-| `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only for a self-signed certificate you cannot fix. |
+| `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only if `PVE_CA_FILE` is not possible. |
+| `PVE_CA_FILE` | Optional. A PEM file with the CA certificate that signed Proxmox's certificate (see **Certificates** below). |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
@@ -136,6 +137,18 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
 
 The container hosts must accept key-based SSH from the server (`BatchMode`, no password prompt).
+
+### Certificates
+A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.
+
+1. Copy `/etc/pve/pve-root-ca.pem` from the Proxmox host to the dashboard server, for example to `/opt/homelab-dashboard/pve-root-ca.pem`. It is a public certificate, not a key.
+2. In `.env`, set `PVE_CA_FILE=/opt/homelab-dashboard/pve-root-ca.pem` and `PVE_VERIFY_SSL=true`.
+3. Make sure `PVE_HOST` uses the node's name or address that is on its certificate, then restart the dashboard.
+
+Home Assistant over `https://` needs a certificate from a public authority, such as Let's Encrypt, and `HA_URL` must use the name on it. For a private CA, set `SSL_CERT_FILE` in `.env` to a PEM file that holds it (this works with the systemd unit, and replaces the built-in list of public authorities).
+
+### When something cannot be read
+Each error says the likely cause and one fix, for Proxmox, each container host and Home Assistant on its own: name not found, connection refused, no answer in time, certificate not trusted or expired, token refused, permission missing, or an unexpected reply. "This page can't reach the dashboard server" is a different fault: the browser cannot reach the dashboard itself. The fuller reason is in the server log (`journalctl -u homelab-dashboard`), without tokens.
 
 ## Permissions (least privilege)
 Give the API token only what each panel needs.
@@ -149,7 +162,7 @@ Give the API token only what each panel needs.
 Wear and health are shown only where Proxmox returns them. Wear is shown as Proxmox reports it; check its meaning on your hardware. Serial numbers are shown in the disk panel.
 
 ## Deploy
-1. Copy `app.py`, `bookmarks.py`, `smarthome.py`, `static/`, `tools/`, `requirements.txt`, the `.env` and, if you use them, your `bookmarks.json`, `icons/` and `smarthome.json` to `/opt/homelab-dashboard/`. Upgrades do not touch `bookmarks.json`, `icons/` or `smarthome.json`.
+1. Copy every `.py` file next to `app.py`, `static/`, `tools/`, `requirements.txt`, the `.env` and, if you use them, your `bookmarks.json`, `icons/` and `smarthome.json` to `/opt/homelab-dashboard/`. Upgrades do not touch `bookmarks.json`, `icons/` or `smarthome.json`.
 2. Create the venv there: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 3. Install the unit: `cp homelab-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-dashboard`.
 4. The service listens on `127.0.0.1:8000`, so other machines cannot reach it directly. Put a reverse proxy on the same machine in front of it. For example, in an nginx `server` block:
@@ -188,7 +201,9 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading without a reverse proxy:** the unit used to listen on every network address (`0.0.0.0`). With the new unit, `http://<server>:8000/` stops answering from other machines. Set up a proxy first, or change `--host` in your copy of the unit if you accept the risk.
 
-**Upgrading from an earlier version:** `PVE_VERIFY_SSL` now defaults to `true` (the old default was `false`). Before you restart, check your `.env`. If Proxmox uses a self-signed certificate and you have not fixed that, set `PVE_VERIFY_SSL=false` explicitly, or the dashboard will lose its Proxmox connection.
+**Upgrading from an earlier version:** `PVE_VERIFY_SSL` now defaults to `true` (the old default was `false`). Before you restart, check your `.env`. If Proxmox uses a self-signed certificate and you have not fixed that, set `PVE_CA_FILE` (see **Certificates**) or, if that is not possible, `PVE_VERIFY_SSL=false`, or the dashboard will lose its Proxmox connection.
+
+**Upgrading from a version without `causes.py`:** copy the new `causes.py` as well, or the dashboard will not start.
 
 **Upgrading from the version without Settings:** copy the new `bookmarks.py` and `tools/` as well, keep your `bookmarks.json` and `icons/` unchanged, and restart. Old files without `icon`, `icon_dark`, `backing` or `check` still load. If you reach the dashboard by a name rather than an IP address, add that name to `ALLOWED_HOSTS` in `.env` before you restart, or it will refuse the request. The first save makes `bookmarks.previous.json`, a copy you can go back to from Settings.
 

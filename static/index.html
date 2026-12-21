@@ -533,10 +533,16 @@ function staleTag(entry) { return entry && entry.error && entry.data ? h("span",
 /* ---------- network ---------- */
 function detailOf(body, status) {
   const d = body && body.detail;
-  return typeof d === "string" ? d : `HTTP ${status}`;
+  if (typeof d === "string") return d;
+  // No reply of ours at all: a web server in front answered because the dashboard behind it did not.
+  if (!body && [502, 503, 504].includes(status)) return `The dashboard server is not answering (HTTP ${status}). Check on the server that the homelab-dashboard service is running`;
+  return `HTTP ${status}`;
 }
+const NO_SERVER = "This page can't reach the dashboard server. Check that the server is on, and that this device is on the same network";
 async function getJson(url, opts = {}) {
-  const res = await fetch(url, { cache: "no-store", ...opts });
+  let res;
+  try { res = await fetch(url, { cache: "no-store", ...opts }); }
+  catch (_) { throw new Error(NO_SERVER); }
   let body = null;
   try { body = await res.json(); } catch (_) { body = null; }
   if (!res.ok) throw Object.assign(new Error(detailOf(body, res.status)), { status: res.status, fromApp: !!body });
@@ -623,7 +629,7 @@ function attentionItems() {
     if (d.health && /fail|bad|critical/i.test(d.health)) items.push(`disk ${d.device || "unknown"} health ${d.health}`);
   }
   for (const [name, r] of Object.entries(store.hosts)) {
-    if (!r.ok) items.push(`container host ${name} not answering`);
+    if (!r.ok) items.push(`container host ${name} could not be read`);
   }
   for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"]]) {
     if (store[key] && store[key].error) items.push(`${label} not refreshing`);
@@ -948,7 +954,7 @@ function renderContainers() {
   const hostNames = Object.keys(store.hosts);
   const hostBanners = hostNames.filter(n => !store.hosts[n].ok).map(n => {
     const r = store.hosts[n];
-    return h("div", { class: "notice warn", role: "alert" }, h("b", {}, `${n} not answering. `), `${r.error}. ${r.at ? `Showing containers from ${fmtTime(r.at)} (old).` : "No data yet."}`);
+    return h("div", { class: "notice warn", role: "alert" }, h("b", {}, `${n} could not be read. `), `${r.error}. ${r.at ? `Showing containers from ${fmtTime(r.at)} (old).` : "No data yet."}`);
   });
   if (!entry || (!entry.data && !entry.error)) { clear($("ct-body"), h("div", { class: "empty" }, "Loading containers…")); $("ct-sub").textContent = ""; return; }
   const listFailed = !!entry.error;
@@ -2004,7 +2010,7 @@ async function loadSmartHome(force = false) {
   } catch (err) {
     // Keep the tab if it was there; the page says why nothing works.
     smartHome = smartHome && smartHome.configured
-      ? { configured: true, home: null, error: { kind: "unreachable", message: err.message } }
+      ? { configured: true, home: null, error: { kind: "server", message: err.message } }
       : { configured: false };
     renderSmartHome();
   }
@@ -2206,7 +2212,11 @@ function renderSmartHome() {
   }
   if (smartHome.error) {
     const err = smartHome.error;
-    const lead = err.kind === "config" ? "The smart home file has a mistake. " : err.kind === "settings" ? "There is a mistake in the settings. " : err.kind === "refused" ? "Home Assistant refused the token. " : "Home Assistant cannot be reached. ";
+    const lead = {
+      config: "The smart home file has a mistake. ", settings: "There is a mistake in the settings. ",
+      refused: "Home Assistant refused the token. ", forbidden: "Home Assistant refused access. ",
+      reply: "Home Assistant gave an unexpected reply. ", server: "The smart home could not be refreshed. ",
+    }[err.kind] || "Home Assistant cannot be reached. ";
     clear(view, h("div", { class: "notice err", role: "alert" }, h("b", {}, lead), err.message,
       h("div", { class: "sm" }, "Controls are off until this is fixed. The other tabs are not affected.")));
     return;

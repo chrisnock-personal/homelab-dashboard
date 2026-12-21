@@ -192,7 +192,7 @@ def test_proxmox_down_is_502_and_does_not_leak(client_factory):
     client = client_factory(transport=query_transport({}))
     r = client.get("/api/history/host")
     assert r.status_code == 502
-    assert "pve" not in r.text.lower()
+    assert "pve-node" not in r.text and "example.com" not in r.text
 
 
 def test_history_needs_no_write_and_leaves_vms_alone(client_factory):

@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import ssl
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -45,6 +46,7 @@ from bookmarks import (
     parse_json,
     status_key,
 )
+import causes
 import history
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -86,11 +88,11 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 GIB = 1024**3
 MB = 1024**2
 
-HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)."
+HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)"
 HINT_DATASTORE = (
-    "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README."
+    "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README"
 )
-HINT_VM = "The token needs VM power permissions (for example VM.PowerMgmt on the VM)."
+HINT_VM = "The token needs VM power permissions (for example VM.PowerMgmt on the VM)"
 VM_MEM_CMD = "cat /proc/meminfo"
 VM_MEM_TIMEOUT = 5.0  # seconds, per VM, for the memory read over SSH
 VM_MEM_MAX_AGE = 3600  # seconds; an older saved reading is dropped, not shown
@@ -104,6 +106,7 @@ class Settings:
     pve_token_id: str = ""
     pve_token_secret: str = ""
     pve_verify_ssl: bool = True
+    pve_ca_file: str = ""
     podman_hosts: dict[str, str] = field(default_factory=dict)
     vm_memory_hosts: dict[int, str] = field(default_factory=dict)
     allowed_hosts: frozenset[str] = frozenset()
@@ -211,6 +214,7 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         pve_token_id=env.get("PVE_TOKEN_ID", "").strip(),
         pve_token_secret=env.get("PVE_TOKEN_SECRET", "").strip(),
         pve_verify_ssl=env.get("PVE_VERIFY_SSL", "true").strip().lower() in ("1", "true", "yes", "on"),
+        pve_ca_file=env.get("PVE_CA_FILE", "").strip(),
         podman_hosts=podman_hosts,
         vm_memory_hosts=parse_vm_memory_hosts(env.get("VM_MEMORY_HOSTS", ""), podman_hosts),
         allowed_hosts=frozenset(
@@ -251,18 +255,22 @@ def _first_line(text: Optional[str]) -> str:
 
 
 def _run_ssh(target: str, command: str, timeout: float, merge_stderr: bool = False) -> str:
-    """Run one command on a remote host. Errors are reduced to one short line."""
+    """Run one command on a remote host. The error says the cause and the fix; the log has the full output."""
     kwargs: dict[str, Any] = {"text": True, "timeout": timeout}
     kwargs["stderr"] = subprocess.STDOUT if merge_stderr else subprocess.PIPE
     try:
         return subprocess.check_output(["ssh", *SSH_OPTS, target, command], **kwargs)
     except subprocess.TimeoutExpired:
-        raise SshError(f"no answer within {int(timeout)} s", timed_out=True)
+        log.warning("SSH to %s: no answer within %s s", target, int(timeout))
+        raise SshError(causes.SLOW_HOST.text, timed_out=True)
     except subprocess.CalledProcessError as exc:
-        detail = _first_line(exc.output if merge_stderr else exc.stderr)
-        raise SshError(detail or f"exit code {exc.returncode}")
+        text = exc.output if merge_stderr else exc.stderr
+        log.warning("SSH to %s ended with code %s: %s", target, exc.returncode, causes.ssh_detail(text))
+        cause = causes.ssh_cause(exc.returncode, text)
+        own_words = _first_line(text).rstrip(".") or f"exit code {exc.returncode}"
+        raise SshError(cause.text or f"The host reported a problem: {own_words}", timed_out=cause.code == "timeout")
     except OSError:
-        raise SshError("the ssh client is not available on this server")
+        raise SshError(causes.NO_SSH_CLIENT.text)
 
 
 def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
@@ -353,7 +361,7 @@ def parse_podman_output(out: str, host_ip: str) -> list[dict[str, Any]]:
 
 
 PODMAN_LIST_CMD = (
-    "podman ps -a --format json; "
+    "podman ps -a --format json || exit; "  # without this a host with no Podman looks healthy and empty
     "echo '---STATS---'; "
     "podman stats --no-stream --format json 2>/dev/null || echo '[]'"
 )
@@ -369,10 +377,10 @@ def query_container_host(name: str, target: str, run_ssh: Callable[..., str]) ->
     except SshError as exc:
         result["error"] = str(exc)
     except ValueError:
-        result["error"] = "unexpected output from podman"
+        result["error"] = causes.BAD_PODMAN_OUTPUT.text
     except Exception:  # never let one host break the page
         log.exception("Unexpected error while querying container host %s", name)
-        result["error"] = "unexpected error (see the server log)"
+        result["error"] = causes.UNKNOWN.text
     return result
 
 
@@ -544,6 +552,19 @@ def create_app(
         response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict", path="/")
         return response
 
+    def pve_verify() -> Any:
+        """Read on every call, so a corrected certificate file needs no restart."""
+        if not settings.pve_verify_ssl or not settings.pve_ca_file:
+            return settings.pve_verify_ssl
+        try:
+            context = ssl.create_default_context(cafile=settings.pve_ca_file)
+        except (OSError, ValueError) as exc:
+            log.warning("PVE_CA_FILE could not be used (%s)", causes.describe(exc))
+            raise HTTPException(status_code=503, detail="The file in PVE_CA_FILE could not be read as a certificate. Check that it exists, that the dashboard's user can read it, and that it is a PEM file")
+        # Proxmox's own CA has no key usage field, which newer Python versions refuse in strict mode.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        return context
+
     def pve_call(method: str, path: str, hint: str) -> Any:
         if not settings.pve_configured:
             raise HTTPException(status_code=503, detail="Proxmox is not configured (see .env.example)")
@@ -553,24 +574,33 @@ def create_app(
             with httpx.Client(
                 base_url=settings.pve_host,
                 headers=headers,
-                verify=settings.pve_verify_ssl,
+                verify=pve_verify(),
                 timeout=10.0,
                 transport=pve_transport,
             ) as client:
                 r = client.request(method, f"/api2/json{path.replace('{node}', node_path)}")
-        except httpx.TimeoutException:
-            raise HTTPException(status_code=504, detail="Proxmox did not answer in time")
-        except httpx.HTTPError:
-            log.warning("Proxmox request failed (%s %s)", method, path)
-            raise HTTPException(status_code=502, detail="Proxmox is unreachable")
-        if r.status_code in (401, 403):
-            raise HTTPException(status_code=403, detail=f"Proxmox refused access (HTTP {r.status_code}). {hint}")
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
+            log.warning("Proxmox request failed (%s %s): %s", method, path, causes.describe(exc))
+            cause = causes.http_cause(exc, causes.PROXMOX)
+            detail = cause.text
+            if method == "POST" and isinstance(exc, httpx.ReadTimeout):
+                detail = "Proxmox did not answer in time. The action may still have gone through, so check the VM before you try again"
+            raise HTTPException(status_code=504 if cause.code == "timeout" else 502, detail=detail)
+        if r.status_code >= 300:
+            log.warning("Proxmox answered HTTP %s (%s %s)", r.status_code, method, path)
+        if r.status_code == 401:
+            # Sent on as 403: a 401 from this server means that nobody is signed in to the dashboard.
+            raise HTTPException(status_code=403, detail=causes.token_refused(causes.PROXMOX).text)
+        if r.status_code == 403:
+            raise HTTPException(status_code=403, detail=f"Proxmox accepted the token, but it lacks a permission. {hint}")
+        if r.status_code >= 400 and method == "POST":
+            raise HTTPException(status_code=502, detail=f"Proxmox did not carry out the action (HTTP {r.status_code}). Look in the task log in Proxmox for the reason")
         if r.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"Proxmox returned HTTP {r.status_code}")
+            raise HTTPException(status_code=502, detail=f"Proxmox reported a fault (HTTP {r.status_code}). Check that PVE_NODE is the exact node name, then look in the Proxmox log")
         try:
-            return r.json().get("data")
-        except ValueError:
-            raise HTTPException(status_code=502, detail="Proxmox returned an unexpected reply")
+            return r.json()["data"]
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(status_code=502, detail=causes.unexpected_reply(causes.PROXMOX).text)
 
     def target_for(host_name: str) -> str:
         target = settings.podman_hosts.get(host_name)
@@ -729,7 +759,7 @@ def create_app(
             else:
                 host_ip = target.split("@", 1)[1] if "@" in target else target
                 results.append(
-                    {"host": name, "host_ip": host_ip, "ok": False, "error": "no answer in time", "containers": []}
+                    {"host": name, "host_ip": host_ip, "ok": False, "error": causes.SLOW_HOST.text, "containers": []}
                 )
         return {"hosts": results, "generated_at": _now()}
 

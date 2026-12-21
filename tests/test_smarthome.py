@@ -243,7 +243,7 @@ def test_timeout(ha, home_file):
 def test_redirect_is_not_followed(ha, home_file):
     ha.redirect = True
     body = make_client(ha, home_file).get("/api/smarthome").json()
-    assert body["error"]["kind"] == "unreachable"
+    assert body["error"]["kind"] == "reply"
     assert [path for method, path in ha.requests] == ["/api/states"]  # nothing went to the new host
 
 

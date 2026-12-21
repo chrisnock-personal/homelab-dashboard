@@ -186,7 +186,7 @@ def test_slow_host_times_out_while_the_other_answers(monkeypatch, client_factory
     elapsed = time.monotonic() - started
     hosts = {h["host"]: h for h in body["hosts"]}
     assert hosts["container-host-a"]["ok"] is True
-    assert hosts["container-host-b"]["ok"] is False and hosts["container-host-b"]["error"] == "no answer in time"
+    assert hosts["container-host-b"]["ok"] is False and hosts["container-host-b"]["error"].startswith("The host did not answer in time. ")
     assert elapsed < 1.5, "a slow host must not stall the whole response"
 
 
@@ -197,7 +197,7 @@ def test_container_query_error_is_isolated_to_its_host(monkeypatch, client_facto
         return PODMAN_OK
     hosts = {h["host"]: h for h in client_factory(ssh=ssh).get("/api/containers").json()["hosts"]}
     assert hosts["container-host-a"]["ok"] is True
-    assert hosts["container-host-b"]["error"] == "unexpected error (see the server log)"
+    assert hosts["container-host-b"]["error"] == "Something unexpected went wrong. The server log has the details"
 
 
 def test_html_in_names_is_returned_as_plain_data(client_factory):
