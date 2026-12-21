@@ -784,7 +784,7 @@ def create_app(
     @app.get("/api/certificates")
     async def list_certificates():
         """Read-only. Days left on the certificates of Proxmox and the https bookmarks, from the last daily check."""
-        return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days)}
+        return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days), "checked_age": certs.checked_age()}
 
     @app.get("/api/backups")
     def list_backups():

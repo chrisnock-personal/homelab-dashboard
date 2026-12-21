@@ -241,6 +241,14 @@ def test_once_a_day_and_an_hour_after_no_answer(lab):
     assert len(lab.calls) == 3
 
 
+def test_age_is_that_of_the_oldest_check(lab):
+    assert lab.checker.checked_age() is None
+    lab.set()
+    lab.check()
+    lab.now += 7200
+    assert lab.checker.checked_age() == 7200
+
+
 def test_new_and_removed_bookmarks(lab):
     lab.set()
     lab.check()
