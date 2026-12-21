@@ -12,12 +12,13 @@ Screenshots use sample data with placeholder names and 192.0.2.x addresses. Ligh
 The page has three tabs. The plain address opens [Bookmarks](#bookmarks), `/#metrics` opens **Metrics**, described here, and section links such as `/#disks` open Metrics at that section. `/#settings` opens Settings.
 
 - **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
-- **Needs attention** strip: old, missing, failed or unreadable backups, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
+- **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
 - **Host overview**: CPU, memory, system disk, VM and container counts.
 - **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported".
 - **Storage space**: every storage pool the token can audit.
 - **Virtual machines**: start, reboot and shut down, each with a confirm dialog.
 - **Backups**: each VM shows how old its last good backup is, for example "Backed up 14 h ago". It turns amber after 2 days and red after 7 (`BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS`), or red with "No backup found". The dates come from Proxmox's backup tasks and their logs, so one failed VM in a job of several is noticed and shown as "Last try failed". A failed or running backup never counts. If something cannot be read, the line says "Backup state unknown". List VMs you leave out on purpose in `BACKUP_SKIP_VMS`.
+- **Certificates**: for Proxmox and every https bookmark, the days left, and whether the certificate is self-signed or signed by a known authority. Amber under 30 days, red under 7 or expired (`CERT_WARN_DAYS`, `CERT_BAD_DAYS`). Self-signed is normal in a homelab and is not a warning. A self-signed or privately signed certificate that **changed** is pointed out for 14 days, and so is a name or address that is not in the certificate. Read about once a day, again after an hour if a page gave no answer, and at once for a new bookmark. Bookmarks with the online check switched off are left alone.
 - **Containers**: every container on each host, including stopped ones. Published ports are links. Start, restart, stop and logs, with a log viewer (pause, line count, refresh every 3 s).
 - Filter for VMs and containers. The page refreshes every 10 seconds. Sections can be hidden and the choice is remembered.
 
@@ -135,6 +136,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |
 | `BACKUP_SKIP_VMS` | Optional. Comma-separated VM IDs that are not backed up on purpose, for example `101,112`. |
+| `CERT_WARN_DAYS`, `CERT_BAD_DAYS` | Optional. Days left on a certificate at which it turns amber (default 30) and red (default 7). |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
@@ -206,7 +208,7 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading from an earlier version:** `PVE_VERIFY_SSL` now defaults to `true` (the old default was `false`). Before you restart, check your `.env`. If Proxmox uses a self-signed certificate and you have not fixed that, set `PVE_CA_FILE` (see **Certificates**) or, if that is not possible, `PVE_VERIFY_SSL=false`, or the dashboard will lose its Proxmox connection.
 
-**Upgrading from a version without `causes.py` or `backups.py`:** copy the new files as well, or the dashboard will not start.
+**Upgrading from a version without `causes.py`, `backups.py` or `certificates.py`:** copy the new files as well, or the dashboard will not start.
 
 **Upgrading from the version without Settings:** copy the new `bookmarks.py` and `tools/` as well, keep your `bookmarks.json` and `icons/` unchanged, and restart. Old files without `icon`, `icon_dark`, `backing` or `check` still load. If you reach the dashboard by a name rather than an IP address, add that name to `ALLOWED_HOSTS` in `.env` before you restart, or it will refuse the request. The first save makes `bookmarks.previous.json`, a copy you can go back to from Settings.
 
@@ -220,6 +222,8 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 ## Limits and not yet done
 - **A recent backup is not proof that it restores.** Try a restore now and then.
 - Backup age knows only what is in this node's task history. It cannot see that a backup file was deleted later, backups made by another node, or backups older than the history Proxmox keeps. A new VM that reuses an old VM ID is credited with the old VM's backups.
+- An end date says when a certificate runs out, not that the page is genuine. The dashboard reads certificates without trusting them, and "known authority" means one that this server knows, which can differ from your browser.
+- `certificates.json`, next to `bookmarks.json`, remembers the last certificate seen. Without it, a change since the last check is not noticed.
 - PIN sign-in only separates admins from members. There are no passwords and no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
 - The Smart home tab has no PIN gate: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
@@ -228,7 +232,7 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
 - `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.

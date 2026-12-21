@@ -12,3 +12,5 @@ smarthome.json
 people.json
 people.json.bak
 people.json.tmp
+certificates.json
+.certificates.json.*

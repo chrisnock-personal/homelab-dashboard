@@ -82,7 +82,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
 
 .badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
-.backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}
+.backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}.cert,.cert-day{white-space:nowrap}
 .badge.running{background:var(--goodbg);color:var(--good)}
 .badge.bad{background:var(--badbg);color:var(--bad)}
 .badge.warn{background:var(--warnbg);color:var(--warn)}
@@ -355,7 +355,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
   </nav>
   <div class="tools">
     <button type="button" id="person-button" class="person-button">Sign in</button>
@@ -385,6 +385,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Storage space</h2></div><span class="sm" id="storage-sub">How full each Proxmox storage is</span></div>
     <div id="storage-notice"></div>
     <div id="storage-body" class="grid"></div>
+  </section>
+
+  <section class="block" id="certificates" hidden>
+    <div class="head"><div class="head-l"><h2>Certificates</h2></div><span class="sm" id="certs-sub">Read about once a day. An end date does not mean the page can be trusted.</span></div>
+    <div id="certs-notice"></div>
+    <div id="certs-body"></div>
   </section>
 
   <section class="block" id="vms">
@@ -477,7 +483,7 @@ const REFRESH_MS = 10000;
 const LOG_REFRESH_MS = 3000;
 const STATUS_REFRESH_MS = 30000;
 const WARN_PCT = 90;
-const store = { host: null, vms: null, disks: null, storage: null, containers: null, backups: null, hosts: {} };
+const store = { host: null, vms: null, disks: null, storage: null, containers: null, backups: null, certs: null, hosts: {} };
 let refreshing = false, drawerDisk = null, confirmFn = null, confirmOpener = null, logTarget = null, logTimer = null, logsPaused = false, toastTimer = null, lastRefresh = null;
 
 /* ---------- small helpers: build DOM with textContent only ---------- */
@@ -589,7 +595,7 @@ async function refreshAll() {
   setStatus("busy", "Refreshing…");
   await Promise.all([
     load("host", "/api/host"), load("vms", "/api/vms"), load("disks", "/api/disks"),
-    load("storage", "/api/storage"), loadContainers(),
+    load("storage", "/api/storage"), load("certs", "/api/certificates"), loadContainers(),
   ]);
   lastRefresh = Date.now();
   renderAll();
@@ -615,6 +621,7 @@ function renderAll() {
   renderKpis();
   renderDisks();
   renderStorage();
+  renderCerts();
   renderVms();
   renderContainers();
   updateStatus();
@@ -647,10 +654,14 @@ function attentionItems() {
   for (const d of store.disks && store.disks.data && store.disks.data.items || []) {
     if (d.health && /fail|bad|critical/i.test(d.health)) items.push(`disk ${d.device || "unknown"} health ${d.health}`);
   }
+  for (const c of store.certs && !store.certs.error && store.certs.data.items || []) {
+    if (c.state === "warn" || c.state === "bad") items.push(`${c.names[0]} certificate: ${certDays(c).toLowerCase()}`);
+    if (c.changed_at !== null) items.push(`${c.names[0]} certificate changed`);
+  }
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} could not be read`);
   }
-  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"], ["backups", "Backups"]]) {
+  for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"], ["backups", "Backups"], ["certs", "Certificates"]]) {
     if (store[key] && store[key].error) items.push(`${label} not refreshing`);
   }
   return items;
@@ -678,6 +689,44 @@ function backupLine(vm) {
   if (fresh && b.running) notes.push("A backup is running now");
   return [h("div", { class: "stat" }, h("span", {}, "Backup"), h("span", { class: `backup ${cls}` }, words)), notes.map(n => h("div", { class: "sm" }, n))];
 }
+/* ---------- certificates ---------- */
+function certDays(c) {
+  if (c.state === "pending") return "Not checked yet";
+  if (c.state === "unknown") return "Could not read it";
+  if (c.early) return "Not valid yet";
+  if (c.days_left < 0) return "Expired";
+  return c.days_left === 0 ? "Ends within a day" : `${plural(c.days_left, "day")} left`;
+}
+function certNotes(c) {
+  if (c.problem) return [c.problem];
+  if (!c.kind) return [];
+  const notes = [];
+  if (c.kind === "known") notes.push(`Signed by a known authority${c.signer ? `, ${c.signer}` : ""}.`);
+  else if (c.kind === "self") notes.push("Self-signed, so your browser will warn you. That is expected.");
+  else notes.push(`Not signed by an authority this server knows${c.signer ? ` (${c.signer})` : ""}, so your browser will probably warn you.`);
+  if (!c.name_ok) notes.push("The name or address you open is not in the certificate, so your browser will warn you.");
+  return notes;
+}
+function renderCerts() {
+  const entry = store.certs, items = entry && entry.data ? entry.data.items : [];
+  const show = items.length > 0 || !!(entry && entry.error);
+  $("certificates").hidden = $("jump-certs").hidden = !show;
+  if (!show) return;
+  clear($("certs-notice"), errorNotice(entry, "Certificate list"));
+  const old = !!entry.error, day = (sec) => new Date(sec * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  const rows = items.map(c => h("tr", {},
+    h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono" }, c.address))),
+    h("td", { "data-label": "Time left" }, h("span", { class: `cert backup ${old || c.state === "unknown" || c.state === "pending" ? "u" : c.state}` }, certDays(c))),
+    h("td", { "data-label": "Ends" }, c.not_after === null ? h("span", { class: "sm" }, "unknown") : h("span", { class: "cert-day" }, day(c.not_after))),
+    h("td", { "data-label": "Good to know" }, h("div", { class: "cert-notes" },
+      c.changed_at === null ? null : h("b", { class: "backup warn" }, `Changed around ${day(c.changed_at)}. If nobody renewed it, find out why before you sign in there.`),
+      certNotes(c).map(n => h("div", {}, n))))));
+  clear($("certs-body"), items.length ? h("div", { class: "table-wrap" },
+    h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ["Page", "Time left", "Ends", "Good to know"].map(t => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, rows))) : null);
+}
+
 function renderAttention() {
   const items = attentionItems();
   const box = $("attention-block");
