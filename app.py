@@ -51,6 +51,7 @@ import backups
 import certificates
 import causes
 import history
+from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
 from people import (
@@ -380,8 +381,9 @@ def normalize_ports(raw: Any) -> list[dict[str, Any]]:
     return ports
 
 
-def parse_podman_output(out: str, host_ip: str) -> list[dict[str, Any]]:
-    ps_raw, _, stats_raw = out.partition("---STATS---")
+def parse_podman_output(out: str, host_ip: str, source: str, meter: CpuMeter) -> list[dict[str, Any]]:
+    ps_raw, _, rest = out.partition("---STATS---")
+    stats_raw, _, uptime_raw = rest.partition("---UPTIME---")
     items = json.loads(ps_raw.strip() or "[]")
     stats_items = json.loads(stats_raw.strip() or "[]")
     stats_map: dict[str, dict[str, Any]] = {}
@@ -393,40 +395,54 @@ def parse_podman_output(out: str, host_ip: str) -> list[dict[str, Any]]:
         if cname:
             stats_map[cname] = s
     containers = []
+    totals: dict[str, float] = {}
     for c in items:
         names = c.get("Names") or []
         cid = str(c.get("Id") or c.get("ID") or "")[:12]
         cname = names[0] if names else cid
         st = stats_map.get(cid) or stats_map.get(cname) or {}
+        status = c.get("State") or c.get("Status") or "unknown"
+        # The total starts again at 0 when a container does, so the start time is part of the key.
+        key = f"{cid or cname} {c.get('StartedAt') or ''}"
+        total = parse_cpu_time(st.get("cpu_time"))
+        if status == "running" and total is not None:
+            totals[key] = total
         containers.append(
             {
+                "_key": key,
                 "host_ip": host_ip,
                 "id": cid,
                 "name": cname,
                 "image": c.get("Image") or "",
-                "status": c.get("State") or c.get("Status") or "unknown",
+                "status": status,
                 "ports": normalize_ports(c.get("Ports")),
-                "cpu": parse_pct(st.get("cpu_percent") or st.get("CPUPerc") or st.get("CPU")),
+                "cpu": None if status == "running" else 0.0,  # None: not measured yet
                 "mem_pct": parse_pct(st.get("mem_percent") or st.get("MemPerc")),
                 "mem_usage": st.get("mem_usage") or st.get("MemUsage") or "",
             }
         )
+    measured = meter.update(source, parse_uptime(uptime_raw), totals)
+    for container in containers:
+        key = container.pop("_key")
+        if key in measured:
+            container["cpu"] = measured[key]
     return containers
 
 
 PODMAN_LIST_CMD = (
     "podman ps -a --format json || exit; "  # without this a host with no Podman looks healthy and empty
     "echo '---STATS---'; "
-    "podman stats --no-stream --format json 2>/dev/null || echo '[]'"
+    "podman stats --no-stream --format json 2>/dev/null || echo '[]'; "
+    "echo '---UPTIME---'; cat /proc/uptime 2>/dev/null || true"
 )
 
 
-def query_container_host(name: str, target: str, run_ssh: Callable[..., str]) -> dict[str, Any]:
+def query_container_host(name: str, target: str, run_ssh: Callable[..., str], meter: CpuMeter) -> dict[str, Any]:
     host_ip = target.split("@", 1)[1] if "@" in target else target
     result: dict[str, Any] = {"host": name, "host_ip": host_ip, "ok": False, "error": None, "containers": []}
     try:
         out = run_ssh(target, PODMAN_LIST_CMD, HOST_QUERY_TIMEOUT)
-        result["containers"] = [dict(c, host=name) for c in parse_podman_output(out, host_ip)]
+        result["containers"] = [dict(c, host=name) for c in parse_podman_output(out, host_ip, target, meter)]
         result["ok"] = True
     except SshError as exc:
         result["error"] = str(exc)
@@ -762,6 +778,7 @@ def create_app(
 
     backup_reader = backups.BackupReader(lambda path: pve_call("GET", path, HINT_SYS_AUDIT))
     backup_lock = threading.Lock()
+    cpu_meter = CpuMeter()
     backup_cache: dict[str, Any] = {}
 
     @app.get("/api/certificates")
@@ -842,7 +859,7 @@ def create_app(
             return {"hosts": [], "generated_at": _now()}
         executor = ThreadPoolExecutor(max_workers=min(8, len(hosts)))
         futures = {
-            name: executor.submit(query_container_host, name, target, run_ssh) for name, target in hosts.items()
+            name: executor.submit(query_container_host, name, target, run_ssh, cpu_meter) for name, target in hosts.items()
         }
         done, _ = wait(list(futures.values()), timeout=HOST_QUERY_TIMEOUT + 1.0)
         executor.shutdown(wait=False, cancel_futures=True)

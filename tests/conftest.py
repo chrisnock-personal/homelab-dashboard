@@ -93,7 +93,7 @@ PODMAN_OK = json.dumps([
      "State": "running", "Ports": [{"host_port": 11434, "container_port": 11434, "protocol": "tcp"}]},
     {"Id": "1111222233334444", "Names": ["app_example_c"], "Image": "localhost/app_example_c", "State": "exited", "Ports": []},
 ]) + "\n---STATS---\n" + json.dumps([
-    {"id": "abcdef123456", "name": "app_example_d", "cpu_percent": "3.2%", "mem_percent": "0.1%", "mem_usage": "9MB / 8GB"},
+    {"id": "abcdef123456", "name": "app_example_d", "cpu_time": "1m0.5s", "cpu_percent": "3.2%", "mem_percent": "0.1%", "mem_usage": "9MB / 8GB"},
 ])
 
 
