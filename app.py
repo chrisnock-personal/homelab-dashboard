@@ -18,6 +18,7 @@ import os
 import re
 import ssl
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import asynccontextmanager, suppress
@@ -46,6 +47,7 @@ from bookmarks import (
     parse_json,
     status_key,
 )
+import backups
 import causes
 import history
 from chores import ChoreStore, monday_of, parse_day, total_by_person
@@ -85,6 +87,7 @@ NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 HOST_QUERY_TIMEOUT = 8.0  # seconds, per container host, for the whole query
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+BACKUP_CACHE_SECONDS = 60.0  # a finished answer is reused this long; logs already read are kept
 GIB = 1024**3
 MB = 1024**2
 
@@ -109,6 +112,9 @@ class Settings:
     pve_ca_file: str = ""
     podman_hosts: dict[str, str] = field(default_factory=dict)
     vm_memory_hosts: dict[int, str] = field(default_factory=dict)
+    backup_warn_days: float = 2.0
+    backup_bad_days: float = 7.0
+    backup_skip_vms: frozenset[int] = frozenset()
     allowed_hosts: frozenset[str] = frozenset()
     ha_url: str = ""
     ha_token: str = ""
@@ -196,6 +202,27 @@ def parse_meminfo(text: Optional[str]) -> Optional[tuple[float, float]]:
     return used, total
 
 
+def parse_backup_days(warn: str, bad: str) -> tuple[float, float]:
+    """BACKUP_WARN_DAYS and BACKUP_BAD_DAYS. If either makes no sense, both go back to 2 and 7."""
+    try:
+        days = float(warn or 2), float(bad or 7)
+    except ValueError:
+        days = 0.0, 0.0
+    if 0 < days[0] <= days[1] <= 3650:
+        return days
+    log.warning("BACKUP_WARN_DAYS and BACKUP_BAD_DAYS must be days above 0, warning first; using 2 and 7")
+    return 2.0, 7.0
+
+
+def parse_vm_ids(raw: str) -> frozenset[int]:
+    """BACKUP_SKIP_VMS: comma-separated VM IDs."""
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    good = [p for p in parts if VM_MEM_ID_RE.match(p)]
+    if len(good) != len(parts):
+        log.warning("Skipping BACKUP_SKIP_VMS entries that are not VM IDs")
+    return frozenset(int(p) for p in good)
+
+
 def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
     if environ is None:
@@ -208,6 +235,7 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         env = dict(environ)
     node = env.get("PVE_NODE", "pve").strip() or "pve"
     podman_hosts = parse_podman_hosts(env.get("PODMAN_HOSTS", ""))
+    warn_days, bad_days = parse_backup_days(env.get("BACKUP_WARN_DAYS", "").strip(), env.get("BACKUP_BAD_DAYS", "").strip())
     return Settings(
         pve_host=env.get("PVE_HOST", "").strip().rstrip("/"),
         pve_node=node,
@@ -217,6 +245,9 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         pve_ca_file=env.get("PVE_CA_FILE", "").strip(),
         podman_hosts=podman_hosts,
         vm_memory_hosts=parse_vm_memory_hosts(env.get("VM_MEMORY_HOSTS", ""), podman_hosts),
+        backup_warn_days=warn_days,
+        backup_bad_days=bad_days,
+        backup_skip_vms=parse_vm_ids(env.get("BACKUP_SKIP_VMS", "")),
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
@@ -238,6 +269,11 @@ def parse_pct(val: Any) -> float:
         return round(float(str(val).strip().rstrip("%")), 1)
     except ValueError:
         return 0.0
+
+
+def _older(row: dict[str, Any], seconds: float) -> dict[str, Any]:
+    """A kept backup answer, with its ages moved on by the time since it was read."""
+    return {**row, **{k: round(row[k] + seconds) for k in ("age", "failed_age") if row[k] is not None}}
 
 
 def _int_or_none(val: Any) -> Optional[int]:
@@ -694,6 +730,31 @@ def create_app(
                 )
             out_rows.append(row)
         return out_rows
+
+    backup_reader = backups.BackupReader(lambda path: pve_call("GET", path, HINT_SYS_AUDIT))
+    backup_lock = threading.Lock()
+    backup_cache: dict[str, Any] = {}
+
+    @app.get("/api/backups")
+    def list_backups():
+        """Read-only. How old each VM's last good backup is, from Proxmox's backup tasks and their logs."""
+        with backup_lock:  # one reader at a time; the others get its answer
+            if backup_cache and time.monotonic() < backup_cache["until"]:
+                read_for = time.monotonic() - backup_cache["at"]
+                return {"items": [_older(row, read_for) for row in backup_cache["items"]]}
+            data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT) or []
+            try:
+                items = backup_reader.read(
+                    sorted(vm["vmid"] for vm in data), settings.backup_skip_vms,
+                    settings.backup_warn_days, settings.backup_bad_days, time.time(),
+                )
+            except (ValueError, KeyError, TypeError):
+                raise HTTPException(status_code=502, detail=causes.unexpected_reply(causes.PROXMOX).text)
+            # An unfinished answer is asked for again sooner.
+            keep = 15 if any(row["state"] == "unknown" for row in items) else BACKUP_CACHE_SECONDS
+            now = time.monotonic()
+            backup_cache.update(items=items, at=now, until=now + keep)
+            return {"items": items}
 
     @app.get("/api/history/host")
     def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range")):

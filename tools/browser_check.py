@@ -68,7 +68,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/backups": S.BACKUPS, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/session": {"setup_needed": False, "person": None},
@@ -921,6 +921,47 @@ def memory_gap(page, name):
     }""", name)
 
 
+def backup_checks(browser, url):
+    """Issue #18: backup age in words and colour; what cannot be read is never green."""
+    def colour(page, name):
+        line = page.locator("#vms-body .card", has_text=name).locator(".backup")
+        return line.inner_text(), line.evaluate("e => getComputedStyle(e).color")
+
+    for theme in ("dark", "light"):
+        ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
+        rows = [{**b, **extra} for b, extra in zip(S.BACKUPS["items"], (
+            {"state": "bad", "age": 9 * 86400}, {}, {"running": True}, {"state": "none", "age": None, "failed_age": 3000}))]
+        install_routes(page, overrides={"/api/backups": {"items": rows}})
+        page.goto(url)
+        page.wait_for_selector(".backup.ok")
+        looks = {n: colour(page, f"vm_example_{n}") for n in "abcd"}
+        check(f"backups {theme}: age in words", [looks[n][0] for n in "abcd"] == ["Backed up 9 days ago", "Backed up 14 h ago", "Backed up 3 days ago", "No backup found"], str(looks))
+        check(f"backups {theme}: green, amber and red differ, no backup is red", len({looks[n][1] for n in "abc"}) == 3 and looks["d"][1] == looks["a"][1], str(looks))
+        card = page.locator("#vms-body .card", has_text="vm_example_c").inner_text()
+        check(f"backups {theme}: failed try and running backup are said", "Last try failed, 14 h ago" in card and "A backup is running now" in card, card)
+        attention = page.inner_text("#attention-block")
+        check(f"backups {theme}: summary lists old, missing and failed", all(x in attention for x in (
+            "vm_example_a last backed up 9 days ago", "vm_example_c last backed up 3 days ago", "vm_example_c last backup try failed", "vm_example_d has no backup")) and "vm_example_b last" not in attention, attention)
+        good = looks["b"][1]
+        # The next read fails: the old answer must not stay green.
+        install_routes(page, overrides={"/api/backups": (403, "Proxmox accepted the token, but it lacks a permission")})
+        page.evaluate("loadBackups()")
+        page.wait_for_selector(".backup.u")
+        after = [colour(page, f"vm_example_{n}") for n in "abcd"]
+        check(f"backups {theme}: refused access is unknown and not green", all(w == "Backup state unknown" and c != good for w, c in after), str(after))
+        check(f"backups {theme}: summary says backups are not refreshing", "Backups not refreshing" in page.inner_text("#attention-block"))
+        check(f"backups {theme}: only the expected console message", all("403" in e for e in errors), "; ".join(errors)[:200])
+        ctx.close()
+
+    ctx, page, errors = new_page(browser, 360, 780, theme="dark")
+    install_routes(page, overrides={"/api/vms": [{**S.VMS[1], "mem": 1}], "/api/backups": {"items": [{"vmid": 110, "state": "unknown", "age": 300000, "failed_age": None, "running": False}]}})
+    page.goto(url)
+    page.wait_for_selector(".backup.u")
+    check("backups phone: unreadable log is unknown and in the summary", "vm_example_b backup state unknown" in page.inner_text("#attention-block"))
+    check("backups phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+
+
 def family_checks(browser, url):
     """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
@@ -1028,8 +1069,8 @@ def main():
         check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
         attention = page.inner_text("#attention-block")
         check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
-        check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c" not in attention)
-        check("dark: old guest reading gives no memory warning", "vm_example_d" not in attention)
+        check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c memory" not in attention)
+        check("dark: old guest reading gives no memory warning", "vm_example_d memory" not in attention)
         check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
         check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
         check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="old, read").count() == 1
@@ -1353,6 +1394,7 @@ def main():
         check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
         ctx.close()
 
+        backup_checks(browser, metrics_url)
         bookmarks_checks(browser, url)
         compact_checks(browser, url)
         smarthome_checks(browser, url)

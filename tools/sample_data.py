@@ -16,6 +16,13 @@ VMS = [
     {"vmid": 112, "name": "vm_example_d", "status": "running", "cpu": 3.6, "mem": 1.1, "maxmem": 2, "uptime": 170000, "mem_source": "guest", "mem_stale": True, "mem_age": 1500},
 ]
 
+BACKUPS = {"items": [
+    {"vmid": 101, "state": "skipped", "age": None, "failed_age": None, "running": False},
+    {"vmid": 110, "state": "ok", "age": 50400, "failed_age": None, "running": False},
+    {"vmid": 111, "state": "warn", "age": 270000, "failed_age": 50400, "running": False},
+    {"vmid": 112, "state": "ok", "age": 50400, "failed_age": None, "running": False},
+]}
+
 DISKS = [
     {"device": "/dev/sda", "model": "EXAMPLE SSD 1000", "type": "ssd", "size_gb": 931.5, "used": "LVM", "health": "PASSED", "wear": 97, "serial": "EX-0001"},
     {"device": "/dev/sdb", "model": "EXAMPLE HDD 4000", "type": "hdd", "size_gb": 3725.3, "used": "ext4", "health": "PASSED", "wear": None, "serial": None},
