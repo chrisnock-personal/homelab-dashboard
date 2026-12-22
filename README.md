@@ -141,6 +141,9 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `NTFY_TOPIC` | Optional. The topic that alerts go to. Treat it as a secret on public ntfy.sh: anyone who knows it can read the alerts. |
 | `NTFY_TOKEN` | Optional. Access token that can publish to the topic only (`tk_…`), kept in `.env`. Not needed for an open topic. |
 | `PIHOLE_CA_FILE` | Optional. Full path to a PEM file with the CA certificate that signed a Pi-hole's `https://` certificate, for a private CA. The file is read on each refresh, so a corrected file needs no restart. Certificate checking stays on; there is no setting that turns it off. If the file cannot be read, each Pi-hole card says so and shows no new figures. |
+| `NZBGET_URL` | Optional. Address of the NZBGet server for the NZBGet card, for example `https://192.0.2.60:6789`. Read-only: the card shows download speed, queue size and time left. |
+| `NZBGET_USERNAME` | Optional. The NZBGet login for the card. Use the restricted (read-only) account. |
+| `NZBGET_PASSWORD` | Optional. The password for `NZBGET_USERNAME`. It stays on the server and is never shown on the page. If the server cannot be read, the last good figures show as old data. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |
