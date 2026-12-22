@@ -51,6 +51,7 @@ from bookmarks import (
 import backups
 import certificates
 import pihole
+import ntfy
 import causes
 import cleanup
 import config_fields
@@ -677,6 +678,7 @@ def create_app(
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
+    ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -709,7 +711,16 @@ def create_app(
         items = [link for group in view["groups"] for link in group["links"]] + view["services"]
         return {key for key in map(status_key, items) if key}
 
-    checker = status_checker or StatusChecker(addresses_to_check)
+    ntfy_env = read_env()
+    alerts = ntfy.from_env(ntfy_env, ntfy_transport)
+
+    async def send_alert(address: str, state: str) -> None:
+        if state == "down":
+            await alerts.down(address)
+        else:
+            await alerts.recovered(address)
+
+    checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert if alerts.configured else None)
 
     def certificates_to_check() -> list[tuple[str, str]]:
         view = load_bookmarks(bookmarks_file)
@@ -1244,6 +1255,14 @@ def create_app(
     pihole_reader = pihole.PiholeReader(
         pihole.parse_pihole_hosts(pihole_env.get("PIHOLE_HOSTS", ""), pihole_env), transport=pihole_transport,
         ca_file=pihole_env.get("PIHOLE_CA_FILE", "").strip())
+
+    @app.post("/api/ntfy/test")
+    async def send_ntfy_test(request: Request):
+        """Sends one test message to the ntfy topic, to check the setup. Admins only. The token is never returned."""
+        require_admin(request)
+        if not alerts.configured:
+            return {"ok": False, "error": "NTFY_URL and NTFY_TOPIC are not set in .env"}
+        return await alerts.test()
 
     @app.get("/api/pihole")
     async def get_pihole():
