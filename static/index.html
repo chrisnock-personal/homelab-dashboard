@@ -654,6 +654,8 @@ const SOURCES = {
   } },
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
+/* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
+const CARD_SOURCES = ["pihole", "nzbget", "arr", "plex"];
 const inFlight = {};
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
@@ -693,13 +695,14 @@ function keep(key, body, error, at) {
   }
 }
 function refreshAll() {
-  if (!Object.keys(inFlight).length) setStatus("busy", "Refreshing…");
+  if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
+  CARD_SOURCES.forEach(refresh); // nor these
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds"].map(refresh));
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", nzbget: "nzbget", arr: "arr", plex: "plex", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -2848,7 +2851,9 @@ function settleOnSection(firstLoad) {
   if (!start) return;
   let moved = false;
   for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"]) addEventListener(type, () => { moved = true; }, { once: true, passive: true });
-  firstLoad.then(() => { if (!moved) start.scrollIntoView(); });
+  const key = SECTION_SOURCE[start.id]; // a linked card is hidden until its own read is back
+  const ready = CARD_SOURCES.includes(key) ? Promise.all([firstLoad, refresh(key)]) : firstLoad;
+  ready.then(() => { if (!moved) start.scrollIntoView(); });
 }
 
 /* ---------- collapsible sections (state kept in localStorage) ---------- */
@@ -2877,7 +2882,8 @@ function initSections() {
     const age = h("span", { class: "sm age", id: `${sec.id}-age` });
     const again = h("button", { type: "button", class: "refresh-one", "aria-label": `Refresh ${head.querySelector("h2").textContent}` }, "Refresh");
     again.addEventListener("click", () => refreshSection(SECTION_SOURCE[sec.id], again));
-    head.append(h("div", { class: "head-tools" }, age, again, btn));
+    // A section without a source of its own (clean-up has its Check button) gets Hide only.
+    head.append(h("div", { class: "head-tools" }, SECTION_SOURCE[sec.id] ? [age, again] : null, btn));
     if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = "Show"; btn.setAttribute("aria-expanded", "false"); }
   });
 }
