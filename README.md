@@ -148,6 +148,8 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `SONARR_API_KEY` | Optional. Sonarr's API key, from its Settings > General page (path to confirm on your version). Kept on the server, never sent to the page or put in a URL. The key can control Sonarr: the Arr APIs have no read-only key. |
 | `RADARR_URL` | Optional. Address of Radarr, for example `https://192.0.2.62:7878`. |
 | `RADARR_API_KEY` | Optional. Radarr's API key, same rules as `SONARR_API_KEY`. |
+| `PLEX_URL` | Optional. Address of the Plex Media Server for the Plex card, for example `https://192.0.2.63:32400`. Read-only: streams, viewers and library sizes. |
+| `PLEX_TOKEN` | Optional. A Plex token from the server owner's account. Kept on the server, sent only in a header, never shown on the page. A token from the owner's account can see wide account data. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |

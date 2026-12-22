@@ -54,6 +54,7 @@ import pihole
 import ntfy
 import nzbget
 import arr
+import plex
 import causes
 import cleanup
 import config_fields
@@ -683,6 +684,7 @@ def create_app(
     ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
+    plex_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -1296,6 +1298,16 @@ def create_app(
         if not arr_reader.configured:
             return {"configured": False, "rows": []}
         return {"configured": True, "rows": await arr_reader.read_all()}
+
+    plex_env = read_env()
+    plex_reader = plex.PlexReader(plex_env.get("PLEX_URL", ""), plex_env.get("PLEX_TOKEN", ""), transport=plex_transport)
+
+    @app.get("/api/plex")
+    async def get_plex():
+        """Read-only. Current streams and viewers, and item counts per library, from Plex. Old figures are marked stale."""
+        if not plex_reader.configured:
+            return {"configured": False, "row": None}
+        return {"configured": True, "row": await plex_reader.read()}
 
     @app.get("/api/certificates")
     async def list_certificates():
