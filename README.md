@@ -144,6 +144,10 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `NZBGET_URL` | Optional. Address of the NZBGet server for the NZBGet card, for example `https://192.0.2.60:6789`. Read-only: the card shows download speed, queue size and time left. |
 | `NZBGET_USERNAME` | Optional. The NZBGet login for the card. Use the restricted (read-only) account. |
 | `NZBGET_PASSWORD` | Optional. The password for `NZBGET_USERNAME`. It stays on the server and is never shown on the page. If the server cannot be read, the last good figures show as old data. |
+| `SONARR_URL` | Optional. Address of Sonarr for the Sonarr and Radarr card, for example `https://192.0.2.61:8989`. |
+| `SONARR_API_KEY` | Optional. Sonarr's API key, from its Settings > General page (path to confirm on your version). Kept on the server, never sent to the page or put in a URL. The key can control Sonarr: the Arr APIs have no read-only key. |
+| `RADARR_URL` | Optional. Address of Radarr, for example `https://192.0.2.62:7878`. |
+| `RADARR_API_KEY` | Optional. Radarr's API key, same rules as `SONARR_API_KEY`. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |

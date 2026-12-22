@@ -53,6 +53,7 @@ import certificates
 import pihole
 import ntfy
 import nzbget
+import arr
 import causes
 import cleanup
 import config_fields
@@ -681,6 +682,7 @@ def create_app(
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
     ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
+    arr_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -1284,6 +1286,16 @@ def create_app(
         if not nzbget_reader.configured:
             return {"configured": False, "row": None}
         return {"configured": True, "row": await nzbget_reader.read()}
+
+    arr_env = read_env()
+    arr_reader = arr.ArrReader(arr.apps_from_env(arr_env), transport=arr_transport)
+
+    @app.get("/api/arr")
+    async def get_arr():
+        """Read-only. Queued and stuck downloads, recent imports, missing items and warnings for Sonarr and Radarr."""
+        if not arr_reader.configured:
+            return {"configured": False, "rows": []}
+        return {"configured": True, "rows": await arr_reader.read_all()}
 
     @app.get("/api/certificates")
     async def list_certificates():
