@@ -195,11 +195,22 @@ The Proxmox token secret (`PVE_TOKEN_SECRET`) and the Home Assistant token (`HA_
 
 - **Write-only:** the page shows "Set" or "Not set", the source, and who changed it and when. It never sends a value back, and a saved value cannot be read again, only replaced or removed.
 - **Stored** in `secrets.db` next to `app.py`, mode 0600, git-ignored, separate from `config.db`. `SECRETS_DB` (optional) moves it. The history records saves and removals with who and when, never the value.
-- **Not encrypted.** This protects against a copied file. It does not protect against someone who owns the host.
+- **Encrypted when a key is set** (AES-256-GCM). Without a key, values are stored as they are and the page says so. Either way, someone who owns the host or controls the app can read them; encryption protects a copied database or backup.
 - **Test** checks a token against Proxmox (reads the node status) or Home Assistant (reads its state list) without saving it. Proxmox needs `PVEAuditor`; add `VM.PowerMgmt` only if VM actions stay on.
 - **Saved values win over `.env`** and apply at once. Removing a saved value brings back the `.env` value, if one is set.
 - The page offers the token fields only over HTTPS or from a LAN address. The server does not check this, so open the dashboard that way.
 - Do not put tokens in screenshots, tests or backups. `secrets.db` is not part of the bookmarks backup.
+
+#### Turning encryption on
+
+1. Back up `secrets.db`. That copy is unencrypted, so keep it safe and delete it once all is well.
+2. Make the key: `sudo mkdir -p /etc/homelab-dashboard && sudo .venv/bin/python tools/make_secrets_key.py /etc/homelab-dashboard/secrets.key`. Keep a copy somewhere else, such as a password manager. Losing it means entering every token again.
+3. In the systemd unit, remove the `#` before `LoadCredential=`. Elsewhere, set `SECRETS_KEY_FILE` to the key's path (in the process environment, not in `.env`).
+4. Run `pip install -r requirements.txt`, then `systemctl daemon-reload` and restart.
+
+On that start, saved tokens are encrypted, and tokens in `.env` are copied in once. From then on the saved copy wins over `.env`: the Settings tab says which are "also still in .env", and you remove those lines yourself. A token you have removed on the page is never imported again. If the key is missing or wrong, the page says so, nothing can be saved, and only `.env` tokens are used.
+
+If tokens ever left this machine in an unencrypted copy, replace them.
 
 ### Certificates
 A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.

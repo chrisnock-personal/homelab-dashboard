@@ -1774,7 +1774,8 @@ function secretRow(item, storeOk) {
     disabled: !storeOk, oninput: (e) => { secretDrafts[item.key] = e.target.value; } });
   input.value = secretDrafts[item.key] || "";
   const when = item.updated_at ? `, changed by ${item.updated_by} on ${item.updated_at.replace("T", " ").slice(0, 16)}` : "";
-  const status = item.set ? `Set (${item.source}${when})` : "Not set";
+  const extra = item.also_in_env ? ". Also still in .env: remove that line there" : "";
+  const status = item.set ? `Set (${item.source}${when})${extra}` : "Not set";
   return h("div", { class: "cfg-row" },
     h("div", { class: "cfg-label" }, h("b", {}, item.label), h("span", { class: "sm" }, item.help)),
     input,
@@ -1793,6 +1794,9 @@ function secretSection(storeOk) {
   return h("section", { class: "block" }, settingsHead("Dashboard: Tokens", []),
     h("span", { class: "sm" }, "Write-only: a saved token is never shown again, only replaced or removed. Give Proxmox the PVEAuditor role, plus VM.PowerMgmt only if VM actions stay on."),
     !configSecrets.store_ok ? h("div", { class: "notice err", role: "alert" }, configSecrets.error) : null,
+    h("span", { class: "sm" }, configSecrets.encrypted
+      ? "Saved tokens are encrypted. Keep a copy of the key file; without it they must be entered again."
+      : "Saved tokens are not encrypted: no secrets key is set (see the README)."),
     note,
     ...(usable ? configSecrets.items.map(item => secretRow(item, true)) : []));
 }
