@@ -1,10 +1,14 @@
 """Shared fixtures: fake Proxmox (httpx MockTransport) and fake SSH runner. No network, no real hosts."""
 import json
+import os
 
 import httpx
 import pytest
 
-import app as app_module
+# Tests never touch a real config.db: the settings database is in memory unless a test sets its own.
+os.environ.setdefault("CONFIG_DB", ":memory:")
+
+import app as app_module  # noqa: E402
 from people import PeopleStore
 from app import Settings, SshError, create_app
 from fastapi.testclient import TestClient

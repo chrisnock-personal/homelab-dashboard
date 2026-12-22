@@ -149,6 +149,20 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 
 The container hosts must accept key-based SSH from the server (`BatchMode`, no password prompt).
 
+### Config store (`config.db`)
+The non-secret settings in the table above (Proxmox address, node, token id, hosts, thresholds, Home Assistant address, clean-up settings) live in `config.db`, a small SQLite file next to `app.py` with mode 0600 and git-ignored. Tokens (`PVE_TOKEN_SECRET`, `HA_TOKEN`) stay in `.env` for now.
+
+- **First start:** the values from `.env` are copied into `config.db`. Your `.env` is never changed and stays as the fallback.
+- **After that:** a value in `config.db` wins over `.env`. Editing `.env` later does not change a setting that is already in the database.
+- **History:** every write keeps the old and new value, the source and who made it (`history` table).
+- **If the database cannot be read:** the dashboard keeps running on `.env` alone and shows a red line under the header. The details go to the server log.
+- `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
+- Back up `config.db` with the rest of the dashboard files. It holds no secrets.
+
+**Upgrading to the config store:** copy the new `config_store.py`, `app.py`, `static/index.html` and `.gitignore` (or add `config.db*` to it yourself), then restart. The first start creates `config.db`. To go back, stop the service and restart the previous version: it reads `.env` as before.
+
+**New files:** `config_store.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`.
+
 ### Certificates
 A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.
 
@@ -241,7 +255,7 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `app.py`: API (FastAPI). `config_store.py`: the settings database (`config.db`) and the copy from `.env`. `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
 - `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.

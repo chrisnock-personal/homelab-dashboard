@@ -373,6 +373,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <button type="button" id="refresh-btn" data-view="metrics" hidden>Refresh</button>
   </div>
 </header>
+<div id="config-warning" class="notice err" role="alert" hidden></div>
 
 <main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
@@ -2505,6 +2506,13 @@ function settleOnSection(firstLoad) {
 /* ---------- collapsible sections (state kept in localStorage) ---------- */
 const COLLAPSE_KEY = "homelab_collapsed_sections_v2";
 function savedCollapsed() { try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]"); } catch (_) { return []; } }
+async function checkConfigStore() {
+  try {
+    const s = await getJson("/api/config/status");
+    if (!s.ok) { const el = $("config-warning"); el.textContent = s.error; el.hidden = false; }
+  } catch (_) { /* the page still works; the check is only a warning */ }
+}
+
 function initSections() {
   const saved = new Set(savedCollapsed());
   document.querySelectorAll("section.block[id]").forEach(sec => {
@@ -2611,6 +2619,7 @@ document.addEventListener("keydown", (e) => {
 initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
+checkConfigStore();
 loadSession();
 loadSmartHome();
 showView();
