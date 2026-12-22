@@ -156,6 +156,19 @@ def check_int_days(text: str) -> str:
     return str(int(text))
 
 
+def check_pct(text: str) -> str:
+    if not text.isdigit() or not (1 <= int(text) <= 100):
+        raise ValueError("Use a whole percentage from 1 to 100")
+    return str(int(text))
+
+
+def check_cert_notice(text: str) -> str:
+    value = text.strip().lower()
+    if value not in ("all", "unexpected", "off"):
+        raise ValueError("Use all, unexpected or off")
+    return value
+
+
 def check_note(text: str) -> str:
     if "\n" in text or "\r" in text:
         raise ValueError("One line only")
@@ -188,6 +201,12 @@ FIELDS: tuple[Field, ...] = (
     Field("BACKUP_SKIP_VMS", "VMs not backed up on purpose", "Backups", "text", check_vm_ids, "VM IDs, comma separated"),
     Field("CERT_WARN_DAYS", "Certificate turns amber under (days left)", "Certificates", "number", check_days(0, 3650)),
     Field("CERT_BAD_DAYS", "Certificate turns red under (days left)", "Certificates", "number", check_days(0, 3650)),
+    Field("STORAGE_WARN_PCT", "Storage turns amber at (% full)", "Storage", "number", check_pct, "Default 90"),
+    Field("STORAGE_BAD_PCT", "Storage turns red at (% full)", "Storage", "number", check_pct, "Default 95"),
+    Field("STORAGE_SILENT", "Storage not to warn about", "Storage", "text", check_names, "Storage names, comma separated, for example a NAS that is meant to be full"),
+    Field("MEMORY_WARN_PCT", "Memory turns amber at (% used)", "Warnings", "number", check_pct, "Default 90. Also used for memory bars"),
+    Field("CERT_CHANGED_NOTICE", "Certificate changed notice", "Certificates", "text", check_cert_notice, "all (default), unexpected (only when the authority changes), or off"),
+    Field("CERT_SILENT", "Certificates not to warn about", "Certificates", "text", check_names, "Certificate names, comma separated, as the page shows them"),
     Field("ALLOWED_HOSTS", "Names you open the dashboard by", "Access", "text", check_allowed_hosts, "Comma separated. IP addresses always work"),
     Field("HA_URL", "Home Assistant address", "Smart home", "text", lambda t: check_url(t, ("http", "https")), "Empty hides the Smart home tab"),
     Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
@@ -207,6 +226,7 @@ RESTART_KEYS = frozenset({"HA_URL", "ALLOWED_HOSTS"})
 ORDER_RULES = (
     ("BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "lt", "Amber must be less than red for backups"),
     ("CERT_WARN_DAYS", "CERT_BAD_DAYS", "gt", "Amber must be more than red for certificates"),
+    ("STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "lt", "Amber must be less than red for storage"),
 )
 
 
@@ -219,7 +239,8 @@ def validate(key: str, text: str) -> str:
 
 
 # The defaults the dashboard uses when a value is not set anywhere (see settings_from_env).
-DEFAULTS = {"BACKUP_WARN_DAYS": "2", "BACKUP_BAD_DAYS": "7", "CERT_WARN_DAYS": "30", "CERT_BAD_DAYS": "7"}
+DEFAULTS = {"BACKUP_WARN_DAYS": "2", "BACKUP_BAD_DAYS": "7", "CERT_WARN_DAYS": "30", "CERT_BAD_DAYS": "7",
+            "STORAGE_WARN_PCT": "90", "STORAGE_BAD_PCT": "95"}
 
 
 def check_order(values: dict[str, str]) -> None:

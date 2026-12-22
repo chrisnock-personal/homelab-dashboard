@@ -502,7 +502,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 const REFRESH_MS = 10000;
 const LOG_REFRESH_MS = 3000;
 const STATUS_REFRESH_MS = 30000;
-const WARN_PCT = 90;
+let WARN_PCT = 90; // memory bars; set from the Settings tab (MEMORY_WARN_PCT)
+// Summary-strip levels, from /api/thresholds. The defaults match the server's.
+let THRESH = { storage_warn_pct: 90, storage_bad_pct: 95, storage_silent: [], cert_changed_notice: "all", cert_silent: [] };
 const LATE_MS = 35000;            // three missed refreshes and a little more
 const CERTS_LATE_MS = 26 * 3600e3; // the server checks certificates once a day
 const MAX_WAIT_MS = 30000;        // then a request counts as failed, so it cannot hold up the next one
@@ -606,6 +608,15 @@ const SOURCES = {
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
+  // The warning levels. Drawn again when they change, so the strip and bars follow the Settings tab.
+  thresholds: { url: "/api/thresholds", draw: () => {
+    const t = store.thresholds && store.thresholds.data;
+    if (t) {
+      THRESH = { ...THRESH, ...t };
+      WARN_PCT = t.memory_warn_pct || WARN_PCT;
+    }
+    renderVms(); renderStorage(); renderAttention();
+  } },
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
 const inFlight = {};
@@ -649,7 +660,7 @@ function keep(key, body, error, at) {
 function refreshAll() {
   if (!Object.keys(inFlight).length) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
-  return Promise.all([...MAIN_SOURCES, "certs"].map(refresh));
+  return Promise.all([...MAIN_SOURCES, "certs", "thresholds"].map(refresh));
 }
 
 /* ---------- how old each section is ---------- */
@@ -725,14 +736,20 @@ function attentionItems() {
     if (b.failed_age !== null && b.state !== "none") items.push(`${vm.name} last backup try failed`);
   }
   for (const s of store.storage && store.storage.data && store.storage.data.items || []) {
-    if (s.used_pct !== null && s.used_pct >= WARN_PCT) items.push(`${s.storage} ${Math.round(s.used_pct)}% full`);
+    if (s.used_pct === null || THRESH.storage_silent.includes(s.storage) || s.used_pct < THRESH.storage_warn_pct) continue;
+    const critical = s.used_pct >= THRESH.storage_bad_pct ? " (critical)" : "";
+    items.push(`${s.storage} ${Math.round(s.used_pct)}% full${critical}`);
   }
   for (const d of store.disks && store.disks.data && store.disks.data.items || []) {
     if (d.health && /fail|bad|critical/i.test(d.health)) items.push(`disk ${d.device || "unknown"} health ${d.health}`);
   }
   for (const c of store.certs && !store.certs.error && store.certs.data.items || []) {
+    if (c.names.some(n => THRESH.cert_silent.includes(n))) continue;
     if (c.state === "warn" || c.state === "bad") items.push(`${c.names[0]} certificate: ${certDays(c).toLowerCase()}`);
-    if (c.changed_at !== null) items.push(`${c.names[0]} certificate changed`);
+    const notice = THRESH.cert_changed_notice;
+    if (c.changed_at !== null && (notice === "all" || (notice === "unexpected" && c.changed_unexpected))) {
+      items.push(`${c.names[0]} certificate changed`);
+    }
   }
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} could not be read`);

@@ -140,6 +140,11 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |
 | `BACKUP_SKIP_VMS` | Optional. Comma-separated VM IDs that are not backed up on purpose, for example `101,112`. |
+| `STORAGE_WARN_PCT`, `STORAGE_BAD_PCT` | Optional. Storage percentage used at which it is listed as full in the summary (default 90) and as critical (default 95). |
+| `STORAGE_SILENT` | Optional. Storage names not to warn about, comma-separated (for example a NAS that is meant to be full). |
+| `MEMORY_WARN_PCT` | Optional. Memory percentage at which bars and the summary warn (default 90). |
+| `CERT_CHANGED_NOTICE` | Optional. `all` (default), `unexpected` (only when the certificate authority changes) or `off`. |
+| `CERT_SILENT` | Optional. Certificate names not to warn about, comma-separated, as the page shows them. |
 | `CERT_WARN_DAYS`, `CERT_BAD_DAYS` | Optional. Days left on a certificate at which it turns amber (default 30) and red (default 7). |
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
