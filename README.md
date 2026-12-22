@@ -20,6 +20,7 @@ The page has three tabs. The plain address opens [Bookmarks](#bookmarks), `/#met
 - **Backups**: each VM shows how old its last good backup is, for example "Backed up 14 h ago". It turns amber after 2 days and red after 7 (`BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS`), or red with "No backup found". The dates come from Proxmox's backup tasks and their logs, so one failed VM in a job of several is noticed and shown as "Last try failed". A failed or running backup never counts. If something cannot be read, the line says "Backup state unknown". List VMs you leave out on purpose in `BACKUP_SKIP_VMS`.
 - **Certificates**: for Proxmox and every https bookmark, the days left, and whether the certificate is self-signed or signed by a known authority. Amber under 30 days, red under 7 or expired (`CERT_WARN_DAYS`, `CERT_BAD_DAYS`). Self-signed is normal in a homelab and is not a warning. A self-signed or privately signed certificate that **changed** is pointed out for 14 days, and so is a name or address that is not in the certificate. Read about once a day, again after an hour if a page gave no answer, and at once for a new bookmark. Bookmarks with the online check switched off are left alone.
 - **Containers**: every container on each host, including stopped ones. Published ports are links. Start, restart, stop and logs, with a log viewer (pause, line count, refresh every 3 s). CPU is the use now, measured between two readings (100% is one processor core), so it shows "–" until the second refresh.
+- **Clean-up candidates** (press **Check**; read only, and not on the normal refresh): per container host, unused images older than `CLEANUP_OLD_DAYS` (default 30), stopped containers past that age, volumes no container mounts, and the space podman reports as reclaimable. For the nested libvirt VMs (`LIBVIRT_HOST`): state, how long a shut-off VM has been off, each disk's virtual size against what it really uses, snapshots (a VM with no `clean` snapshot, or an old one, is flagged), volumes no VM uses, and free pool space and RAM. A host that cannot be read says **Not checked** with the reason. Nothing is deleted from here, and there is no delete button.
 - Filter for VMs and containers. The page refreshes every 10 seconds. Each section says how long ago its data was read and has its own **Refresh** button; after about three missed refreshes the age turns amber with the word "old". Sections can be hidden and the choice is remembered.
 
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
@@ -140,6 +141,11 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
+| `CLEANUP_OLD_DAYS` | Optional. Days before an unused image, a stopped container or a shut-off VM is flagged (default 30). |
+| `CLEANUP_KEEP` | Optional. Comma-separated names to protect, written as the tables show them: an image as `docker.io/example/app` or `docker.io/example/app:1`, or a container, volume or VM name. Kept items are never flagged. |
+| `CLEANUP_THROWAWAY` | Optional. Comma-separated VM names meant to be destroyed after a run. A shut-off one is flagged as still here. |
+| `CLEANUP_PRUNE_NOTE` | Optional. A line shown at the top of Clean-up, for example what a scheduled prune on one host removes next. |
+| `LIBVIRT_HOST` | Optional. SSH address of the host that runs the libvirt VMs, for example `deploy@192.0.2.12`. The SSH user must be able to read libvirt (the `libvirt` group). Empty hides the nested VM part. |
 
 The container hosts must accept key-based SSH from the server (`BatchMode`, no password prompt).
 
@@ -214,6 +220,8 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading from the version without Smart home:** copy the new `smarthome.py` as well, keep your `bookmarks.json`, `icons/` and `smarthome.json`, and restart. Nothing new must be installed. If you do not want the Smart home tab, leave `HA_URL` and `HA_TOKEN` out of `.env` and it stays hidden.
 
+**Upgrading to Clean-up candidates:** copy the new `cleanup.py` and `static/index.html` as well, and restart. Nothing else must be installed. Without `LIBVIRT_HOST` the nested VM part stays hidden.
+
 ## Rollback
 1. Keep the previous `app.py` and `static/` copied aside before deploying.
 2. Put them back, then `systemctl restart homelab-dashboard`.
@@ -228,11 +236,12 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
 - The Smart home tab has no PIN gate: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
 - Temperature and SMART details are phase 2 (the panel shows a placeholder).
+- **Clean-up candidates:** volume size and snapshot size are not reported (they need extra reads that v1 leaves out), so the host totals come from podman. Last use is not known; ages are build or exit times. A stopped VM's off time is the last change to its QEMU log (`/var/log/libvirt/qemu/NAME.log`), which needs read access and is an approximation. Last start is not read. An orphan volume can be a backing file of another disk, so check snapshot chains before any delete. Podman's JSON fields were checked against podman 5.7 on one machine only, and nothing was run on lab-services or dev-services.
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `app.py`: API (FastAPI). `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
 - `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.

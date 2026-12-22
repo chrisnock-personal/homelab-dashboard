@@ -361,7 +361,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <div class="tools">
     <button type="button" id="person-button" class="person-button">Sign in</button>
@@ -409,6 +409,13 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Containers</h2></div><span class="sm" id="ct-sub"></span></div>
     <div id="ct-notice"></div>
     <div id="ct-body"></div>
+  </section>
+
+  <section class="block" id="cleanup">
+    <div class="head"><div class="head-l"><h2>Clean-up candidates</h2></div><span class="sm" id="cu-sub">Not read yet</span></div>
+    <div class="sm">Read only. Nothing on the hosts is changed from here. Press Check to read the hosts; this connects to each one, so it is not repeated on the normal refresh.</div>
+    <div><button type="button" id="cu-check" class="primary">Check</button></div>
+    <div id="cu-body"></div>
   </section>
 </main>
 
@@ -1106,6 +1113,79 @@ for (const b of document.querySelectorAll("#history-range button")) b.addEventLi
 $("history-pause").addEventListener("click", toggleHistoryPause);
 $("history-csv").addEventListener("click", historyCsv);
 $("history-close").addEventListener("click", closeHistory);
+
+/* Clean-up candidates: read only, read when Check is pressed (see cleanup.py) */
+function fmtBytesCU(n) {
+  if (n === null || n === undefined) return "not reported";
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
+  return `${Math.max(0, Math.round(n / 1e3))} kB`;
+}
+function cuTable(heads, rows) {
+  return h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
+    h("thead", {}, h("tr", {}, heads.map(t => h("th", {}, t)))),
+    h("tbody", {}, rows.map(r => h("tr", {}, r.map(c => h("td", {}, c)))))));
+}
+function cuHostBlock(host, days) {
+  const title = h("h3", {}, host.host, " ", h("span", { class: "sm" }, host.host_ip ? `(${host.host_ip})` : ""));
+  if (!host.ok) return h("div", { class: "cu-host" }, title,
+    h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not checked. "), host.error || "could not read this host"));
+  const rec = host.reclaimable || {};
+  const candidates = [...host.images, ...host.containers, ...host.volumes].filter(x => x.candidate).length;
+  const parts = [title, h("p", { class: "sm" },
+    `${host.images.length} images, ${host.containers.length} containers, ${host.volumes.length} volumes with no container. ` +
+    `${candidates} candidate${candidates === 1 ? "" : "s"}. Reclaimable as podman reports it: images ${fmtBytesCU(rec.images)}, containers ${fmtBytesCU(rec.containers)}, volumes ${fmtBytesCU(rec.volumes)}.`)];
+  const imgs = host.images.filter(i => i.candidate);
+  if (imgs.length) parts.push(cuTable(["Image", "Size", "Built", "Note"], imgs.map(i => [i.name, fmtBytesCU(i.size),
+    i.age_days === null ? "not reported" : `${i.age_days} days ago`, `unused, older than ${days} days`])));
+  const cts = host.containers.filter(c => c.candidate);
+  if (cts.length) parts.push(cuTable(["Container", "State", "Stopped"], cts.map(c => [c.name, c.state, `${c.stopped_days} days`])));
+  const vols = host.volumes.filter(v => v.candidate);
+  if (vols.length) parts.push(cuTable(["Volume", "Size", "Note"], vols.map(v => [v.name, "not reported", "not mounted by any container"])));
+  const kept = [...host.images, ...host.containers, ...host.volumes].filter(x => x.kept).length;
+  if (kept) parts.push(h("p", { class: "sm" }, `${kept} kept by the keep list (not flagged).`));
+  return h("div", { class: "cu-host" }, parts);
+}
+function cuLibvirtBlock(lv) {
+  if (!lv) return null;
+  const title = h("h3", {}, "Nested VMs (libvirt)");
+  if (!lv.ok) return h("div", { class: "cu-host" }, title,
+    h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not checked. "), lv.error || "could not read libvirt"));
+  const pools = lv.pools.map(p => `${p.name}: ${fmtBytesCU(p.available)} free of ${fmtBytesCU(p.capacity)}`).join("; ") || "no pools reported";
+  const parts = [title, h("p", { class: "sm" }, `Free RAM on the host: ${fmtBytesCU(lv.free_ram)}. Pools: ${pools}.`)];
+  if (lv.vms.length) parts.push(cuTable(["VM", "State", "Disks (used of virtual)", "Snapshots", "Flags"], lv.vms.map(v => [
+    v.name + (v.kept ? " (kept)" : ""), v.off_days === null ? v.state : `${v.state} for ${v.off_days} days`,
+    v.disks.map(d => `${d.target} ${fmtBytesCU(d.used)} of ${fmtBytesCU(d.virtual)} (${d.pool || "pool not known"})`).join("; ") || "no disk",
+    v.snapshots.length ? `${v.snapshots.length}: ${v.snapshots.map(s => s.name).join(", ")}` : "none",
+    v.flags.length ? v.flags.join("; ") : "none"])));
+  else parts.push(h("p", { class: "sm" }, "No VMs found."));
+  const orphans = lv.orphans.filter(o => o.candidate);
+  if (orphans.length) parts.push(h("p", { class: "sm" }, `${orphans.length} volume${orphans.length === 1 ? "" : "s"} no VM uses. A backing file of a disk can look like one, so check snapshot chains before anything is removed.`),
+    cuTable(["Pool", "Volume", "Allocated"], orphans.map(o => [o.pool, o.name, fmtBytesCU(o.allocation)])));
+  return h("div", { class: "cu-host" }, parts);
+}
+async function loadCleanup() {
+  const btn = $("cu-check");
+  btn.disabled = true;
+  $("cu-sub").textContent = "Reading the hosts…";
+  try {
+    const data = await getJson("/api/cleanup");
+    $("cu-sub").textContent = `Read ${fmtTime(Date.parse(data.generated_at))}. Old means ${data.old_days}+ days.`;
+    const parts = [];
+    if (data.prune_note) parts.push(h("p", { class: "sm" }, data.prune_note));
+    parts.push(h("p", { class: "sm" }, data.keep.length ? `Keep list: ${data.keep.join(", ")}` : "Keep list is empty. Set CLEANUP_KEEP in .env to protect names."));
+    if (!data.hosts.length && !data.libvirt) parts.push(h("div", { class: "empty" }, "No container hosts or libvirt host configured."));
+    for (const host of data.hosts) parts.push(cuHostBlock(host, data.old_days));
+    parts.push(cuLibvirtBlock(data.libvirt));
+    clear($("cu-body"), parts);
+  } catch (e) {
+    $("cu-sub").textContent = "";
+    clear($("cu-body"), h("div", { class: "notice warn", role: "alert" }, "The clean-up list could not be read. Press Check to try again."));
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("cu-check")?.addEventListener("click", loadCleanup);
 
 /* Containers */
 function renderContainers() {
