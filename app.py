@@ -50,6 +50,7 @@ from bookmarks import (
 )
 import backups
 import certificates
+import pihole
 import causes
 import cleanup
 import config_fields
@@ -675,6 +676,7 @@ def create_app(
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
+    pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -1237,6 +1239,17 @@ def create_app(
             "cert_changed_notice": settings.cert_changed_notice,
             "cert_silent": sorted(settings.cert_silent),
         }
+
+    pihole_env = read_env()
+    pihole_reader = pihole.PiholeReader(
+        pihole.parse_pihole_hosts(pihole_env.get("PIHOLE_HOSTS", ""), pihole_env), transport=pihole_transport)
+
+    @app.get("/api/pihole")
+    async def get_pihole():
+        """Read-only. Blocked ads and queries today and whether DNS is up, per Pi-hole. Old figures are marked stale."""
+        if not pihole_reader.hosts:
+            return {"hosts": []}
+        return {"hosts": await pihole_reader.read_all()}
 
     @app.get("/api/certificates")
     async def list_certificates():
