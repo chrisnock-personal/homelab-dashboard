@@ -38,10 +38,10 @@ class PiholeHost:
     token: str
 
 
-def parse_pihole_hosts(raw: str, env: dict[str, str]) -> tuple[PiholeHost, ...]:
-    """PIHOLE_HOSTS: name|https://address, comma separated. Bad entries are skipped and logged.
-    The token for each host comes from PIHOLE_TOKEN_<NAME>, never from this list."""
-    out: list[PiholeHost] = []
+def host_entries(raw: str) -> list[tuple[str, str]]:
+    """(name, address) for each valid PIHOLE_HOSTS entry, in order. Bad entries are skipped and logged.
+    No token is read here: a token is kept apart from the list, per name."""
+    out: list[tuple[str, str]] = []
     seen: set[str] = set()
     for entry in raw.split(","):
         entry = entry.strip()
@@ -58,12 +58,21 @@ def parse_pihole_hosts(raw: str, env: dict[str, str]) -> tuple[PiholeHost, ...]:
         if not address.startswith(("https://", "http://")):
             log.warning("PIHOLE_HOSTS entry %s skipped: address must start with https:// or http://", name)
             continue
+        seen.add(name)
+        out.append((name, address.rstrip("/")))
+    return out
+
+
+def parse_pihole_hosts(raw: str, env: dict[str, str]) -> tuple[PiholeHost, ...]:
+    """PIHOLE_HOSTS: name|https://address, comma separated. Bad entries are skipped and logged.
+    The token for each host comes from PIHOLE_TOKEN_<NAME>, never from this list."""
+    out: list[PiholeHost] = []
+    for name, address in host_entries(raw):
         token = env.get("PIHOLE_TOKEN_" + name.upper().replace("-", "_"), "").strip()
         if not token:
             log.warning("PIHOLE_HOSTS entry %s skipped: PIHOLE_TOKEN_%s is not set", name, name.upper().replace("-", "_"))
             continue
-        seen.add(name)
-        out.append(PiholeHost(name=name, address=address.rstrip("/"), token=token))
+        out.append(PiholeHost(name=name, address=address, token=token))
     return tuple(out)
 
 

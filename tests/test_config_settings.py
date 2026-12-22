@@ -38,6 +38,14 @@ def test_checks_accept_good_values_and_refuse_bad_ones():
             config_fields.validate(key, value)
 
 
+def test_pihole_address_with_user_name_or_password_is_refused():
+    assert config_fields.validate("PIHOLE_HOSTS", "pi-a|https://192.0.2.60") == "pi-a|https://192.0.2.60"
+    for bad in ("pi-a|http://user:pass-example@192.0.2.60", "pi-a|https://user@192.0.2.60"):
+        with pytest.raises(ValueError) as exc:
+            config_fields.validate("PIHOLE_HOSTS", bad)
+        assert "pass-example" not in str(exc.value)
+
+
 def test_secrets_are_not_settable_here():
     with pytest.raises(KeyError):
         config_fields.validate("PVE_TOKEN_SECRET", "x")
