@@ -28,11 +28,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,tr
 .card{background:var(--surface);border:1px solid var(--border);border-radius:14px}
 .pad{padding:15px 17px}
 
-header.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:14px 22px;padding:12px 28px;background:var(--surface);border-bottom:1px solid var(--border)}
+header.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:center;gap:14px 18px;padding:12px 28px;background:var(--surface);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:10px}
 .brand h1{font-size:19px}
 nav.tabs{display:flex;gap:4px;padding:4px;background:var(--bg);border:1px solid var(--border);border-radius:11px}
-nav.tabs a{padding:6px 14px;border-radius:8px;color:var(--text2);font-weight:600;text-align:center}
+nav.tabs a{padding:6px 10px;border-radius:8px;color:var(--text2);font-weight:600;text-align:center}
 nav.tabs a:hover{text-decoration:none;color:var(--text)}
 nav.tabs a[aria-current=page]{background:var(--accent);color:var(--on)}
 nav.sections{display:flex;gap:4px;flex-wrap:wrap;flex-basis:100%;order:5;align-items:center;margin:-4px 0;border-top:1px solid var(--border);padding-top:8px}
@@ -362,7 +362,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#metrics" id="tab-metrics">Metrics</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
@@ -1682,7 +1682,7 @@ function renderSettings() {
     clear(view, body, h("section", { class: "block" }, settingsHead("Bookmarks", [
       settings.has_previous ? button("Use the previous version", null, usePrevious, "primary") : null, restore]),
       h("div", { class: "notice err", role: "alert" }, h("b", {}, "The saved bookmarks are damaged. "), settings.error, " Nothing can be changed here until that is solved. Restore a backup",
-        settings.has_previous ? ", use the version from before the last save," : "", " or fix the file on the server. The damaged file is kept aside. The Metrics tab is not affected.")));
+        settings.has_previous ? ", use the version from before the last save," : "", " or fix the file on the server. The damaged file is kept aside. The Infrastructure tab is not affected.")));
     return;
   }
   const { data, view: shown } = settings;
@@ -2533,14 +2533,14 @@ function renderSmartHome() {
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
 }
 
-/* ---------- tabs: /#metrics and section links such as /#disks open Metrics, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
+/* ---------- tabs: /#infrastructure (and the older /#metrics) and section links such as /#disks open Infrastructure, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
 let currentView = null;
 function linkedSection() {
   const el = $(location.hash.slice(1));
   return el && $("top").contains(el) ? el : null;
 }
 function showView() {
-  const next = location.hash === "#metrics" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
+  const next = location.hash === "#metrics" || location.hash === "#infrastructure" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();

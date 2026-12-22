@@ -1094,7 +1094,7 @@ def create_app(
         try:
             view = load_bookmarks(bookmarks_file)
         except BookmarksError as exc:
-            detail = f"bookmarks.json {exc}. Restore a backup in Settings, or fix the file. The Metrics tab is not affected."
+            detail = f"bookmarks.json {exc}. Restore a backup in Settings, or fix the file. The Infrastructure tab is not affected."
             raise HTTPException(status_code=500, detail=detail)
         for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
             item["status"] = checker.status(status_key(item))

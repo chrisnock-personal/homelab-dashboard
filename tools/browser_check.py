@@ -128,7 +128,7 @@ def overflow_of(page):
 
 
 def bookmarks_checks(browser, url):
-    links_url, metrics_url = url, url + "#metrics"
+    links_url, metrics_url = url, url + "#infrastructure"
     total = sum(len(g["links"]) for g in BOOKMARKS["groups"])
 
     # B1. Both tabs, both themes, desktop and phone. overview-dark, overview-light and phone-dark come from checks 1 to 3.
@@ -153,7 +153,7 @@ def bookmarks_checks(browser, url):
     ctx.close()
 
     # B2. Which address opens which tab
-    for tail, tab in (("", "bookmarks"), ("#bookmarks", "bookmarks"), ("#unknown", "bookmarks"), ("#settings", "settings"), ("#metrics", "metrics"),
+    for tail, tab in (("", "bookmarks"), ("#bookmarks", "bookmarks"), ("#unknown", "bookmarks"), ("#settings", "settings"), ("#metrics", "metrics"), ("#infrastructure", "metrics"),
                       ("#top", "metrics"), ("#disks", "metrics"), ("#containers", "metrics")):
         ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
         install_routes(page)
@@ -176,8 +176,8 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#metrics shows Metrics", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
-    check("Metrics tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
+    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Infrastructure tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
     page.locator("#disks-body tbody tr").first.click()
@@ -244,7 +244,7 @@ def bookmarks_checks(browser, url):
     ctx.close()
 
     # B4. No bookmarks yet, and a broken file. Metrics keeps working in both.
-    broken = (500, "bookmarks.json is not valid JSON (line 7). Fix the file and reload. The Metrics tab is not affected.")
+    broken = (500, "bookmarks.json is not valid JSON (line 7). Fix the file and reload. The Infrastructure tab is not affected.")
     for label, reply, text in (
         ("no file", {"groups": [], "services": []}, "No bookmarks yet"),
         ("broken file", broken, "Bookmarks could not be loaded. bookmarks.json is not valid JSON (line 7). Fix the file"),
@@ -730,7 +730,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Family", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -741,7 +741,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Metrics", "Smart home", "Family", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -920,7 +920,7 @@ def smarthome_checks(browser, url):
               words in page.inner_text("#home-view") and page.locator("[data-sm-key]").count() == 0, page.inner_text("#home-view")[:160])
         page.click("#tab-metrics")
         page.wait_for_selector("#top:visible")
-        check(f"{kind}: the Metrics tab still works", page.is_visible("#top"))
+        check(f"{kind}: the Infrastructure tab still works", page.is_visible("#top"))
         ctx.close()
 
 
