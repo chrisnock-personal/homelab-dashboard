@@ -250,6 +250,7 @@ def apply_secrets(env: dict[str, str], path: str | Path, env_file: Optional[Mapp
     try:
         store = SecretStore(path)
     except SecretStoreError as exc:
+        _env_bound_tokens_only(env, snapshot)
         return str(exc)
     try:
         for key in store.status():
@@ -260,10 +261,22 @@ def apply_secrets(env: dict[str, str], path: str | Path, env_file: Optional[Mapp
                 env[env_name(key)] = stored
         bind_tokens(env, snapshot, store)
     except SecretStoreError as exc:
+        _env_bound_tokens_only(env, snapshot)
         return str(exc)
     finally:
         store.close()
     return ""
+
+
+def _env_bound_tokens_only(env: dict[str, str], env_file: Mapping[str, str]) -> None:
+    """The store cannot be read: address-bound tokens keep only their .env value, and only at the .env address."""
+    for key in bound_token_keys(env):
+        var = env_name(key)
+        addr = address_for(key, env)
+        if addr and addr == address_for(key, env_file):
+            env[var] = (env_file.get(var) or "").strip()
+        elif var in env:
+            env[var] = ""
 
 
 def is_known_key(key: str) -> bool:
