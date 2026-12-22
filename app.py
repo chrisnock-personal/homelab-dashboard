@@ -50,6 +50,7 @@ from bookmarks import (
 import backups
 import certificates
 import causes
+import cleanup
 import history
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
@@ -88,6 +89,7 @@ SSH_TARGET_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$")
 NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 HOST_QUERY_TIMEOUT = 8.0  # seconds, per container host, for the whole query
+CLEANUP_LIBVIRT_TIMEOUT = 15.0  # seconds, for the whole libvirt read (several virsh calls)
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 BACKUP_CACHE_SECONDS = 60.0  # a finished answer is reused this long; logs already read are kept
 GIB = 1024**3
@@ -122,6 +124,11 @@ class Settings:
     allowed_hosts: frozenset[str] = frozenset()
     ha_url: str = ""
     ha_token: str = ""
+    cleanup_days: int = 30
+    cleanup_keep: frozenset[str] = frozenset()
+    cleanup_throwaway: frozenset[str] = frozenset()
+    cleanup_prune_note: str = ""
+    libvirt_host: str = ""  # ssh target, for example deploy@192.0.2.12; empty hides the nested VMs
 
     @property
     def pve_configured(self) -> bool:
@@ -239,6 +246,25 @@ def parse_vm_ids(raw: str) -> frozenset[int]:
     return frozenset(int(p) for p in good)
 
 
+def parse_cleanup_days(raw: str) -> int:
+    """CLEANUP_OLD_DAYS: how many days old before a clean-up candidate is flagged. Default 30."""
+    if not raw:
+        return 30
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
+    if 1 <= days <= 3650:
+        return days
+    log.warning("CLEANUP_OLD_DAYS must be a whole number of days from 1 to 3650; using 30")
+    return 30
+
+
+def parse_name_list(raw: str) -> frozenset[str]:
+    """Comma-separated names. Blanks are dropped; names are kept as written."""
+    return frozenset(name.strip() for name in raw.split(",") if name.strip())
+
+
 def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
     if environ is None:
@@ -272,6 +298,11 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         ),
         ha_url=env.get("HA_URL", "").strip().rstrip("/"),
         ha_token=env.get("HA_TOKEN", "").strip(),
+        cleanup_days=parse_cleanup_days(env.get("CLEANUP_OLD_DAYS", "").strip()),
+        cleanup_keep=parse_name_list(env.get("CLEANUP_KEEP", "")),
+        cleanup_throwaway=parse_name_list(env.get("CLEANUP_THROWAWAY", "")),
+        cleanup_prune_note=env.get("CLEANUP_PRUNE_NOTE", "").strip()[:300],
+        libvirt_host=env.get("LIBVIRT_HOST", "").strip(),
     )
 
 
@@ -874,6 +905,46 @@ def create_app(
                     {"host": name, "host_ip": host_ip, "ok": False, "error": causes.SLOW_HOST.text, "containers": []}
                 )
         return {"hosts": results, "generated_at": _now()}
+
+    @app.get("/api/cleanup")
+    def list_cleanup():
+        """Clean-up candidates, read-only. Each podman host and the libvirt host is read in parallel; one that
+        cannot be read says "not checked" with its reason and the others still show."""
+        hosts = settings.podman_hosts
+        now = time.time()
+        executor = ThreadPoolExecutor(max_workers=min(8, len(hosts) + 1))
+        futures: dict[str, Any] = {
+            name: executor.submit(cleanup.query_podman_host, name, target, run_ssh, now, settings.cleanup_days,
+                                  settings.cleanup_keep, HOST_QUERY_TIMEOUT)
+            for name, target in hosts.items()
+        }
+        if settings.libvirt_host:
+            futures["libvirt"] = executor.submit(cleanup.query_libvirt, settings.libvirt_host, run_ssh, now,
+                                                 settings.cleanup_days, settings.cleanup_keep,
+                                                 settings.cleanup_throwaway, CLEANUP_LIBVIRT_TIMEOUT)
+        done, _ = wait(list(futures.values()), timeout=max(HOST_QUERY_TIMEOUT, CLEANUP_LIBVIRT_TIMEOUT) + 1.0)
+        executor.shutdown(wait=False, cancel_futures=True)
+
+        def result_for(key: str) -> dict[str, Any]:
+            if futures[key] in done and not futures[key].cancelled():
+                return futures[key].result()
+            return {"ok": False, "error": causes.SLOW_HOST.text}
+
+        host_results = []
+        for name, target in hosts.items():
+            r = result_for(name)
+            r.setdefault("host", name)
+            r.setdefault("host_ip", target.split("@", 1)[1] if "@" in target else target)
+            host_results.append(r)
+        libvirt = result_for("libvirt") if settings.libvirt_host else None
+        return {
+            "generated_at": _now(),
+            "old_days": settings.cleanup_days,
+            "keep": sorted(settings.cleanup_keep),
+            "prune_note": settings.cleanup_prune_note,
+            "hosts": host_results,
+            "libvirt": libvirt,
+        }
 
     @app.post("/api/containers/{host_name}/{container_name}/{action}")
     def control_container(host_name: str, container_name: str, action: Literal["start", "stop", "restart"]):
