@@ -1688,6 +1688,32 @@ def overview_shots(browser, url):
         ctx.close()
 
 
+def fallback_checks(browser, url):
+    """Fallback addresses: the info button shows one, and the switch opens it instead. Sample addresses only."""
+    data = json.loads(json.dumps(BOOKMARKS))
+    first = data["groups"][0]["links"][0]
+    first["fallback"] = "https://192.0.2.10:8443"
+    name = first["name"]
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/bookmarks": data})
+    page.goto(url)
+    page.wait_for_selector("a.tile")
+    card = page.locator(".tile-wrap.fb", has_text=name)
+    check("fallback: the info button is on the link with a fallback only", card.count() == 1 and page.locator(".tile-wrap.fb").count() == 1)
+    own = first["url"] if first["url"].count("/") > 2 else first["url"] + "/"
+    check("fallback: the link opens its own address by default", card.locator("a.tile").get_attribute("href") == own)
+    card.locator("button.info").click()
+    check("fallback: the info button shows the fallback address", "192.0.2.10:8443" in card.locator(".addrpop").inner_text())
+    page.keyboard.press("Escape")
+    page.locator("#use-fallback").check()
+    check("fallback: the switch opens the fallback address", card.locator("a.tile").get_attribute("href") == "https://192.0.2.10:8443/")
+    check("fallback: the choice is kept in this browser", page.evaluate("localStorage.getItem('homelab_fallback')") == "1")
+    page.reload()
+    page.wait_for_selector("a.tile")
+    check("fallback: the switch is still on after a reload", page.locator("#use-fallback").is_checked())
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -1708,6 +1734,7 @@ def main():
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
+            "fallback": lambda: fallback_checks(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:

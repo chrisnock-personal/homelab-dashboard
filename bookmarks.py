@@ -161,6 +161,9 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
             where = f'link "{name[:60]}"'
             url = _fill_hosts(_text(raw, "url", where), hosts, where)
             _check_link_url(url, where)
+            fallback = _fill_hosts(_text(raw, "fallback", where, required=False), hosts, where) or None
+            if fallback:
+                _check_link_url(fallback, where)
             mark = _text(raw, "mark", where, required=False) or _default_mark(name)
             if len(mark) > 3:
                 raise _mistake(where, '"mark" can have at most 3 characters')
@@ -172,6 +175,7 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
                     "name": name,
                     "note": _text(raw, "note", where, required=False),
                     "url": url,
+                    **({"fallback": fallback} if fallback else {}),
                     "mark": mark,
                     "icon": _icon(raw, "icon", where),
                     "icon_dark": _icon(raw, "icon_dark", where),
@@ -496,7 +500,8 @@ def status_key(item: dict[str, Any]) -> Optional[str]:
     if not item["check"]:
         return None
     if "url" in item:
-        return item["url"]
+        # A link with a fallback address is checked there: the name may not resolve from the dashboard host.
+        return item.get("fallback") or item["url"]
     try:
         parts = urlsplit(f"//{item['address']}")
         if parts.hostname and parts.port and parts.netloc == item["address"] and "@" not in parts.netloc:

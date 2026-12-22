@@ -188,6 +188,8 @@ a.tile:focus-visible .mark{background:var(--surface)}
 .sdot .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .tile-wrap{position:relative;min-width:0;display:flex}
 .tile-wrap>a.tile{flex:1;min-width:0}
+.tile-wrap.fb>a.tile{padding-right:46px}
+.fb-toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap}
 .tile-wrap .info{position:absolute;top:50%;right:10px;transform:translateY(-50%);z-index:2;width:26px;height:26px;border-radius:50%;border:1px solid var(--border);background:var(--surface2);color:var(--accent);font:600 13px/1 Sora,Inter,system-ui,sans-serif;cursor:pointer;padding:0}
 .tile-wrap .addrpop{display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px 10px;font-size:12.5px;align-items:center;justify-content:space-between;gap:8px;overflow-wrap:anywhere}
 .tile-wrap.open .addrpop{display:flex}
@@ -367,6 +369,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <button type="button" id="person-button" class="person-button">Sign in</button>
     <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
     <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
+    <label class="fb-toggle" data-view="bookmarks"><input type="checkbox" id="use-fallback"> Use fallback addresses</label>
     <input type="search" id="smarthome-search" data-view="home" placeholder="Search rooms and devices  ( / )" aria-label="Search rooms and devices" hidden>
     <span class="pill" id="status" data-view="metrics" hidden><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
     <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
@@ -1450,11 +1453,26 @@ function iconFace(icon, mark, backing, extra) {
 function iconOf(l) {
   return l.icon_dark ? [iconFace(l.icon, l.mark, l.backing, "for-light"), iconFace(l.icon_dark, l.mark, l.backing, "for-dark")] : iconFace(l.icon, l.mark, l.backing, "");
 }
+/* "Use fallback addresses": when on, a link with a fallback opens it. The choice is kept per browser. */
+let useFallback = localStorage.getItem("homelab_fallback") === "1";
+function openTarget(l) { return useFallback && l.fallback ? l.fallback : l.url; }
 function linkTile(l) {
-  return httpLink(l.url, [
+  const link = httpLink(openTarget(l), [
     iconOf(l),
-    h("span", { class: "txt" }, h("b", {}, l.name), l.note ? h("span", { class: "why" }, l.note) : null, h("span", { class: "addr mono" }, shownAddress(l.url)), statusLine(l)),
+    h("span", { class: "txt" }, h("b", {}, l.name), l.note ? h("span", { class: "why" }, l.note) : null, h("span", { class: "addr mono" }, shownAddress(openTarget(l))), statusLine(l)),
     h("span", { class: "out", "aria-hidden": "true" }, "↗")], "tile");
+  if (!link || !l.fallback) return link;
+  // The info button shows the fallback address, with a copy button. Only links that have one get it.
+  const wrap = h("div", { class: "tile-wrap fb" });
+  const address = h("span", { class: "mono" }, shownAddress(l.fallback));
+  const copy = h("button", { type: "button", class: "copy", onclick: async () => {
+    copy.textContent = await copyText(shownAddress(l.fallback), address) ? "Copied" : "Select to copy";
+  } }, "Copy");
+  const info = h("button", { type: "button", class: "info", "aria-label": `Fallback address of ${l.name}`, "aria-expanded": "false",
+    onclick: () => { const on = !wrap.classList.contains("open"); wrap.classList.toggle("open", on); info.setAttribute("aria-expanded", String(on)); } }, "i");
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("open")) { e.stopPropagation(); wrap.classList.remove("open"); info.setAttribute("aria-expanded", "false"); info.focus(); } });
+  wrap.append(link, info, h("div", { class: "addrpop" }, h("span", { class: "sm" }, "Fallback "), address, copy));
+  return wrap;
 }
 /* Addresses left open survive the once-a-minute redraw. */
 const openAddresses = new Set();
@@ -1473,12 +1491,12 @@ function statusDot(item) {
 }
 /* Compact: the link, then an "i" button, then the address (on hover, focus or tap). */
 function compactTile(l) {
-  const link = httpLink(l.url, [iconOf(l), h("span", { class: "txt" }, h("b", {}, l.name)), statusDot(l)], "tile");
+  const link = httpLink(openTarget(l), [iconOf(l), h("span", { class: "txt" }, h("b", {}, l.name)), statusDot(l)], "tile");
   if (!link) return null;
-  const address = h("span", { class: "mono" }, shownAddress(l.url));
+  const address = h("span", { class: "mono" }, shownAddress(openTarget(l)));
   const copy = h("button", { type: "button", class: "copy", onclick: async () => {
     // Keep the button: e.currentTarget is gone after an await.
-    copy.textContent = await copyText(shownAddress(l.url), address) ? "Copied" : "Select to copy";
+    copy.textContent = await copyText(shownAddress(openTarget(l)), address) ? "Copied" : "Select to copy";
   } }, "Copy");
   const open = openAddresses.has(l.url);
   const wrap = h("div", { class: open ? "tile-wrap open" : "tile-wrap" });
@@ -2056,13 +2074,13 @@ function checkBox(on) {
   const input = h("input", { type: "checkbox", checked: on });
   return { input, row: h("label", { class: "check" }, input, "Show online status") };
 }
-function addressField(value, options, what) {
+function addressField(value, options, what, label = "Address") {
   const help = h("span", { class: "sm" }), names = Object.keys(settings.data.hosts || {});
   const show = () => {
     const text = f.input.value;
     help.textContent = text.includes("{") ? `${what} ${fillHosts(text)}` : names.length ? `You can use a named machine, such as {${names[0]}}.` : "";
   };
-  const f = field("Address", value, { ...options, required: true, oninput: show }, help);
+  const f = field(label, value, { required: true, ...options, oninput: show }, help);
   show();
   return f;
 }
@@ -2071,15 +2089,18 @@ function openLinkForm(g, i) {
   const groups = settings.data.groups, adding = i === undefined, old = adding ? {} : groups[g].links[i];
   const name = field("Name", old.name, { required: true }), note = field("Purpose", old.note, { placeholder: "What it is for" });
   const url = addressField(old.url, { placeholder: "http://192.0.2.10:8080", inputmode: "url" }, "Opens");
+  const fallback = addressField(old.fallback, { placeholder: "https://192.0.2.10:8443", inputmode: "url", required: false },
+    "Used when the fallback switch is on, and for the online dot", "Fallback address (optional)");
   const fresh = field("Name of the new group", groups.length ? "" : "Home");
   const onGroup = () => { fresh.row.hidden = select.value !== "new"; fresh.input.required = select.value === "new"; };
   const select = h("select", { onchange: onGroup },
     settings.view.groups.map((x, n) => h("option", { value: n, selected: n === (g || 0) }, x.name)), h("option", { value: "new", selected: !groups.length }, "New group…"));
   const check = checkBox(old.check !== false), pick = { icon: old.icon, icon_dark: old.icon_dark, backing: old.backing };
   const picker = h("div", { style: "display:contents" });
-  const form = openForm(adding ? "Add bookmark" : "Edit bookmark", [name.row, note.row, url.row, h("label", {}, "Group", select), fresh.row, picker, check.row], () => {
+  const form = openForm(adding ? "Add bookmark" : "Edit bookmark", [name.row, note.row, url.row, fallback.row, h("label", {}, "Group", select), fresh.row, picker, check.row], () => {
     const link = { ...old, name: name.input.value.trim(), url: url.input.value.trim() };
     setOrDrop(link, "note", note.input.value.trim());
+    setOrDrop(link, "fallback", fallback.input.value.trim());
     for (const key of ["icon", "icon_dark", "backing"]) setOrDrop(link, key, pick[key]);
     setCheck(link, check.input.checked);
     return saveChange(d => {
@@ -2140,7 +2161,10 @@ function openServiceForm(i) {
     return saveChange(d => { d.services = d.services || []; if (i === undefined) d.services.push(service); else d.services[i] = service; }, `${service.name} saved`);
   });
 }
-function addressesIn(data) { return [...data.groups.flatMap(g => g.links).map(l => [l, "url"]), ...(data.services || []).map(s => [s, "address"])]; }
+function addressesIn(data) {
+  const links = data.groups.flatMap(g => g.links).flatMap(l => l.fallback ? [[l, "url"], [l, "fallback"]] : [[l, "url"]]);
+  return [...links, ...(data.services || []).map(s => [s, "address"])];
+}
 function openMachineForm(old) {
   const name = field("Name", old, { required: true, placeholder: "media" }), address = field("Address", old === undefined ? "" : settings.data.hosts[old], { required: true, placeholder: "192.0.2.10" });
   openForm(old === undefined ? "Add machine" : "Edit machine", [name.row, address.row], async () => {
@@ -2553,6 +2577,12 @@ function toggleTheme() {
 $("refresh-btn").addEventListener("click", refreshAll);
 $("theme-btn").addEventListener("click", toggleTheme);
 $("filter").addEventListener("input", () => { renderVms(); renderContainers(); });
+$("use-fallback").checked = useFallback;
+$("use-fallback").addEventListener("change", (e) => {
+  useFallback = e.target.checked;
+  localStorage.setItem("homelab_fallback", useFallback ? "1" : "0");
+  renderBookmarks();
+});
 $("link-search").addEventListener("input", renderBookmarks);
 $("link-search").addEventListener("keydown", searchKey);
 $("smarthome-search").addEventListener("input", renderSmartHome);
