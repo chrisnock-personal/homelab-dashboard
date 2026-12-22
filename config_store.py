@@ -22,7 +22,7 @@ DEFAULT_FILENAME = "config.db"
 
 # Settings that move into the database. Secret tokens stay in .env until the secrets work (issue 52).
 STORED_KEYS: tuple[str, ...] = (
-    "PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE",
+    "PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS",
     "PODMAN_HOSTS", "VM_MEMORY_HOSTS", "BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS",
     "CERT_WARN_DAYS", "CERT_BAD_DAYS", "ALLOWED_HOSTS", "HA_URL",
     "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST",

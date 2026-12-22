@@ -110,6 +110,20 @@ VM_MEM_MAX_AGE = 3600  # seconds; an older saved reading is dropped, not shown
 VM_MEM_ID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 
 
+@dataclass(frozen=True)
+class PveHost:
+    """A Proxmox host besides the main one (PVE_EXTRA_HOSTS). Its token secret comes from PVE_TOKEN_SECRET_<NAME>."""
+    name: str
+    host: str
+    node: str
+    token_id: str
+    token_secret: str = ""
+
+
+DEFAULT_PVE_HOST = "default"
+PVE_HOST_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
 @dataclass
 class Settings:
     pve_host: str = ""
@@ -118,6 +132,7 @@ class Settings:
     pve_token_secret: str = ""
     pve_verify_ssl: bool = True
     pve_ca_file: str = ""
+    extra_pve_hosts: tuple[PveHost, ...] = ()
     podman_hosts: dict[str, str] = field(default_factory=dict)
     vm_memory_hosts: dict[int, str] = field(default_factory=dict)
     backup_warn_days: float = 2.0
@@ -165,6 +180,32 @@ def _read_env_file(path: Path) -> dict[str, str]:
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip()
     return values
+
+
+def parse_pve_hosts(raw: str, env: dict[str, str]) -> tuple[PveHost, ...]:
+    """PVE_EXTRA_HOSTS: name|https://address:8006|node|tokenid, comma separated. Bad entries are skipped and logged.
+    The token secret for each host is read from PVE_TOKEN_SECRET_<NAME>, never from this list."""
+    out: list[PveHost] = []
+    seen: set[str] = set()
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = [part.strip() for part in entry.split("|")]
+        if len(parts) != 4 or not all(parts):
+            log.warning("PVE_EXTRA_HOSTS entry skipped: expected name|address|node|tokenid")
+            continue
+        name, address, node, token_id = parts
+        if not PVE_HOST_NAME_RE.match(name) or name == DEFAULT_PVE_HOST or name in seen:
+            log.warning("PVE_EXTRA_HOSTS entry skipped: bad or repeated name")
+            continue
+        if not address.startswith("https://"):
+            log.warning("PVE_EXTRA_HOSTS entry %s skipped: address must start with https://", name)
+            continue
+        seen.add(name)
+        secret = env.get("PVE_TOKEN_SECRET_" + name.upper().replace("-", "_"), "").strip()
+        out.append(PveHost(name=name, host=address.rstrip("/"), node=node, token_id=token_id, token_secret=secret))
+    return tuple(out)
 
 
 def parse_podman_hosts(raw: str) -> dict[str, str]:
@@ -296,6 +337,7 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
     """Build Settings from text values: the environment, .env and the settings database, already merged."""
     node = env.get("PVE_NODE", "pve").strip() or "pve"
     podman_hosts = parse_podman_hosts(env.get("PODMAN_HOSTS", ""))
+    extra_pve_hosts = parse_pve_hosts(env.get("PVE_EXTRA_HOSTS", ""), env)
     warn_days, bad_days = parse_backup_days(env.get("BACKUP_WARN_DAYS", "").strip(), env.get("BACKUP_BAD_DAYS", "").strip())
     cert_warn, cert_bad = parse_cert_days(env.get("CERT_WARN_DAYS", "").strip(), env.get("CERT_BAD_DAYS", "").strip())
     return Settings(
@@ -305,6 +347,7 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
         pve_token_secret=env.get("PVE_TOKEN_SECRET", "").strip(),
         pve_verify_ssl=env.get("PVE_VERIFY_SSL", "true").strip().lower() in ("1", "true", "yes", "on"),
         pve_ca_file=env.get("PVE_CA_FILE", "").strip(),
+        extra_pve_hosts=extra_pve_hosts,
         podman_hosts=podman_hosts,
         vm_memory_hosts=parse_vm_memory_hosts(env.get("VM_MEMORY_HOSTS", ""), podman_hosts),
         backup_warn_days=warn_days,
@@ -718,14 +761,24 @@ def create_app(
         context.verify_flags &= ~ssl.VERIFY_X509_STRICT
         return context
 
-    def pve_call(method: str, path: str, hint: str) -> Any:
-        if not settings.pve_configured:
+    def pve_target(host: Optional[str]) -> PveHost:
+        """The main Proxmox host (host None or "default") or one from PVE_EXTRA_HOSTS. Unknown names are 404."""
+        if host in (None, "", DEFAULT_PVE_HOST):
+            return PveHost(DEFAULT_PVE_HOST, settings.pve_host, settings.pve_node, settings.pve_token_id, settings.pve_token_secret)
+        for item in settings.extra_pve_hosts:
+            if item.name == host:
+                return item
+        raise HTTPException(status_code=404, detail="No Proxmox host with that name (see PVE_EXTRA_HOSTS)")
+
+    def pve_call(method: str, path: str, hint: str, host: Optional[str] = None) -> Any:
+        target = pve_target(host)
+        if not (target.host and target.token_id and target.token_secret):
             raise HTTPException(status_code=503, detail="Proxmox is not configured (see .env.example)")
-        headers = {"Authorization": f"PVEAPIToken={settings.pve_token_id}={settings.pve_token_secret}"}
-        node_path = quote(settings.pve_node, safe="")
+        headers = {"Authorization": f"PVEAPIToken={target.token_id}={target.token_secret}"}
+        node_path = quote(target.node, safe="")
         try:
             with httpx.Client(
-                base_url=settings.pve_host,
+                base_url=target.host,
                 headers=headers,
                 verify=pve_verify(),
                 timeout=10.0,
@@ -1001,8 +1054,7 @@ def create_app(
     # VM ID -> (read time, used bytes, total bytes), from the last good reading over SSH.
     guest_mem_cache: dict[int, tuple[float, float, float]] = {}
 
-    @app.get("/api/vms")
-    def list_vms():
+    def list_main_vms():
         """Proxmox's figure for every VM. A VM linked in VM_MEMORY_HOSTS is read from inside over SSH
         (MemTotal - MemAvailable, the figure the VM itself reports). Each VM says which source it used
         (mem_source): "guest" or "proxmox". A Proxmox figure includes file cache and never warns alone.
@@ -1060,8 +1112,52 @@ def create_app(
                     mem_stale=vmid not in fresh,
                     mem_age=round(now - read_at),
                 )
+            row["host"] = DEFAULT_PVE_HOST
             out_rows.append(row)
         return out_rows
+
+    last_host_errors: list[dict] = []
+
+    @app.get("/api/vms")
+    def list_vms():
+        """The main Proxmox host's VMs, then those of each PVE_EXTRA_HOSTS host. Each row says its host.
+        A host that cannot be read is left out and listed at /api/vms/host-errors."""
+        rows = list_main_vms()
+        extra, errors = list_extra_vms()
+        last_host_errors[:] = errors
+        return rows + extra
+
+    @app.get("/api/vms/host-errors")
+    def vm_host_errors():
+        return {"errors": list(last_host_errors)}
+
+    def list_extra_vms():
+        """VMs from PVE_EXTRA_HOSTS, read from Proxmox only (no guest memory or backups yet).
+        Returns (rows, errors); a host that fails is reported in errors and does not hide the others."""
+        rows: list[dict] = []
+        errors: list[dict] = []
+        for item in settings.extra_pve_hosts:
+            try:
+                data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT, host=item.name) or []
+            except HTTPException as exc:
+                errors.append({"host": item.name, "detail": str(exc.detail)})
+                continue
+            for vm in sorted(data, key=lambda x: x["vmid"]):
+                vmid = vm["vmid"]
+                rows.append({
+                    "vmid": vmid,
+                    "name": vm.get("name") or f"vm-{vmid}",
+                    "status": vm.get("status") or "unknown",
+                    "cpu": round((vm.get("cpu") or 0) * 100, 1),
+                    "uptime": vm.get("uptime") or 0,
+                    "mem_source": "proxmox",
+                    "mem_stale": False,
+                    "mem_age": None,
+                    "mem": round((vm.get("mem") or 0) / GIB, 2),
+                    "maxmem": round((vm.get("maxmem") or 1) / GIB, 2),
+                    "host": item.name,
+                })
+        return rows, errors
 
     backup_reader = backups.BackupReader(lambda path: pve_call("GET", path, HINT_SYS_AUDIT))
     backup_lock = threading.Lock()
@@ -1134,9 +1230,9 @@ def create_app(
         return {"items": items, "message": message}
 
     @app.post("/api/vms/{vmid}/{action}")
-    def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"]):
-        data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM)
-        return {"ok": True, "vmid": vmid, "action": action, "task": data}
+    def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"], host: str = DEFAULT_PVE_HOST):
+        data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM, host=host)
+        return {"ok": True, "vmid": vmid, "action": action, "host": host, "task": data}
 
     @app.get("/api/containers")
     def list_containers():
