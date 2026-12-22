@@ -104,6 +104,8 @@ def check_pihole_hosts(text: str) -> str:
             raise ValueError(f"Check the name {name}: lower-case letters, digits and dashes")
         if not address.startswith(("https://", "http://")) or any(c.isspace() for c in address):
             raise ValueError(f"Check the address for {name}: it must start with https:// or http://")
+        if "@" in urlsplit(address).netloc:
+            raise ValueError(f"Leave out the user name and password for {name}. Put a token in its own field instead")
     return ",".join(items)
 
 
