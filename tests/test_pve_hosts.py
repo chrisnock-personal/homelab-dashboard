@@ -77,3 +77,39 @@ def test_vm_action_goes_to_named_host_and_unknown_host_is_404(client_factory):
     assert asked[-1] == "192.0.2.30"
     assert client.post("/api/vms/111/start").status_code == 200
     assert asked[-1] == "pve.example.com"
+
+
+def test_per_host_token_is_write_only_and_used_for_that_host(tmp_path, monkeypatch):
+    from app import create_app
+    from conftest import fake_ssh, PODMAN_OK, admin_client, healthy_routes, make_pve_transport
+    import secrets_store
+    seen_auth = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "192.0.2.30":
+            seen_auth.append(request.headers.get("authorization", ""))
+        if request.method == "GET" and request.url.path.endswith("/qemu"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": "UPID:sample"})
+
+    app = create_app(_settings_with_lab_b(), ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK}),
+                     pve_transport=httpx.MockTransport(handler), bookmarks_file=tmp_path / "b.json",
+                     people_file=tmp_path / "p.json", chores_file=tmp_path / "c.json", events_file=tmp_path / "e.json",
+                     smarthome_file=tmp_path / "s.json", secrets_file=str(tmp_path / "secrets.db"))
+    client = admin_client(tmp_path / "p.json", app)
+    key = "PVE_TOKEN_SECRET:lab-b"
+    new_secret = "sample-host-token-0192-0000-0000-000003"
+    listing = client.get("/api/config/secrets").json()
+    item = next(i for i in listing["items"] if i["key"] == key)
+    assert item["set"] is True and item["source"] == ".env"
+    assert client.put(f"/api/config/secrets/{key}", json={"value": new_secret}).status_code == 200
+    text = client.get("/api/config/secrets").text
+    assert new_secret not in text
+    client.post("/api/vms/111/start?host=lab-b")
+    assert seen_auth and seen_auth[-1].endswith(new_secret)
+    # Stored value comes back at startup under the .env name
+    env = {}
+    secrets_store.apply_secrets(env, tmp_path / "secrets.db")
+    assert env == {"PVE_TOKEN_SECRET_LAB_B": new_secret}
+    assert client.delete(f"/api/config/secrets/{key}").status_code == 200
+    assert client.put("/api/config/secrets/PVE_TOKEN_SECRET:nope", json={"value": new_secret}).status_code == 404
