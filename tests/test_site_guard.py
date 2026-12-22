@@ -12,7 +12,8 @@ WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/containers/container-ho
           ("PATCH", "/api/people/abc123"), ("POST", "/api/people/abc123/pin"), ("DELETE", "/api/people/abc123"),
           ("POST", "/api/chores"), ("PATCH", "/api/chores/abc123"), ("DELETE", "/api/chores/abc123"),
           ("POST", "/api/chores/abc123/done"), ("DELETE", "/api/chores/abc123/done"),
-          ("POST", "/api/calendar/events"), ("PATCH", "/api/calendar/events/abc123"), ("DELETE", "/api/calendar/events/abc123")]
+          ("POST", "/api/calendar/events"), ("PATCH", "/api/calendar/events/abc123"), ("DELETE", "/api/calendar/events/abc123"),
+          ("PUT", "/api/config/settings/PVE_NODE"), ("DELETE", "/api/config/settings/PVE_NODE")]
 
 
 @pytest.mark.parametrize("method,url", WRITES)

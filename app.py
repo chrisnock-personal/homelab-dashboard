@@ -29,7 +29,7 @@ from typing import Any, Callable, Literal, Optional
 from urllib.parse import quote, urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -51,6 +51,7 @@ import backups
 import certificates
 import causes
 import cleanup
+import config_fields
 import config_store
 import history
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
@@ -267,18 +268,29 @@ def parse_name_list(raw: str) -> frozenset[str]:
     return frozenset(name.strip() for name in raw.split(",") if name.strip())
 
 
+def read_env(environ: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """The settings as text: the process environment with .env filled in, or the dict passed in (tests)."""
+    if environ is not None:
+        return dict(environ)
+    env = dict(os.environ)
+    env_file = _find_env_file(env)
+    if env_file:
+        for key, value in _read_env_file(env_file).items():
+            env.setdefault(key, value)
+    return env
+
+
 def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
-    """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
-    store_error = ""
-    if environ is None:
-        env = dict(os.environ)
-        env_file = _find_env_file(env)
-        if env_file:
-            for key, value in _read_env_file(env_file).items():
-                env.setdefault(key, value)
-        store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
-    else:
-        env = dict(environ)
+    """Read settings from the environment. Pass a dict (tests) to skip the .env file and the settings database."""
+    if environ is not None:
+        return settings_from_env(dict(environ))
+    env = read_env()
+    store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
+    return settings_from_env(env, store_error)
+
+
+def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
+    """Build Settings from text values: the environment, .env and the settings database, already merged."""
     node = env.get("PVE_NODE", "pve").strip() or "pve"
     podman_hosts = parse_podman_hosts(env.get("PODMAN_HOSTS", ""))
     warn_days, bad_days = parse_backup_days(env.get("BACKUP_WARN_DAYS", "").strip(), env.get("BACKUP_BAD_DAYS", "").strip())
@@ -585,7 +597,20 @@ def create_app(
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
-    settings = settings or load_settings()
+    explicit = settings is not None
+    base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
+    if explicit:
+        db_path = config_store.default_path(os.environ, BASE_DIR)
+    else:
+        base_env = read_env()
+        env = dict(base_env)
+        store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
+        settings = settings_from_env(env, store_error)
+        db_path = config_store.default_path(base_env, BASE_DIR)
+    try:
+        settings_db: Optional[config_store.ConfigStore] = config_store.ConfigStore(db_path)
+    except config_store.ConfigStoreError:
+        settings_db = None  # already reported in settings.config_store_error when it came from .env
     run_ssh = ssh_runner or _run_ssh
     store = BookmarkStore(bookmarks_file)
     ha_client = HomeAssistant(settings.ha_url, settings.ha_token, ha_transport) if settings.ha_configured else None
@@ -725,10 +750,93 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Unknown host: {host_name}")
         return target
 
+    def reload_settings() -> None:
+        """Rebuild Settings after a save or a reset: .env values, then the database on top."""
+        nonlocal settings
+        rows = stored_rows() or {}
+        env = dict(base_env)
+        for key, row in rows.items():
+            env[key] = row["value"]
+        settings = settings_from_env(env, "")
+
+    def stored_rows() -> Optional[dict[str, dict[str, str]]]:
+        if settings_db is None:
+            return None
+        try:
+            return settings_db.rows()
+        except config_store.ConfigStoreError:
+            return None
+
+    def setting_item(field: config_fields.Field, rows: Optional[dict[str, dict[str, str]]]) -> dict[str, Any]:
+        env_value = (base_env.get(field.key) or "").strip()
+        row = (rows or {}).get(field.key)
+        if row:
+            value, source = row["value"], "changed here" if row["source"] == "settings" else "copied from .env"
+        else:
+            value, source = env_value, ".env" if env_value else "not set"
+        return {"key": field.key, "label": field.label, "group": field.group, "kind": field.kind,
+                "help": field.help, "value": value, "source": source, "env_value": env_value,
+                "restart": field.key in config_fields.RESTART_KEYS}
+
     @app.get("/api/config/status")
     def config_status() -> dict[str, Any]:
         # Only whether the settings database is in use. No values, no paths.
         return {"ok": not settings.config_store_error, "error": settings.config_store_error}
+
+    @app.get("/api/config/settings")
+    def config_settings(request: Request) -> dict[str, Any]:
+        """The non-secret settings, with where each value comes from. Admins only. No tokens."""
+        require_admin(request)
+        rows = stored_rows()
+        error = settings.config_store_error or ("" if rows is not None else config_store.PUBLIC_ERROR)
+        return {"store_ok": not error, "error": error,
+                "items": [setting_item(field, rows) for field in config_fields.FIELDS]}
+
+    def check_writable(key: str) -> config_fields.Field:
+        field = config_fields.BY_KEY.get(key)
+        if field is None:
+            raise HTTPException(status_code=404, detail="Unknown setting")
+        if settings_db is None:
+            raise HTTPException(status_code=503, detail="The settings database is not available, so nothing can be saved. Settings come from .env.")
+        return field
+
+    @app.put("/api/config/settings/{key}")
+    def config_save(key: str, request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        person = require_admin(request)
+        field = check_writable(key)
+        value = body.get("value")
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail="Send the new value as text")
+        try:
+            normalized = config_fields.validate(key, value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"{field.label}: {exc}")
+        rows = stored_rows() or {}
+        effective = {f.key: (rows[f.key]["value"] if f.key in rows else (base_env.get(f.key) or "").strip())
+                     for f in config_fields.FIELDS}
+        effective[key] = normalized
+        try:
+            config_fields.check_order(effective)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        try:
+            settings_db.set(key, normalized, source="settings", changed_by=person["name"])
+        except config_store.ConfigStoreError:
+            raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
+        reload_settings()
+        return {"ok": True, "item": setting_item(field, stored_rows())}
+
+    @app.delete("/api/config/settings/{key}")
+    def config_reset(key: str, request: Request) -> dict[str, Any]:
+        """Reset to the .env value: the stored value is removed, the history keeps it."""
+        person = require_admin(request)
+        field = check_writable(key)
+        try:
+            settings_db.reset(key, changed_by=person["name"], env_value=(base_env.get(key) or "").strip())
+        except config_store.ConfigStoreError:
+            raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was changed.")
+        reload_settings()
+        return {"ok": True, "item": setting_item(field, stored_rows())}
 
     @app.get("/api/host")
     def get_host_status():

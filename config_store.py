@@ -61,6 +61,8 @@ def _now() -> str:
 
 def _ensure_private_file(path: Path) -> None:
     if path.exists():
+        if not path.is_file():
+            raise OSError("the settings database path is not a file")
         os.chmod(path, 0o600)
         return
     fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
@@ -108,6 +110,33 @@ class ConfigStore:
                     "INSERT INTO history (key, old_value, new_value, source, changed_by, changed_at) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (key, row[0] if row else None, value, source, changed_by, now),
+                )
+        except sqlite3.Error as exc:
+            log.warning("config database %s could not be written: %s", self.path, exc)
+            raise ConfigStoreError(PUBLIC_ERROR) from exc
+
+    def rows(self) -> dict[str, dict[str, str]]:
+        """Stored values with where each came from: {key: {value, source, updated_by, updated_at}}."""
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT key, value, source, updated_by, updated_at FROM settings").fetchall()
+        except sqlite3.Error as exc:
+            log.warning("config database %s could not be read: %s", self.path, exc)
+            raise ConfigStoreError(PUBLIC_ERROR) from exc
+        return {key: {"value": v, "source": s, "updated_by": u, "updated_at": t} for key, v, s, u, t in rows}
+
+    def reset(self, key: str, changed_by: str, env_value: str) -> None:
+        """Remove the stored value so the .env value applies again. The history keeps what was there."""
+        if key not in STORED_KEYS:
+            raise ValueError(f"{key} is not a stored setting")
+        try:
+            with self._lock, self._db:
+                row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+                self._db.execute("DELETE FROM settings WHERE key = ?", (key,))
+                self._db.execute(
+                    "INSERT INTO history (key, old_value, new_value, source, changed_by, changed_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (key, row[0] if row else None, env_value, ".env", changed_by, _now()),
                 )
         except sqlite3.Error as exc:
             log.warning("config database %s could not be written: %s", self.path, exc)
