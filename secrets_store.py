@@ -41,6 +41,10 @@ HOST_KEY_RE = re.compile(r"PVE_TOKEN_SECRET:[a-z0-9][a-z0-9-]{0,31}")
 # Per-host Pi-hole tokens (PIHOLE_HOSTS) use the key PIHOLE_TOKEN:<host name>, read as PIHOLE_TOKEN_<NAME> from .env.
 PIHOLE_KEY_PREFIX = "PIHOLE_TOKEN:"
 PIHOLE_KEY_RE = re.compile(r"PIHOLE_TOKEN:[a-z0-9][a-z0-9-]{0,31}")
+# Proxmox and Home Assistant tokens are bound to the address they were entered for, as the card tokens are.
+# Changing the address drops the stored token until it is entered again; a .env token only works with the .env address.
+ADDRESS_SECRETS = {"PVE_TOKEN_SECRET": "PVE_HOST", "HA_TOKEN": "HA_URL"}
+ADDRESS_FOR_CONFIG = {"PVE_HOST": "PVE_TOKEN_SECRET", "HA_URL": "HA_TOKEN"}
 # Printable ASCII without spaces, 8 to 512 characters. Real tokens are UUIDs or JWT-like strings.
 SECRET_RE = re.compile(r"[\x21-\x7e]{8,512}")
 
@@ -131,6 +135,20 @@ class SecretStore:
             raise SecretStoreError(PUBLIC_ERROR) from exc
         return row[0] if row else None
 
+    def bind(self, key: str, address: str) -> None:
+        """Record the address a stored secret belongs to, without changing its value."""
+        self._check_key(key)
+        try:
+            with self._lock, self._db:
+                self._db.execute(
+                    "INSERT INTO card_bindings (key, address) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET address = excluded.address",
+                    (key, address),
+                )
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be written: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+
     def set(self, key: str, value: str, changed_by: str, address: Optional[str] = None) -> None:
         """Save a value. With address, the value is bound to that address and used only while the card points at it."""
         self._check_key(key)
@@ -176,19 +194,71 @@ class SecretStore:
             self._db.close()
 
 
-def apply_secrets(env: dict[str, str], path: str | Path) -> str:
-    """Put stored secrets over the .env values. Returns "" when all is well, or the public error text."""
+def is_bound_token(key: str) -> bool:
+    """Tokens whose use depends on an address: PVE_TOKEN_SECRET, HA_TOKEN and one per PVE_EXTRA_HOSTS host."""
+    return key in ADDRESS_SECRETS or bool(HOST_KEY_RE.fullmatch(key))
+
+
+def host_addresses(raw: str) -> dict[str, str]:
+    """name -> address from PVE_EXTRA_HOSTS (name|address|node|tokenid, comma separated). Malformed entries are skipped."""
+    out: dict[str, str] = {}
+    for entry in raw.split(","):
+        parts = [part.strip() for part in entry.split("|")]
+        if len(parts) == 4 and all(parts):
+            out[parts[0]] = parts[1].rstrip("/")
+    return out
+
+
+def address_for(key: str, env: Mapping[str, str]) -> str:
+    """The address a bound token belongs to, read from the given settings."""
+    if key in ADDRESS_SECRETS:
+        return (env.get(ADDRESS_SECRETS[key]) or "").strip().rstrip("/")
+    return host_addresses(env.get("PVE_EXTRA_HOSTS", "")).get(key[len(HOST_KEY_PREFIX):], "")
+
+
+def bound_token_keys(env: Mapping[str, str]) -> list[str]:
+    return list(ADDRESS_SECRETS) + [HOST_KEY_PREFIX + name for name in host_addresses(env.get("PVE_EXTRA_HOSTS", ""))]
+
+
+def bind_tokens(env: dict[str, str], env_file: Mapping[str, str], store: "SecretStore") -> None:
+    """Set each address-bound token in env: the saved one when it was entered for the current address, else the
+    .env one when the current address is the .env address, else empty. A saved token with no recorded address
+    (saved before this rule) is bound to the current address once, so an upgrade keeps it working."""
+    for key in bound_token_keys(env):
+        var = env_name(key)
+        addr = address_for(key, env)
+        env_addr = address_for(key, env_file)
+        stored = store.value(key)
+        if stored:
+            bound = store.bound_address(key)
+            if not bound and addr:
+                store.bind(key, addr)
+                bound = addr
+            if bound and bound == addr:
+                env[var] = stored
+                continue
+        if addr and addr == env_addr:  # .env works at its own address only
+            env[var] = (env_file.get(var) or "").strip()
+        elif var in env:
+            env[var] = ""
+
+
+def apply_secrets(env: dict[str, str], path: str | Path, env_file: Optional[Mapping[str, str]] = None) -> str:
+    """Put stored secrets over the .env values. env_file is the .env values alone (before the settings database).
+    Returns "" when all is well, or the public error text."""
+    snapshot = dict(env) if env_file is None else env_file
     try:
         store = SecretStore(path)
     except SecretStoreError as exc:
         return str(exc)
     try:
         for key in store.status():
-            if not is_known_key(key):
+            if not is_known_key(key) or is_bound_token(key):
                 continue
             stored = store.value(key)
             if stored:
                 env[env_name(key)] = stored
+        bind_tokens(env, snapshot, store)
     except SecretStoreError as exc:
         return str(exc)
     finally:

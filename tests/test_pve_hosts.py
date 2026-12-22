@@ -80,6 +80,7 @@ def test_vm_action_goes_to_named_host_and_unknown_host_is_404(client_factory):
 
 
 def test_per_host_token_is_write_only_and_used_for_that_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("PVE_EXTRA_HOSTS", "lab-b|https://192.0.2.30:8006|pve|dashboard@pve!lab")
     from app import create_app
     from conftest import fake_ssh, PODMAN_OK, admin_client
     import secrets_store
@@ -108,9 +109,11 @@ def test_per_host_token_is_write_only_and_used_for_that_host(tmp_path, monkeypat
     client.post("/api/vms/111/start?host=lab-b")
     assert seen_auth and seen_auth[-1].endswith(new_secret)
     # Stored value comes back at startup under the .env name
-    env = {}
+    # The token is used only for the host's address, so the host entry comes with it.
+    env = {"PVE_EXTRA_HOSTS": "lab-b|https://192.0.2.30:8006|pve|dashboard@pve!lab"}
     secrets_store.apply_secrets(env, tmp_path / "secrets.db")
-    assert env == {"PVE_TOKEN_SECRET_LAB_B": new_secret}
+    assert env == {"PVE_EXTRA_HOSTS": "lab-b|https://192.0.2.30:8006|pve|dashboard@pve!lab",
+                   "PVE_TOKEN_SECRET_LAB_B": new_secret}
     assert client.delete(f"/api/config/secrets/{key}").status_code == 200
     assert client.put("/api/config/secrets/PVE_TOKEN_SECRET:nope", json={"value": new_secret}).status_code == 404
 
