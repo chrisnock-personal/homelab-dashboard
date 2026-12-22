@@ -106,7 +106,10 @@ def parse_podman(out: str, now: float, days: int, keep: frozenset[str]) -> dict[
 
     images = []
     for img in _json_list(images_raw):
-        tags = [t for t in (img.get("RepoTags") or []) if isinstance(t, str)]
+        # podman 6 puts image tags in "Names"; older output used "RepoTags".
+        tags = [t for t in (img.get("Names") or []) if isinstance(t, str)]
+        if not tags:
+            tags = [t for t in (img.get("RepoTags") or []) if isinstance(t, str)]
         short_id = str(img.get("Id") or "")[:12]
         name = tags[0] if tags else f"<none> {short_id}"
         containers = _int_or_none(img.get("Containers"))

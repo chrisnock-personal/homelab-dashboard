@@ -257,3 +257,21 @@ def test_cleanup_page_has_no_delete_control():
     end = page.index("</section>", start)
     block = page[start:end]
     assert not re.search(r"delete|remove|prune|destroy", block, re.IGNORECASE)
+
+
+def test_podman6_image_names_come_from_names_field():
+    # podman 6 puts image tags in "Names", not "RepoTags" (invented sample, same shape).
+    images = json.dumps([
+        {"Id": "f00d1111aaaa2222bbbb", "Names": ["docker.io/example/old-tool:9"], "RepoTags": None,
+         "Created": int(NOW - 90 * DAY), "Size": 42_000_000, "Containers": 0, "Dangling": False},
+        {"Id": "f00d3333cccc4444dddd", "Names": ["docker.io/example/keep-me:4"], "RepoTags": None,
+         "Created": int(NOW - 90 * DAY), "Size": 7_000_000, "Containers": 0, "Dangling": False},
+    ])
+    out = images + "\n---CONTAINERS---\n[]\n---VOLUMES---\n[]\n---DF---\n[]"
+    result = cleanup.parse_podman(out, NOW, 30, frozenset({"docker.io/example/keep-me"}))
+    by_name = {img["name"]: img for img in result["images"]}
+    assert "docker.io/example/old-tool:9" in by_name
+    assert by_name["docker.io/example/old-tool:9"]["candidate"] is True
+    assert by_name["docker.io/example/keep-me:4"]["kept"] is True
+    assert by_name["docker.io/example/keep-me:4"]["candidate"] is False
+    assert not any(img["name"].startswith("<none>") for img in result["images"])
