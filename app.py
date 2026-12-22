@@ -727,19 +727,46 @@ def create_app(
             card_readers[name] = cached
         return cached[1]
 
-    def card_env() -> dict[str, str]:
-        """.env, then saved settings, then saved card secrets. Read on each request, so a save applies at once."""
+    card_url_of = {secret: url for url, secret in secrets_store.CARD_URL_SECRETS.items()}
+
+    def norm_address(text: str) -> str:
+        return (text or "").strip().rstrip("/")
+
+    def effective_env() -> dict[str, str]:
+        """.env, then saved settings. No secrets."""
         env = dict(read_env())
         for key, row in (stored_rows() or {}).items():
             env[key] = row["value"]
-        if secret_store is not None:
-            for key in secrets_store.CARD_SECRET_KEYS:
-                try:
-                    stored = secret_store.value(key)
-                except secrets_store.SecretStoreError:
-                    stored = ""
-                if stored:
-                    env[key] = stored
+        return env
+
+    def stored_card_secret(key: str) -> tuple[str, str]:
+        """The saved token and the address it was entered for. ("", "") when none or the store is unreadable."""
+        if secret_store is None:
+            return "", ""
+        try:
+            return secret_store.value(key) or "", secret_store.bound_address(key) or ""
+        except secrets_store.SecretStoreError:
+            return "", ""
+
+    def raw_card_secret(key: str) -> bool:
+        """Whether a token is set for this card, saved or in .env. The value is not returned."""
+        return bool(stored_card_secret(key)[0] or (read_env().get(key) or "").strip())
+
+    def card_env() -> dict[str, str]:
+        """.env, then saved settings, then card secrets. A card secret is used only with the address it was
+        entered for; a .env secret only with the .env address. Read on each request, so a save applies at once."""
+        env = effective_env()
+        env_file = read_env()
+        for secret_key in secrets_store.CARD_SECRET_KEYS:
+            url_key = card_url_of[secret_key]
+            address = norm_address(env.get(url_key, ""))
+            stored, bound = stored_card_secret(secret_key)
+            if stored and bound and bound == address:
+                env[secret_key] = stored
+            elif address and address == norm_address(env_file.get(url_key, "")):
+                env[secret_key] = (env_file.get(secret_key) or "").strip()
+            else:
+                env[secret_key] = ""
         return env
 
     def alerts_now() -> ntfy.Notifier:
@@ -939,9 +966,11 @@ def create_app(
             value, source = row["value"], "changed here" if row["source"] == "settings" else "copied from .env"
         else:
             value, source = env_value, ".env" if env_value else "not set"
+        secret_key = secrets_store.CARD_URL_SECRETS.get(field.key)
         return {"key": field.key, "label": field.label, "group": field.group, "kind": field.kind,
                 "help": field.help, "value": value, "source": source, "env_value": env_value,
-                "restart": field.key in config_fields.RESTART_KEYS}
+                "restart": field.key in config_fields.RESTART_KEYS,
+                "secret_label": secrets_store.SECRET_KEYS[secret_key][0] if secret_key else ""}
 
     @app.get("/api/config/status")
     def config_status() -> dict[str, Any]:
@@ -976,15 +1005,20 @@ def create_app(
             normalized = config_fields.validate(key, value)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"{field.label}: {exc}")
-        pending_secret: Optional[tuple[str, str]] = None
         secret_key = secrets_store.CARD_URL_SECRETS.get(key)
-        if secret_key and normalized != card_env().get(key, "").strip() and card_env().get(secret_key, ""):
-            # A card secret would otherwise be sent to the new address, so it is entered again with the address.
+        entered_secret: Optional[tuple[str, str]] = None
+        if secret_key:
             label = secret_key_label(secret_key)
             entered = body.get("secret")
-            if not isinstance(entered, str) or not entered.strip():
+            if entered is not None and not isinstance(entered, str):
+                raise HTTPException(status_code=400, detail=f"{label}: Send the new value as text")
+            if isinstance(entered, str) and entered.strip():
+                entered_secret = (secret_key, secret_value_from({"value": entered}, label))
+                secret_store_ready()  # checked before the address is saved, so a missing store saves nothing
+            address_changes = norm_address(normalized) != norm_address(effective_env().get(key, ""))
+            if address_changes and entered_secret is None and raw_card_secret(secret_key):
+                # A saved or .env token is never sent to a new address; it is entered again with the address.
                 raise HTTPException(status_code=409, detail=f"Changing this address needs the {label} entered again. Send it with the new address.")
-            pending_secret = (secret_key, secret_value_from({"value": entered}, label))
         rows = stored_rows() or {}
         effective = {f.key: (rows[f.key]["value"] if f.key in rows else (base_env.get(f.key) or "").strip())
                      for f in config_fields.FIELDS}
@@ -993,17 +1027,20 @@ def create_app(
             config_fields.check_order(effective)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        if pending_secret is not None:
-            store = secret_store_ready()
-            try:
-                store.set(pending_secret[0], pending_secret[1], changed_by=person["name"])
-            except secrets_store.SecretStoreError:
-                raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was saved.")
+        # The address is saved first, so a failed save never leaves a new token with the old address.
         try:
             settings_db.set(key, normalized, source="settings", changed_by=person["name"])
         except config_store.ConfigStoreError:
             raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
         reload_settings()
+        if entered_secret is not None:
+            store = secret_store_ready()
+            try:
+                store.set(entered_secret[0], entered_secret[1], changed_by=person["name"],
+                          address=norm_address(normalized))
+            except secrets_store.SecretStoreError:
+                raise HTTPException(status_code=503, detail="The address was saved, but the token could not be written, so the card keeps no token for it. Enter the token again.")
+            apply_secret(entered_secret[0], entered_secret[1])
         return {"ok": True, "item": setting_item(field, stored_rows())}
 
     @app.delete("/api/config/settings/{key}")
@@ -1096,8 +1133,14 @@ def create_app(
         label = secret_key_label(key)
         value = secret_value_from(body, label)
         store = secret_store_ready()
+        address = None
+        if key in secrets_store.CARD_SECRET_KEYS:
+            # A card token is tied to the address it is entered for.
+            address = norm_address(effective_env().get(card_url_of[key], ""))
+            if not address:
+                raise HTTPException(status_code=400, detail=f"{label}: Set the address first, then the token")
         try:
-            store.set(key, value, changed_by=person["name"])
+            store.set(key, value, changed_by=person["name"], address=address)
         except secrets_store.SecretStoreError:
             raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was saved.")
         apply_secret(key, value)

@@ -124,3 +124,67 @@ def test_card_keys_are_known_to_the_secret_store():
         assert key in secrets_store.SECRET_KEYS
     for url_key, secret_key in secrets_store.CARD_URL_SECRETS.items():
         assert secret_key in secrets_store.CARD_SECRET_KEYS
+
+
+def test_address_and_new_token_save_together_and_the_token_follows_the_address(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    seen = []
+    admin = admin_client(people_file, make_app(tmp_path, people_file, ok_transport(seen)))
+    assert admin.put("/api/config/settings/PLEX_URL", json={"value": PLEX}).status_code == 200
+    assert admin.put("/api/config/secrets/PLEX_TOKEN", json={"value": SECRET}).status_code == 200
+    moved = admin.put("/api/config/settings/PLEX_URL", json={"value": PLEX_NEW, "secret": SECRET_NEW})
+    assert moved.status_code == 200 and SECRET_NEW not in moved.text
+    admin.get("/api/plex")
+    assert seen and seen[-1][0].startswith(PLEX_NEW) and seen[-1][1] == SECRET_NEW
+
+
+def test_clearing_the_saved_token_does_not_send_the_env_token_to_a_new_address(tmp_path, people_file, monkeypatch):
+    env = {"PLEX_URL": PLEX, "PLEX_TOKEN": SECRET}
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: dict(env))
+    seen = []
+    admin = admin_client(people_file, make_app(tmp_path, people_file, ok_transport(seen)))
+    assert admin.put("/api/config/settings/PLEX_URL", json={"value": PLEX_NEW, "secret": SECRET_NEW}).status_code == 200
+    assert admin.delete("/api/config/secrets/PLEX_TOKEN").status_code == 200
+    seen.clear()
+    admin.get("/api/plex")
+    assert all(token != SECRET for _, token in seen)
+    assert all(not url.startswith(PLEX_NEW) or token != SECRET for url, token in seen)
+
+
+def test_reset_to_env_address_does_not_send_a_token_saved_for_another_address(tmp_path, people_file, monkeypatch):
+    env = {"PLEX_URL": PLEX, "PLEX_TOKEN": SECRET}
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: dict(env))
+    seen = []
+    admin = admin_client(people_file, make_app(tmp_path, people_file, ok_transport(seen)))
+    assert admin.put("/api/config/settings/PLEX_URL", json={"value": PLEX_NEW, "secret": SECRET_NEW}).status_code == 200
+    assert admin.delete("/api/config/settings/PLEX_URL").status_code == 200
+    seen.clear()
+    admin.get("/api/plex")
+    assert seen and all(token != SECRET_NEW for _, token in seen)
+    assert seen[-1][0].startswith(PLEX) and seen[-1][1] == SECRET  # the .env pair applies again
+
+
+def test_card_address_with_user_name_or_password_is_refused(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    for bad in ("http://user:hunter2-example@192.0.2.50", "http://user@192.0.2.50"):
+        reply = admin.put("/api/config/settings/NZBGET_URL", json={"value": bad})
+        assert reply.status_code == 400
+        assert "hunter2-example" not in reply.text
+
+
+def test_a_refused_address_stores_no_token(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    refused = admin.put("/api/config/settings/PLEX_URL", json={"value": "ftp://192.0.2.40", "secret": SECRET})
+    assert refused.status_code == 400
+    listing = {item["key"]: item for item in admin.get("/api/config/secrets").json()["items"]}
+    assert listing["PLEX_TOKEN"]["set"] is False
+    assert admin.get("/api/config/settings").json()["items"][0]  # settings still readable
+
+
+def test_a_token_needs_an_address_first(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    reply = admin.put("/api/config/secrets/PLEX_TOKEN", json={"value": SECRET})
+    assert reply.status_code == 400 and SECRET not in reply.text

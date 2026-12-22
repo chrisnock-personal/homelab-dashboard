@@ -1799,9 +1799,11 @@ function secretSection(storeOk) {
 function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
 }
-async function configSave(item, input) {
+async function configSave(item, input, secretInput) {
   try {
-    const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, sendJson("PUT", { value: input.value }));
+    const body = { value: input.value };
+    if (secretInput && secretInput.value) body.secret = secretInput.value;
+    const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, sendJson("PUT", body));
     configReplace(reply.item);
     configNote = { ok: true, text: reply.restart ? `${item.label}: saved. Restart the dashboard for it to take effect.` : `${item.label}: saved.` };
   } catch (err) { configNote = { ok: false, text: err.message }; }
@@ -1821,13 +1823,19 @@ function configRow(item, storeOk) {
         h("option", { value: "true" }, "true"), h("option", { value: "false" }, "false"))
     : h("input", { type: item.kind === "number" ? "number" : "text", step: "any", "aria-label": item.label, disabled: !storeOk });
   input.value = item.value;
-  const changed = item.source === "changed here";
+  // A card address comes with its token field: a new address needs the token entered again.
+  const secretInput = item.secret_label
+    ? h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", disabled: !storeOk,
+        placeholder: `${item.secret_label} (needed only when the address changes)`,
+        "aria-label": `${item.secret_label} for the new address` })
+    : null;
   return h("div", { class: "cfg-row" },
     h("div", { class: "cfg-label" }, h("b", {}, item.label), item.help ? h("span", { class: "sm" }, item.help) : null),
     input,
+    secretInput,
     h("span", { class: "sm" }, `Source: ${item.source}${item.restart ? " · restart needed after a change" : ""}`),
     h("div", { class: "acts" },
-      button("Save", `Save ${item.label}`, () => configSave(item, input), "primary", `cfg-save:${item.key}`),
+      button("Save", `Save ${item.label}`, () => configSave(item, input, secretInput), "primary", `cfg-save:${item.key}`),
       button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`)));
 }
 function configSection() {
