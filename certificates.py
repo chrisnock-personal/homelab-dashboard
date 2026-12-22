@@ -202,7 +202,8 @@ class CertificateChecker:
     def _load_seen(self) -> dict[str, dict[str, Any]]:
         try:
             data = json.loads(self._memory.read_text(encoding="utf-8"))
-            return {k: {"fingerprint": str(v["fingerprint"]), "changed_at": None if v["changed_at"] is None else float(v["changed_at"])}
+            return {k: {"fingerprint": str(v["fingerprint"]), "changed_at": None if v["changed_at"] is None else float(v["changed_at"]),
+                        "signer": None if v.get("signer") is None else str(v["signer"]), "unexpected": bool(v.get("unexpected", False))}
                     for k, v in data.items()}
         except FileNotFoundError:
             return {}
@@ -267,12 +268,17 @@ class CertificateChecker:
         label = self._label(where)
         old = self._seen.get(label)
         changed_at = old["changed_at"] if old else None
+        unexpected = bool(old and old.get("unexpected"))
         if result["kind"] == "known":
-            changed_at = None
+            changed_at, unexpected = None, False
         elif old and old["fingerprint"] != result["fingerprint"]:
             changed_at = now
-        self._seen[label] = {"fingerprint": result["fingerprint"], "changed_at": changed_at}
+            # A change to a different authority is "unexpected"; a renewal by the same one is not.
+            unexpected = bool(old.get("signer")) and old.get("signer") != result.get("signer")
+        self._seen[label] = {"fingerprint": result["fingerprint"], "changed_at": changed_at,
+                             "signer": result.get("signer"), "unexpected": unexpected}
         result["changed_at"] = changed_at
+        result["changed_unexpected"] = unexpected
 
     def checked_age(self) -> Optional[float]:
         """Seconds since the check that is longest ago, or None before the first one."""
@@ -283,7 +289,7 @@ class CertificateChecker:
         now, rows = self._clock(), []
         for where, names in self._names.items():
             row: dict[str, Any] = {"names": names, "address": self._label(where), "state": "pending", "problem": None, "kind": None,
-                                   "signer": None, "not_after": None, "days_left": None, "early": False, "name_ok": None, "changed_at": None}
+                                   "signer": None, "not_after": None, "days_left": None, "early": False, "name_ok": None, "changed_at": None, "changed_unexpected": False}
             result = self._results.get(where)
             if result and "problem" in result:
                 row.update(state="unknown", problem=result["problem"])
@@ -292,6 +298,7 @@ class CertificateChecker:
                 changed = result["changed_at"]
                 row.update({k: result[k] for k in ("kind", "signer", "not_after", "name_ok")}, days_left=int(left // DAY), early=early,
                            changed_at=changed if changed is not None and now - changed < SHOW_CHANGE_FOR else None,
+                           changed_unexpected=bool(result.get("changed_unexpected")),
                            state="bad" if early or left < bad_days * DAY else "warn" if left < warn_days * DAY else "ok")
             rows.append(row)
         return sorted(rows, key=lambda r: (r["not_after"] is None, r["not_after"] or 0, r["names"]))

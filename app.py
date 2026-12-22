@@ -140,6 +140,12 @@ class Settings:
     backup_skip_vms: frozenset[int] = frozenset()
     cert_warn_days: float = 30.0
     cert_bad_days: float = 7.0
+    storage_warn_pct: float = 90.0
+    storage_bad_pct: float = 95.0
+    memory_warn_pct: float = 90.0
+    storage_silent: frozenset[str] = frozenset()
+    cert_changed_notice: str = "all"  # all, unexpected or off
+    cert_silent: frozenset[str] = frozenset()
     allowed_hosts: frozenset[str] = frozenset()
     ha_url: str = ""
     ha_token: str = ""
@@ -271,6 +277,24 @@ def parse_backup_days(warn: str, bad: str) -> tuple[float, float]:
     return 2.0, 7.0
 
 
+def parse_threshold_pct(raw: str, default: float) -> float:
+    """A whole percentage from 1 to 100; anything else gives the default."""
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        return default
+    return value if 1 <= value <= 100 else default
+
+
+def parse_names(raw: str) -> frozenset[str]:
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
+def parse_cert_notice(raw: str) -> str:
+    value = raw.strip().lower()
+    return value if value in ("all", "unexpected", "off") else "all"
+
+
 def parse_cert_days(warn: str, bad: str) -> tuple[float, float]:
     """CERT_WARN_DAYS and CERT_BAD_DAYS. If either makes no sense, both go back to 30 and 7."""
     try:
@@ -340,6 +364,8 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
     extra_pve_hosts = parse_pve_hosts(env.get("PVE_EXTRA_HOSTS", ""), env)
     warn_days, bad_days = parse_backup_days(env.get("BACKUP_WARN_DAYS", "").strip(), env.get("BACKUP_BAD_DAYS", "").strip())
     cert_warn, cert_bad = parse_cert_days(env.get("CERT_WARN_DAYS", "").strip(), env.get("CERT_BAD_DAYS", "").strip())
+    storage_warn = parse_threshold_pct(env.get("STORAGE_WARN_PCT", "").strip(), 90.0)
+    storage_bad = parse_threshold_pct(env.get("STORAGE_BAD_PCT", "").strip(), 95.0)
     return Settings(
         pve_host=env.get("PVE_HOST", "").strip().rstrip("/"),
         pve_node=node,
@@ -355,6 +381,12 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
         backup_skip_vms=parse_vm_ids(env.get("BACKUP_SKIP_VMS", "")),
         cert_warn_days=cert_warn,
         cert_bad_days=cert_bad,
+        storage_warn_pct=storage_warn,
+        storage_bad_pct=storage_bad if storage_bad > storage_warn else 95.0,
+        memory_warn_pct=parse_threshold_pct(env.get("MEMORY_WARN_PCT", "").strip(), 90.0),
+        storage_silent=parse_names(env.get("STORAGE_SILENT", "")),
+        cert_changed_notice=parse_cert_notice(env.get("CERT_CHANGED_NOTICE", "")),
+        cert_silent=parse_names(env.get("CERT_SILENT", "")),
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
@@ -1189,6 +1221,18 @@ def create_app(
     backup_lock = threading.Lock()
     cpu_meter = CpuMeter()
     backup_cache: dict[str, Any] = {}
+
+    @app.get("/api/thresholds")
+    def thresholds() -> dict[str, Any]:
+        """The warning levels the summary and bars use. Read-only, no secrets."""
+        return {
+            "storage_warn_pct": settings.storage_warn_pct,
+            "storage_bad_pct": settings.storage_bad_pct,
+            "memory_warn_pct": settings.memory_warn_pct,
+            "storage_silent": sorted(settings.storage_silent),
+            "cert_changed_notice": settings.cert_changed_notice,
+            "cert_silent": sorted(settings.cert_silent),
+        }
 
     @app.get("/api/certificates")
     async def list_certificates():
