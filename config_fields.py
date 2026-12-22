@@ -25,6 +25,12 @@ def _split(text: str) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
 
 
+def check_plain_text(text: str) -> str:
+    if len(text) > 120 or any(ord(ch) < 32 for ch in text):
+        raise ValueError("Use one line of up to 120 characters")
+    return text
+
+
 def check_url(text: str, schemes: tuple[str, ...]) -> str:
     if not text:
         return ""
@@ -32,6 +38,13 @@ def check_url(text: str, schemes: tuple[str, ...]) -> str:
     if parts.scheme not in schemes or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment:
         raise ValueError(f"Use an address like {schemes[0]}://host:port, with no path")
     return text.rstrip("/")
+
+
+def check_card_url(text: str) -> str:
+    """A card address: http or https, no user name or password in it (they would be shown on the page)."""
+    if text and "@" in urlsplit(text).netloc:
+        raise ValueError("Leave out the user name and password. Put a token in its own field instead")
+    return check_url(text, ("http", "https"))
 
 
 def check_name(text: str) -> str:
@@ -209,6 +222,13 @@ FIELDS: tuple[Field, ...] = (
     Field("CERT_SILENT", "Certificates not to warn about", "Certificates", "text", check_names, "Certificate names, comma separated, as the page shows them"),
     Field("ALLOWED_HOSTS", "Names you open the dashboard by", "Access", "text", check_allowed_hosts, "Comma separated. IP addresses always work"),
     Field("HA_URL", "Home Assistant address", "Smart home", "text", lambda t: check_url(t, ("http", "https")), "Empty hides the Smart home tab"),
+    Field("PLEX_URL", "Plex address", "Cards", "text", check_card_url, "Changing it needs the Plex token entered again"),
+    Field("NZBGET_URL", "NZBGet address", "Cards", "text", check_card_url, "Changing it needs the NZBGet password entered again"),
+    Field("NZBGET_USERNAME", "NZBGet user name", "Cards", "text", check_plain_text, "The password is set in the secret field"),
+    Field("SONARR_URL", "Sonarr address", "Cards", "text", check_card_url, "Changing it needs the Sonarr API key entered again"),
+    Field("RADARR_URL", "Radarr address", "Cards", "text", check_card_url, "Changing it needs the Radarr API key entered again"),
+    Field("NTFY_URL", "ntfy address", "Cards", "text", check_card_url, "Changing it needs the ntfy token entered again, if one is set"),
+    Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
     Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
     Field("CLEANUP_KEEP", "Clean-up: names to keep", "Clean-up", "text", check_names, "Comma separated, as the tables show them"),
     Field("CLEANUP_THROWAWAY", "Clean-up: throwaway VM names", "Clean-up", "text", check_names, "Comma separated"),

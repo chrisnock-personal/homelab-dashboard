@@ -61,7 +61,7 @@ def test_listing_is_admin_only_and_never_shows_a_value(tmp_path):
     reply = admin.get("/api/config/secrets")
     assert reply.status_code == 200
     assert SAMPLE not in reply.text
-    assert {item["key"] for item in reply.json()["items"]} == {"PVE_TOKEN_SECRET", "HA_TOKEN"}
+    assert {item["key"] for item in reply.json()["items"]} >= {"PVE_TOKEN_SECRET", "HA_TOKEN"}
 
 
 def test_save_is_used_at_once_and_never_echoed_or_logged(tmp_path, caplog):

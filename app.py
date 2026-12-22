@@ -717,16 +717,73 @@ def create_app(
         items = [link for group in view["groups"] for link in group["links"]] + view["services"]
         return {key for key in map(status_key, items) if key}
 
-    ntfy_env = read_env()
-    alerts = ntfy.from_env(ntfy_env, ntfy_transport)
+    card_readers: dict[str, tuple[Any, Any]] = {}
+
+    def reader_for(name: str, config: Any, make: Callable[[], Any]) -> Any:
+        """Card readers keep their last good figures, so one is rebuilt only when its settings change."""
+        cached = card_readers.get(name)
+        if cached is None or cached[0] != config:
+            cached = (config, make())
+            card_readers[name] = cached
+        return cached[1]
+
+    card_url_of = {secret: url for url, secret in secrets_store.CARD_URL_SECRETS.items()}
+
+    def norm_address(text: str) -> str:
+        return (text or "").strip().rstrip("/")
+
+    def effective_env() -> dict[str, str]:
+        """.env, then saved settings. No secrets."""
+        env = dict(read_env())
+        for key, row in (stored_rows() or {}).items():
+            env[key] = row["value"]
+        return env
+
+    def stored_card_secret(key: str) -> tuple[str, str]:
+        """The saved token and the address it was entered for. ("", "") when none or the store is unreadable."""
+        if secret_store is None:
+            return "", ""
+        try:
+            return secret_store.value(key) or "", secret_store.bound_address(key) or ""
+        except secrets_store.SecretStoreError:
+            return "", ""
+
+    def raw_card_secret(key: str) -> bool:
+        """Whether a token is set for this card, saved or in .env. The value is not returned."""
+        return bool(stored_card_secret(key)[0] or (read_env().get(key) or "").strip())
+
+    def card_env() -> dict[str, str]:
+        """.env, then saved settings, then card secrets. A card secret is used only with the address it was
+        entered for; a .env secret only with the .env address. Read on each request, so a save applies at once."""
+        env = effective_env()
+        env_file = read_env()
+        for secret_key in secrets_store.CARD_SECRET_KEYS:
+            url_key = card_url_of[secret_key]
+            address = norm_address(env.get(url_key, ""))
+            stored, bound = stored_card_secret(secret_key)
+            if stored and bound and bound == address:
+                env[secret_key] = stored
+            elif address and address == norm_address(env_file.get(url_key, "")):
+                env[secret_key] = (env_file.get(secret_key) or "").strip()
+            else:
+                env[secret_key] = ""
+        return env
+
+    def alerts_now() -> ntfy.Notifier:
+        env = card_env()
+        config = (env.get("NTFY_URL", ""), env.get("NTFY_TOPIC", ""), env.get("NTFY_TOKEN", ""))
+        return reader_for("ntfy", config, lambda: ntfy.from_env(env, ntfy_transport))
 
     async def send_alert(address: str, state: str) -> None:
+        alerts = alerts_now()
+        if not alerts.configured:
+            return
         if state == "down":
             await alerts.down(address)
         else:
             await alerts.recovered(address)
 
-    checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert if alerts.configured else None)
+    checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert)
 
     def certificates_to_check() -> list[tuple[str, str]]:
         view = load_bookmarks(bookmarks_file)
@@ -909,9 +966,11 @@ def create_app(
             value, source = row["value"], "changed here" if row["source"] == "settings" else "copied from .env"
         else:
             value, source = env_value, ".env" if env_value else "not set"
+        secret_key = secrets_store.CARD_URL_SECRETS.get(field.key)
         return {"key": field.key, "label": field.label, "group": field.group, "kind": field.kind,
                 "help": field.help, "value": value, "source": source, "env_value": env_value,
-                "restart": field.key in config_fields.RESTART_KEYS}
+                "restart": field.key in config_fields.RESTART_KEYS,
+                "secret_label": secrets_store.SECRET_KEYS[secret_key][0] if secret_key else ""}
 
     @app.get("/api/config/status")
     def config_status() -> dict[str, Any]:
@@ -946,6 +1005,20 @@ def create_app(
             normalized = config_fields.validate(key, value)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"{field.label}: {exc}")
+        secret_key = secrets_store.CARD_URL_SECRETS.get(key)
+        entered_secret: Optional[tuple[str, str]] = None
+        if secret_key:
+            label = secret_key_label(secret_key)
+            entered = body.get("secret")
+            if entered is not None and not isinstance(entered, str):
+                raise HTTPException(status_code=400, detail=f"{label}: Send the new value as text")
+            if isinstance(entered, str) and entered.strip():
+                entered_secret = (secret_key, secret_value_from({"value": entered}, label))
+                secret_store_ready()  # checked before the address is saved, so a missing store saves nothing
+            address_changes = norm_address(normalized) != norm_address(effective_env().get(key, ""))
+            if address_changes and entered_secret is None and raw_card_secret(secret_key):
+                # A saved or .env token is never sent to a new address; it is entered again with the address.
+                raise HTTPException(status_code=409, detail=f"Changing this address needs the {label} entered again. Send it with the new address.")
         rows = stored_rows() or {}
         effective = {f.key: (rows[f.key]["value"] if f.key in rows else (base_env.get(f.key) or "").strip())
                      for f in config_fields.FIELDS}
@@ -954,11 +1027,20 @@ def create_app(
             config_fields.check_order(effective)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        # The address is saved first, so a failed save never leaves a new token with the old address.
         try:
             settings_db.set(key, normalized, source="settings", changed_by=person["name"])
         except config_store.ConfigStoreError:
             raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
         reload_settings()
+        if entered_secret is not None:
+            store = secret_store_ready()
+            try:
+                store.set(entered_secret[0], entered_secret[1], changed_by=person["name"],
+                          address=norm_address(normalized))
+            except secrets_store.SecretStoreError:
+                raise HTTPException(status_code=503, detail="The address was saved, but the token could not be written, so the card keeps no token for it. Enter the token again.")
+            apply_secret(entered_secret[0], entered_secret[1])
         return {"ok": True, "item": setting_item(field, stored_rows())}
 
     @app.delete("/api/config/settings/{key}")
@@ -980,6 +1062,7 @@ def create_app(
         except secrets_store.SecretStoreError:
             stored = None
         in_use = {"PVE_TOKEN_SECRET": settings.pve_token_secret, "HA_TOKEN": settings.ha_token}
+        in_use.update({key: card_env().get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
         catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
         for item in settings.extra_pve_hosts:
             key = secrets_store.host_key(item.name)
@@ -1008,6 +1091,8 @@ def create_app(
             settings = dataclasses.replace(settings, extra_pve_hosts=hosts)
         elif key == "PVE_TOKEN_SECRET":
             settings = dataclasses.replace(settings, pve_token_secret=value)
+        elif key in secrets_store.CARD_SECRET_KEYS:
+            return  # card secrets are read from the store on each request; nothing to rebuild here
         else:
             settings = dataclasses.replace(settings, ha_token=value)
             ha_client = HomeAssistant(settings.ha_url, value, ha_transport) if settings.ha_configured else None
@@ -1048,8 +1133,14 @@ def create_app(
         label = secret_key_label(key)
         value = secret_value_from(body, label)
         store = secret_store_ready()
+        address = None
+        if key in secrets_store.CARD_SECRET_KEYS:
+            # A card token is tied to the address it is entered for.
+            address = norm_address(effective_env().get(card_url_of[key], ""))
+            if not address:
+                raise HTTPException(status_code=400, detail=f"{label}: Set the address first, then the token")
         try:
-            store.set(key, value, changed_by=person["name"])
+            store.set(key, value, changed_by=person["name"], address=address)
         except secrets_store.SecretStoreError:
             raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was saved.")
         apply_secret(key, value)
@@ -1094,6 +1185,8 @@ def create_app(
         require_admin(request)
         label = secret_key_label(key)
         value = secret_value_from(body, label)
+        if key in secrets_store.CARD_SECRET_KEYS:
+            return {"ok": False, "message": "No separate test for this one. The card checks it when it next reads."}
         if key.startswith(secrets_store.HOST_KEY_PREFIX):
             return await run_in_threadpool(probe_proxmox, value, key[len(secrets_store.HOST_KEY_PREFIX):])
         if key == "PVE_TOKEN_SECRET":
@@ -1266,8 +1359,9 @@ def create_app(
     async def send_ntfy_test(request: Request):
         """Sends one test message to the ntfy topic, to check the setup. Admins only. The token is never returned."""
         require_admin(request)
+        alerts = alerts_now()
         if not alerts.configured:
-            return {"ok": False, "error": "NTFY_URL and NTFY_TOPIC are not set in .env"}
+            return {"ok": False, "error": "NTFY_URL and NTFY_TOPIC are not set in Settings or .env"}
         return await alerts.test()
 
     @app.get("/api/pihole")
@@ -1277,37 +1371,44 @@ def create_app(
             return {"hosts": []}
         return {"hosts": await pihole_reader.read_all()}
 
-    nzbget_env = read_env()
-    nzbget_reader = nzbget.NzbgetReader(
-        nzbget_env.get("NZBGET_URL", ""), nzbget_env.get("NZBGET_USERNAME", "").strip(),
-        nzbget_env.get("NZBGET_PASSWORD", ""), transport=nzbget_transport)
+    def nzbget_now() -> nzbget.NzbgetReader:
+        env = card_env()
+        config = (env.get("NZBGET_URL", ""), env.get("NZBGET_USERNAME", "").strip(), env.get("NZBGET_PASSWORD", ""))
+        return reader_for("nzbget", config, lambda: nzbget.NzbgetReader(*config, transport=nzbget_transport))
 
     @app.get("/api/nzbget")
     async def get_nzbget():
         """Read-only. Download speed, queue size and time left from NZBGet. Old figures are marked stale."""
-        if not nzbget_reader.configured:
+        reader = nzbget_now()
+        if not reader.configured:
             return {"configured": False, "row": None}
-        return {"configured": True, "row": await nzbget_reader.read()}
+        return {"configured": True, "row": await reader.read()}
 
-    arr_env = read_env()
-    arr_reader = arr.ArrReader(arr.apps_from_env(arr_env), transport=arr_transport)
+    def arr_now() -> arr.ArrReader:
+        env = card_env()
+        config = tuple(env.get(k, "") for k in ("SONARR_URL", "SONARR_API_KEY", "RADARR_URL", "RADARR_API_KEY"))
+        return reader_for("arr", config, lambda: arr.ArrReader(arr.apps_from_env(env), transport=arr_transport))
 
     @app.get("/api/arr")
     async def get_arr():
         """Read-only. Queued and stuck downloads, recent imports, missing items and warnings for Sonarr and Radarr."""
-        if not arr_reader.configured:
+        reader = arr_now()
+        if not reader.configured:
             return {"configured": False, "rows": []}
-        return {"configured": True, "rows": await arr_reader.read_all()}
+        return {"configured": True, "rows": await reader.read_all()}
 
-    plex_env = read_env()
-    plex_reader = plex.PlexReader(plex_env.get("PLEX_URL", ""), plex_env.get("PLEX_TOKEN", ""), transport=plex_transport)
+    def plex_now() -> plex.PlexReader:
+        env = card_env()
+        config = (env.get("PLEX_URL", ""), env.get("PLEX_TOKEN", ""))
+        return reader_for("plex", config, lambda: plex.PlexReader(*config, transport=plex_transport))
 
     @app.get("/api/plex")
     async def get_plex():
         """Read-only. Current streams and viewers, and item counts per library, from Plex. Old figures are marked stale."""
-        if not plex_reader.configured:
+        reader = plex_now()
+        if not reader.configured:
             return {"configured": False, "row": None}
-        return {"configured": True, "row": await plex_reader.read()}
+        return {"configured": True, "row": await reader.read()}
 
     @app.get("/api/certificates")
     async def list_certificates():

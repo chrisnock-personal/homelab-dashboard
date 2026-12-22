@@ -13,7 +13,7 @@ import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Optional
 
 from config_store import MEMORY, _ensure_private_file
 
@@ -23,6 +23,17 @@ DEFAULT_FILENAME = "secrets.db"
 SECRET_KEYS = {
     "PVE_TOKEN_SECRET": ("Proxmox token secret", "Only the secret. Needs PVEAuditor; add VM.PowerMgmt only if VM actions stay on"),
     "HA_TOKEN": ("Home Assistant token", "A long-lived access token from your Home Assistant profile"),
+    "PLEX_TOKEN": ("Plex token", "The X-Plex-Token from Plex's web app. Never shown again after saving"),
+    "NZBGET_PASSWORD": ("NZBGet password", "The password of the NZBGet user above"),
+    "SONARR_API_KEY": ("Sonarr API key", "Settings > General > Security in Sonarr"),
+    "RADARR_API_KEY": ("Radarr API key", "Settings > General > Security in Radarr"),
+    "NTFY_TOKEN": ("ntfy access token", "Only for a protected ntfy topic. Leave unset for a public one"),
+}
+# Card secrets: set on the Settings tab. Changing the address beside one needs the secret entered again.
+CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "NTFY_TOKEN")
+CARD_URL_SECRETS = {
+    "PLEX_URL": "PLEX_TOKEN", "NZBGET_URL": "NZBGET_PASSWORD", "SONARR_URL": "SONARR_API_KEY",
+    "RADARR_URL": "RADARR_API_KEY", "NTFY_URL": "NTFY_TOKEN",
 }
 # Per-host Proxmox tokens (PVE_EXTRA_HOSTS) use the key PVE_TOKEN_SECRET:<host name>.
 HOST_KEY_PREFIX = "PVE_TOKEN_SECRET:"
@@ -38,6 +49,10 @@ CREATE TABLE IF NOT EXISTS secrets (
     value TEXT NOT NULL,
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS card_bindings (
+    key TEXT PRIMARY KEY,
+    address TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS secret_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,7 +117,19 @@ class SecretStore:
             raise SecretStoreError(PUBLIC_ERROR) from exc
         return {key: {"updated_by": by, "updated_at": at} for key, by, at in rows}
 
-    def set(self, key: str, value: str, changed_by: str) -> None:
+    def bound_address(self, key: str) -> Optional[str]:
+        """The address this stored secret was entered for, or None if it was never recorded."""
+        self._check_key(key)
+        try:
+            with self._lock:
+                row = self._db.execute("SELECT address FROM card_bindings WHERE key = ?", (key,)).fetchone()
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be read: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+        return row[0] if row else None
+
+    def set(self, key: str, value: str, changed_by: str, address: Optional[str] = None) -> None:
+        """Save a value. With address, the value is bound to that address and used only while the card points at it."""
         self._check_key(key)
         try:
             with self._lock, self._db:
@@ -113,6 +140,12 @@ class SecretStore:
                     "updated_at = excluded.updated_at",
                     (key, value, changed_by, now),
                 )
+                if address is not None:
+                    self._db.execute(
+                        "INSERT INTO card_bindings (key, address) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET address = excluded.address",
+                        (key, address),
+                    )
                 self._db.execute(
                     "INSERT INTO secret_history (key, action, changed_by, changed_at) VALUES (?, 'saved', ?, ?)",
                     (key, changed_by, now),
@@ -126,6 +159,7 @@ class SecretStore:
         try:
             with self._lock, self._db:
                 self._db.execute("DELETE FROM secrets WHERE key = ?", (key,))
+                self._db.execute("DELETE FROM card_bindings WHERE key = ?", (key,))
                 self._db.execute(
                     "INSERT INTO secret_history (key, action, changed_by, changed_at) VALUES (?, 'removed', ?, ?)",
                     (key, changed_by, _now()),
