@@ -71,6 +71,9 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .notice{padding:9px 13px;border-radius:10px;font-size:13px;background:var(--surface2);color:var(--text2);border:1px solid var(--border)}
 .notice.err{background:var(--badbg);color:var(--text);border-color:transparent}
 .notice.warn{background:var(--warnbg);color:var(--text);border-color:transparent}
+.cfg-row{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--border)}
+.cfg-row input,.cfg-row select{max-width:420px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
+.cfg-label{display:grid;gap:2px}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 
@@ -1548,7 +1551,65 @@ const MAX_ICON_BYTES = 256 * 1024;
 const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
 let settings = null, settingsError = null, saving = false, addWhenReady = false;
 
+/* Dashboard settings (non-secret): admins only. Shown at the top of the Settings tab. */
+let configSettings = null, configNote = null;
+async function loadConfigSettings() {
+  try { configSettings = await getJson("/api/config/settings"); }
+  catch (_) { configSettings = null; }
+}
+function configReplace(item) {
+  configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
+}
+async function configSave(item, input) {
+  try {
+    const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, sendJson("PUT", { value: input.value }));
+    configReplace(reply.item);
+    configNote = { ok: true, text: reply.restart ? `${item.label}: saved. Restart the dashboard for it to take effect.` : `${item.label}: saved.` };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+async function configReset(item) {
+  try {
+    const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+    configReplace(reply.item);
+    configNote = { ok: true, text: `${item.label}: back to the .env value.` };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+function configRow(item, storeOk) {
+  const input = item.kind === "bool"
+    ? h("select", { "aria-label": item.label, disabled: !storeOk },
+        h("option", { value: "true" }, "true"), h("option", { value: "false" }, "false"))
+    : h("input", { type: item.kind === "number" ? "number" : "text", step: "any", "aria-label": item.label, disabled: !storeOk });
+  input.value = item.value;
+  const changed = item.source === "changed here";
+  return h("div", { class: "cfg-row" },
+    h("div", { class: "cfg-label" }, h("b", {}, item.label), item.help ? h("span", { class: "sm" }, item.help) : null),
+    input,
+    h("span", { class: "sm" }, `Source: ${item.source}${item.restart ? " · restart needed after a change" : ""}`),
+    h("div", { class: "acts" },
+      button("Save", `Save ${item.label}`, () => configSave(item, input), "primary", `cfg-save:${item.key}`),
+      button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`)));
+}
+function configSection() {
+  if (!configSettings) return [];
+  const storeOk = !!configSettings.store_ok;
+  const out = [];
+  if (!storeOk) out.push(h("div", { class: "notice err", role: "alert" }, configSettings.error || "Settings database could not be read. Changes are not possible until it is fixed."));
+  if (configNote) out.push(h("div", { class: configNote.ok ? "notice" : "notice err", role: "status" }, configNote.text));
+  const groups = [];
+  configSettings.items.forEach(item => {
+    let g = groups.find(x => x.name === item.group);
+    if (!g) { g = { name: item.group, items: [] }; groups.push(g); }
+    g.items.push(item);
+  });
+  groups.forEach(g => out.push(h("section", { class: "block" }, settingsHead(`Dashboard: ${g.name}`, []),
+    ...g.items.map(item => configRow(item, storeOk)))));
+  return out;
+}
+
 async function loadSettings() {
+  await loadConfigSettings();
   try {
     settings = await getJson("/api/bookmarks/settings");
     settingsError = null;
@@ -1613,7 +1674,7 @@ function conflictOrError(err) {
 }
 
 function renderSettings() {
-  const view = $("settings-view"), body = [];
+  const view = $("settings-view"), body = configSection();
   if (settingsError) body.push(conflictOrError(settingsError));
   if (!settings) { clear(view, body.length ? body : h("div", { class: "empty" }, "Loading settings…")); return; }
   const restore = button("Restore", null, () => pickFile("application/json,.json", restoreBackup));

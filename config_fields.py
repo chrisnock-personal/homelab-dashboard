@@ -1,0 +1,214 @@
+"""The non-secret settings the Settings tab can change, with their checks.
+
+Every value is checked before it is saved. A bad value is refused with a plain message and nothing is written.
+Secrets (tokens) are not listed here: they stay in .env until issue 52.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from typing import Callable
+from urllib.parse import urlsplit
+
+from config_store import STORED_KEYS
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$")
+SSH_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$")
+SSH_USER_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$")
+LIST_NAME_RE = re.compile(r"^[A-Za-z0-9._:/@+-]{1,200}$")
+VMID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
+
+
+def _split(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def check_url(text: str, schemes: tuple[str, ...]) -> str:
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    if parts.scheme not in schemes or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError(f"Use an address like {schemes[0]}://host:port, with no path")
+    return text.rstrip("/")
+
+
+def check_name(text: str) -> str:
+    if not text:
+        return ""
+    if not NAME_RE.match(text):
+        raise ValueError("Use letters, digits, dots, dashes or underscores, up to 64 characters")
+    return text
+
+
+def check_token_id(text: str) -> str:
+    if not text:
+        return ""
+    if not TOKEN_ID_RE.match(text):
+        raise ValueError("Use the form user@realm!tokenname")
+    return text
+
+
+def check_bool(text: str) -> str:
+    if text.lower() not in ("true", "false"):
+        raise ValueError("Choose true or false")
+    return text.lower()
+
+
+def check_file(text: str) -> str:
+    if not text:
+        return ""
+    if not os.path.isabs(text) or not os.path.isfile(text):
+        raise ValueError("Use the full path of a file that exists on the server")
+    return text
+
+
+def check_hosts(text: str) -> str:
+    items = _split(text)
+    for item in items:
+        if ":" not in item:
+            raise ValueError("Use name:user@address pairs, comma separated")
+        name, target = (part.strip() for part in item.split(":", 1))
+        if not NAME_RE.match(name) or not SSH_RE.match(target):
+            raise ValueError(f"Check the entry for {name or 'a host'}: use name:user@address")
+    return ",".join(items)
+
+
+def check_vm_memory(text: str) -> str:
+    items = _split(text)
+    for item in items:
+        if ":" not in item:
+            raise ValueError("Use vmid:host-name pairs, comma separated")
+        vmid, host = (part.strip() for part in item.split(":", 1))
+        if not VMID_RE.match(vmid) or not NAME_RE.match(host):
+            raise ValueError(f"Check the entry for VM {vmid or '?'}: use vmid:host-name")
+    return ",".join(items)
+
+
+def check_vm_ids(text: str) -> str:
+    items = _split(text)
+    for item in items:
+        if not VMID_RE.match(item):
+            raise ValueError("Use VM IDs (numbers), comma separated")
+    return ",".join(items)
+
+
+def check_names(text: str) -> str:
+    items = _split(text)
+    if len(items) > 100:
+        raise ValueError("Up to 100 names")
+    for item in items:
+        if not LIST_NAME_RE.match(item):
+            raise ValueError(f"Name {item[:40]!r} has characters that are not allowed")
+    return ",".join(items)
+
+
+def check_allowed_hosts(text: str) -> str:
+    items = [item.lower().rstrip(".") for item in _split(text)]
+    for item in items:
+        if not re.match(r"^[a-z0-9][a-z0-9.-]{0,252}$", item):
+            raise ValueError(f"Name {item[:40]!r} is not a valid host name")
+    return ",".join(items)
+
+
+def check_ssh(text: str) -> str:
+    if not text:
+        return ""
+    if not SSH_USER_RE.match(text):
+        raise ValueError("Use user@address, for example deploy@192.0.2.12")
+    return text
+
+
+def check_days(lo: float, hi: float) -> Callable[[str], str]:
+    def check(text: str) -> str:
+        try:
+            value = float(text)
+        except ValueError:
+            raise ValueError("Use a number of days") from None
+        if not (lo <= value <= hi):
+            raise ValueError(f"Use a number from {lo:g} to {hi:g}")
+        return f"{value:g}"
+    return check
+
+
+def check_int_days(text: str) -> str:
+    if not text.isdigit() or not (1 <= int(text) <= 3650):
+        raise ValueError("Use a whole number of days from 1 to 3650")
+    return str(int(text))
+
+
+def check_note(text: str) -> str:
+    if "\n" in text or "\r" in text:
+        raise ValueError("One line only")
+    if len(text) > 300:
+        raise ValueError("Up to 300 characters")
+    return text.strip()
+
+
+@dataclass(frozen=True)
+class Field:
+    key: str
+    label: str
+    group: str
+    kind: str  # "text", "bool" or "number"
+    check: Callable[[str], str]
+    help: str = ""
+
+
+FIELDS: tuple[Field, ...] = (
+    Field("PVE_HOST", "Proxmox address", "Proxmox", "text", lambda t: check_url(t, ("https",)), "For example https://pve.example.com:8006"),
+    Field("PVE_NODE", "Proxmox node name", "Proxmox", "text", check_name),
+    Field("PVE_TOKEN_ID", "Proxmox token id", "Proxmox", "text", check_token_id, "The token id only. The secret stays in .env"),
+    Field("PVE_VERIFY_SSL", "Check the Proxmox certificate", "Proxmox", "bool", check_bool),
+    Field("PVE_CA_FILE", "Proxmox CA file", "Proxmox", "text", check_file, "Full path on the server, or empty"),
+    Field("PODMAN_HOSTS", "Container hosts", "Hosts", "text", check_hosts, "name:user@address, comma separated"),
+    Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
+    Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650)),
+    Field("BACKUP_BAD_DAYS", "Backup turns red after (days)", "Backups", "number", check_days(0, 3650)),
+    Field("BACKUP_SKIP_VMS", "VMs not backed up on purpose", "Backups", "text", check_vm_ids, "VM IDs, comma separated"),
+    Field("CERT_WARN_DAYS", "Certificate turns amber under (days left)", "Certificates", "number", check_days(0, 3650)),
+    Field("CERT_BAD_DAYS", "Certificate turns red under (days left)", "Certificates", "number", check_days(0, 3650)),
+    Field("ALLOWED_HOSTS", "Names you open the dashboard by", "Access", "text", check_allowed_hosts, "Comma separated. IP addresses always work"),
+    Field("HA_URL", "Home Assistant address", "Smart home", "text", lambda t: check_url(t, ("http", "https")), "Empty hides the Smart home tab"),
+    Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
+    Field("CLEANUP_KEEP", "Clean-up: names to keep", "Clean-up", "text", check_names, "Comma separated, as the tables show them"),
+    Field("CLEANUP_THROWAWAY", "Clean-up: throwaway VM names", "Clean-up", "text", check_names, "Comma separated"),
+    Field("CLEANUP_PRUNE_NOTE", "Clean-up: note at the top", "Clean-up", "text", check_note),
+    Field("LIBVIRT_HOST", "Libvirt host (SSH)", "Clean-up", "text", check_ssh, "user@address, or empty"),
+)
+
+BY_KEY = {field.key: field for field in FIELDS}
+
+# Saved here, but the running app reads these only at start, so a restart is needed.
+RESTART_KEYS = frozenset({"HA_URL", "ALLOWED_HOSTS"})
+
+# Pairs that must stay in order: (first, second, rule). Backup ages: amber must come before red.
+# Certificate days left: amber must be above red.
+ORDER_RULES = (
+    ("BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "lt", "Amber must be less than red for backups"),
+    ("CERT_WARN_DAYS", "CERT_BAD_DAYS", "gt", "Amber must be more than red for certificates"),
+)
+
+
+def validate(key: str, text: str) -> str:
+    """Return the normalised value, or raise ValueError with a message for the page."""
+    if key not in BY_KEY or key not in STORED_KEYS:
+        raise KeyError(key)
+    value = text.strip()
+    return BY_KEY[key].check(value)
+
+
+# The defaults the dashboard uses when a value is not set anywhere (see settings_from_env).
+DEFAULTS = {"BACKUP_WARN_DAYS": "2", "BACKUP_BAD_DAYS": "7", "CERT_WARN_DAYS": "30", "CERT_BAD_DAYS": "7"}
+
+
+def check_order(values: dict[str, str]) -> None:
+    """Raise ValueError if a pair in ORDER_RULES is out of order, using the default for an unset half."""
+    for first, second, rule, message in ORDER_RULES:
+        a = values.get(first) or DEFAULTS.get(first, "")
+        b = values.get(second) or DEFAULTS.get(second, "")
+        if not a or not b:
+            continue
+        if (rule == "lt" and not float(a) < float(b)) or (rule == "gt" and not float(a) > float(b)):
+            raise ValueError(message)

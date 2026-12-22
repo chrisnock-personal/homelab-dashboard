@@ -159,9 +159,14 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
 
+**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. Tokens are not shown and cannot be edited there yet.
+
+- Changes to `HA_URL` and `ALLOWED_HOSTS` need a restart of the service to take effect; the tab says so next to them.
+- If `config.db` cannot be read or written, the tab shows the error and the settings cannot be changed until it is fixed.
+
 **Upgrading to the config store:** copy the new `config_store.py`, `app.py`, `static/index.html` and `.gitignore` (or add `config.db*` to it yourself), then restart. The first start creates `config.db`. To go back, stop the service and restart the previous version: it reads `.env` as before.
 
-**New files:** `config_store.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`.
+**New files:** `config_store.py`, `config_fields.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `tests/test_site_guard.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`, `tests/test_config_settings.py`.
 
 ### Certificates
 A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.
