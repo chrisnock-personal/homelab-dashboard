@@ -14,3 +14,7 @@ people.json.bak
 people.json.tmp
 certificates.json
 .certificates.json.*
+config.db
+config.db-journal
+config.db-wal
+config.db-shm

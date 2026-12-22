@@ -51,6 +51,7 @@ import backups
 import certificates
 import causes
 import cleanup
+import config_store
 import history
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
@@ -129,6 +130,7 @@ class Settings:
     cleanup_throwaway: frozenset[str] = frozenset()
     cleanup_prune_note: str = ""
     libvirt_host: str = ""  # ssh target, for example deploy@192.0.2.12; empty hides the nested VMs
+    config_store_error: str = ""  # set when config.db could not be read; settings then come from .env
 
     @property
     def pve_configured(self) -> bool:
@@ -267,12 +269,14 @@ def parse_name_list(raw: str) -> frozenset[str]:
 
 def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     """Read settings from the environment. Pass a dict (tests) to skip the .env file."""
+    store_error = ""
     if environ is None:
         env = dict(os.environ)
         env_file = _find_env_file(env)
         if env_file:
             for key, value in _read_env_file(env_file).items():
                 env.setdefault(key, value)
+        store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
     else:
         env = dict(environ)
     node = env.get("PVE_NODE", "pve").strip() or "pve"
@@ -303,6 +307,7 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         cleanup_throwaway=parse_name_list(env.get("CLEANUP_THROWAWAY", "")),
         cleanup_prune_note=env.get("CLEANUP_PRUNE_NOTE", "").strip()[:300],
         libvirt_host=env.get("LIBVIRT_HOST", "").strip(),
+        config_store_error=store_error,
     )
 
 
@@ -719,6 +724,11 @@ def create_app(
         if not target:
             raise HTTPException(status_code=404, detail=f"Unknown host: {host_name}")
         return target
+
+    @app.get("/api/config/status")
+    def config_status() -> dict[str, Any]:
+        # Only whether the settings database is in use. No values, no paths.
+        return {"ok": not settings.config_store_error, "error": settings.config_store_error}
 
     @app.get("/api/host")
     def get_host_status():
