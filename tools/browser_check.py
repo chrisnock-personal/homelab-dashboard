@@ -1164,9 +1164,8 @@ def select_checks(browser):
         ctx.close()
 
 
-def family_checks(browser, url):
-    """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
-    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+def family_sample():
+    """Sample chores and calendar for the Family tab (sample names only)."""
     week = "2026-12-14"
     chores = {
         "week": week, "today": week, "is_current_week": True,
@@ -1190,6 +1189,13 @@ def family_checks(browser, url):
             {"id": "e3", "title": "Choir", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22", "all_day": False, "start": "18:00", "end": "19:00"},
         ]},
     }
+    return chores, calendar
+
+
+def family_checks(browser, url):
+    """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    chores, calendar = family_sample()
     install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar})
     page.goto(url)
     page.wait_for_selector("#tab-family")
@@ -1595,6 +1601,93 @@ def overview_checks(browser, url):
     ctx.close()
 
 
+def cleanup_sample():
+    """Clean-up candidates with sample names only: two hosts (one not checked) and a libvirt host."""
+    def image(name, size, age, candidate, kept=False):
+        return {"name": name, "size": size, "age_days": age, "candidate": candidate, "kept": kept}
+    return {
+        "generated_at": "2026-12-20T09:30:00Z", "old_days": 30, "keep": ["example-app"],
+        "prune_note": "Weekly prune timer on the example host removes unused images older than 30 days.",
+        "hosts": [
+            {"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None,
+             "images": [image("docker.io/example/app:1", 812_000_000, 74, True),
+                        image("docker.io/example/web:2", 240_000_000, 3, False),
+                        image("example-app:latest", 300_000_000, 5, False, kept=True)],
+             "containers": [{"name": "old-worker", "state": "exited", "stopped_days": 41, "candidate": True, "kept": False},
+                            {"name": "web", "state": "running", "stopped_days": None, "candidate": False, "kept": False}],
+             "volumes": [{"name": "scratch-data", "kept": False, "candidate": True},
+                         {"name": "app-data", "kept": False, "candidate": False}],
+             "reclaimable": {"images": 1_052_000_000, "containers": 0, "volumes": None}},
+            {"host": "container-host-b", "host_ip": "192.0.2.11", "ok": False,
+             "error": "No answer in time. Check that the host is on and reachable.", "images": [], "containers": [], "volumes": [],
+             "reclaimable": {}},
+        ],
+        "libvirt": {"ok": True, "error": None, "free_ram": 6_200_000_000,
+                    "pools": [{"name": "default", "available": 120_000_000_000, "capacity": 500_000_000_000}],
+                    "vms": [{"name": "vm_example_lab", "state": "shut off", "off_days": 62, "kept": False,
+                             "disks": [{"target": "vda", "used": 18_000_000_000, "virtual": 40_000_000_000, "pool": "default"}],
+                             "snapshots": [{"name": "before-upgrade", "age_days": 70}], "flags": ["shut off for 62 days"]}],
+                    "orphans": [{"pool": "default", "name": "old-disk.qcow2", "allocation": 9_000_000_000, "candidate": True}]},
+    }
+
+
+def overview_shots(browser, url):
+    """Project-overview screenshots, sample data only. Element shots, not full page, to keep the files small."""
+    metrics_url = url + "#metrics"
+    chores, calendar = family_sample()
+    family = {"/api/chores": chores, "/api/calendar": calendar}
+
+    for theme in ("dark", "light"):
+        for width, height, touch, suffix in ((1280, 900, False, ""), (390, 844, True, "-phone")):
+            ctx, page, errors = new_page(browser, width, height, theme=theme, touch=touch)
+            install_routes(page, overrides=family)
+            page.goto(url)
+            page.wait_for_selector("#tab-family")
+            page.click("#tab-family")
+            page.wait_for_selector("#family-view .cal-grid")
+            page.locator("#family-view .cal-day", has_text="22").locator(".cal-more").click()
+            page.wait_for_selector("#family-view .cal-panel")
+            page.locator("#family-view").screenshot(path=str(SHOTS / f"family-calendar{suffix}-{theme}.png"))
+            if not suffix:
+                page.locator("#family-view .subtabs button", has_text="Chores").click()
+                page.wait_for_selector("#family-view .family-cards")
+                page.locator("#family-view").screenshot(path=str(SHOTS / f"family-chores-{theme}.png"))
+            ctx.close()
+
+        for width, height, touch, suffix in ((1280, 900, False, ""), (390, 844, True, "-phone")):
+            ctx, page, errors = new_page(browser, width, height, theme=theme, touch=touch)
+            install_routes(page, overrides={"/api/cleanup": cleanup_sample()})
+            page.goto(metrics_url)
+            page.click("#cu-check")
+            page.wait_for_selector("#cu-body .cu-host")
+            page.locator("#cleanup").screenshot(path=str(SHOTS / f"cleanup{suffix}-{theme}.png"))
+            ctx.close()
+
+        ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_selector("text=vm_example_a")
+        page.locator("#certificates").screenshot(path=str(SHOTS / f"certificates-{theme}.png"))
+        page.locator("#vms").screenshot(path=str(SHOTS / f"vms-age-{theme}.png"))
+        page.locator("#vms .head").screenshot(path=str(SHOTS / f"section-age-{theme}.png"))
+        page.locator(".card.kpi.clickable", has_text="Host CPU").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        page.locator("#history-modal .modal").screenshot(path=str(SHOTS / f"history-host-{theme}.png"))
+        page.keyboard.press("Escape")
+        page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        page.locator("#history-modal .modal").screenshot(path=str(SHOTS / f"history-vm-{theme}.png"))
+        page.keyboard.press("Escape")
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
+        install_routes(page, overrides={"/api/vms": (403, "Proxmox accepted the token, but it lacks a permission")})
+        page.goto(metrics_url)
+        page.wait_for_selector("#vms .notice")
+        page.locator("#vms").screenshot(path=str(SHOTS / f"error-cause-{theme}.png"))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -1614,6 +1707,7 @@ def main():
             "settings": lambda: settings_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
+            "shots": lambda: overview_shots(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:
