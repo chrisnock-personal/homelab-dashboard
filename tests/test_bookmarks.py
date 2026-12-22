@@ -31,6 +31,7 @@ def test_host_names_are_filled_in_for_links_and_services(path, client):
     reply = client.get("/api/bookmarks")
     assert reply.status_code == 200 and reply.json() == {
         "display": "comfortable",
+        "sort": "defined",
         "groups": [{"name": "Media", "shown": True, "links": [
             {"name": "Player", "note": "Films", "url": "http://192.0.2.20:32400/web", "mark": "Pl",
              "icon": None, "icon_dark": None, "backing": None, "status": "unchecked"}]}],
@@ -159,6 +160,18 @@ def test_display_is_comfortable_unless_the_file_says_compact(path, client):
     assert client.get("/api/bookmarks").json()["display"] == "comfortable"
     path.write_text(json.dumps({**one_link(), "display": "compact"}))
     assert client.get("/api/bookmarks").json()["display"] == "compact"
+
+
+def test_sort_is_as_defined_unless_the_file_says_az(path, client):
+    path.write_text(json.dumps(one_link()))
+    assert client.get("/api/bookmarks").json()["sort"] == "defined"
+    path.write_text(json.dumps({**one_link(), "sort": "az"}))
+    assert client.get("/api/bookmarks").json()["sort"] == "az"
+
+
+def test_an_unknown_sort_is_an_error_naming_the_key(path):
+    error = error_for(path, {**one_link(), "sort": "newest"})
+    assert '"sort"' in str(error)
 
 
 def test_a_group_can_be_hidden_and_keeps_its_links(path, client):

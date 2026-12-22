@@ -1555,7 +1555,8 @@ function renderBookmarks() {
   const groups = allGroups.filter(g => g.shown !== false);
   const broken = [], body = [];
   for (const g of groups) {
-    const tiles = g.links.filter(l => matches(l.name, l.note, shownAddress(l.url))).map(l => (compact ? compactTile(l) : linkTile(l)) || (broken.push(l.name), null)).filter(Boolean);
+    const ordered = bookmarks.sort === "az" ? [...g.links].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })) : g.links;
+    const tiles = ordered.filter(l => matches(l.name, l.note, shownAddress(l.url))).map(l => (compact ? compactTile(l) : linkTile(l)) || (broken.push(l.name), null)).filter(Boolean);
     const total = g.links.length;
     if (tiles.length) body.push(linkSection(g.name, q ? `${tiles.length} of ${total}` : `${total} link${total === 1 ? "" : "s"}`, h("div", { class: "links" }, tiles)));
   }
@@ -1806,8 +1807,12 @@ function renderSettings() {
   const display = h("select", { "aria-label": "Display", "data-key": "display", onchange: (e) => quickChange(d => { d.display = e.target.value; }, `Display: ${e.target.value}`, "display") },
     h("option", { value: "comfortable" }, "Comfortable"), h("option", { value: "compact" }, "Compact"));
   display.value = data.display === "compact" ? "compact" : "comfortable";
+  const order = h("select", { "aria-label": "Order", "data-key": "sort", onchange: (e) => quickChange(d => { d.sort = e.target.value; }, `Order: ${e.target.value === "az" ? "A to Z" : "as defined"}`, "sort") },
+    h("option", { value: "defined" }, "As defined"), h("option", { value: "az" }, "A to Z"));
+  order.value = data.sort === "az" ? "az" : "defined";
   body.push(h("section", { class: "block" }, settingsHead("Display", []),
-    h("span", { class: "sm" }, "Comfortable shows the current tiles. Compact shows smaller tiles with a status dot, and the address behind an \"i\" button. Saved on the server, so every device sees the same."), display));
+    h("span", { class: "sm" }, "Comfortable shows the current tiles. Compact shows smaller tiles with a status dot, and the address behind an \"i\" button. Saved on the server, so every device sees the same."), display,
+    h("span", { class: "sm" }, "Order: as defined keeps the order you set with the arrows. A to Z sorts the links inside each group by name; groups keep their order."), order));
   data.groups.forEach((group, g) => {
     const name = shown.groups[g].name, count = group.links.length;
     body.push(h("section", { class: "block" }, settingsHead(name, [

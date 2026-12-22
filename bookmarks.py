@@ -42,6 +42,7 @@ BUILTIN_ICONS = (
     "phone", "server", "router", "terminal", "dashboard", "homelab",
 )
 DISPLAYS = ("comfortable", "compact")
+SORTS = ("defined", "az")
 BACKINGS = ("light", "dark", "fill")
 ICON_FILE_RE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|webp)")
 ICON_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
@@ -151,6 +152,9 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
     display = data.get("display", "comfortable")
     if display not in DISPLAYS:
         raise _mistake('"display"', f'it must be one of {", ".join(DISPLAYS)}')
+    sort = data.get("sort", "defined")
+    if sort not in SORTS:
+        raise _mistake('"sort"', f'it must be one of {", ".join(SORTS)}')
 
     groups = []
     for number, raw_group in enumerate(_objects(data, "groups", "the top level"), 1):
@@ -200,7 +204,7 @@ def check_bookmarks(data: Any) -> dict[str, Any]:
                 "check": _check_flag(raw, where),
             }
         )
-    return {"display": display, "groups": groups, "services": services}
+    return {"display": display, "sort": sort, "groups": groups, "services": services}
 
 
 def _read(path: Path) -> Optional[bytes]:
