@@ -5,17 +5,23 @@ The browser never talks to a Pi-hole. Each server is listed in PIHOLE_HOSTS
 PIHOLE_TOKEN_<NAME> in .env. The token stays on the server: it is never sent
 to the page, never logged, and never put in an error message.
 
-Only reads are made (sign in, stats summary, blocking status). If a server
-cannot be read, its last good figures are shown and marked old.
+Only reads are made (sign in, stats summary, blocking status). One session is
+kept per server and reused; a new sign-in happens only when the server answers
+401 (session ended or token refused). If a server cannot be read, its last good
+figures are shown and marked old.
+
+PIHOLE_CA_FILE (optional) is a PEM file with the CA that signed a Pi-hole's
+https certificate. There is no switch that turns certificate checking off.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import ssl
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import httpx
 
@@ -65,33 +71,60 @@ class PiholeError(Exception):
     """A read failed. The message is safe to show: it never contains the token."""
 
 
+class _SessionEnded(PiholeError):
+    """The server answered 401 to a read: the session is gone."""
+
+
 class PiholeReader:
-    def __init__(self, hosts: tuple[PiholeHost, ...], transport: Optional[httpx.AsyncBaseTransport] = None):
+    def __init__(self, hosts: tuple[PiholeHost, ...], transport: Optional[httpx.AsyncBaseTransport] = None,
+                 ca_file: str = ""):
         self.hosts = hosts
         self.transport = transport
+        self.ca_file = ca_file
         self.last_good: dict[str, dict[str, Any]] = {}
+        self.sessions: dict[str, str] = {}  # host name -> session id, kept in memory only
+
+    def _verify(self) -> Union[bool, ssl.SSLContext]:
+        """Read on every call, so a corrected CA file needs no restart. Checking is always on."""
+        if not self.ca_file:
+            return True
+        try:
+            context = ssl.create_default_context(cafile=self.ca_file)
+        except (OSError, ValueError):
+            raise PiholeError("PIHOLE_CA_FILE could not be read as a certificate")
+        # Private CA certificates often lack the key usage field that newer Python refuses in strict mode.
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        return context
+
+    def _failed_row(self, host: PiholeHost, exc: PiholeError) -> dict[str, Any]:
+        log.warning("Pi-hole %s could not be read: %s", host.name, exc)
+        good = self.last_good.get(host.name)
+        base = good or {"blocked_today": None, "total_queries": None, "dns_up": None, "at": None}
+        return {"name": host.name, "ok": False, "stale": good is not None, "error": str(exc), **base}
 
     async def read_all(self) -> list[dict[str, Any]]:
+        try:
+            verify = self._verify()
+        except PiholeError as exc:
+            return [self._failed_row(host, exc) for host in self.hosts]
         rows = []
-        async with httpx.AsyncClient(timeout=TIMEOUT, transport=self.transport) as client:
+        async with httpx.AsyncClient(timeout=TIMEOUT, transport=self.transport, verify=verify) as client:
             for host in self.hosts:
                 try:
                     figures = await self._read_host(client, host)
                     self.last_good[host.name] = {**figures, "at": time.time()}
                     rows.append({"name": host.name, "ok": True, "stale": False, "error": None, **figures, "at": self.last_good[host.name]["at"]})
                 except PiholeError as exc:
-                    log.warning("Pi-hole %s could not be read: %s", host.name, exc)
-                    good = self.last_good.get(host.name)
-                    base = good or {"blocked_today": None, "total_queries": None, "dns_up": None, "at": None}
-                    rows.append({"name": host.name, "ok": False, "stale": good is not None, "error": str(exc), **base})
+                    rows.append(self._failed_row(host, exc))
         return rows
 
-    async def _read_host(self, client: httpx.AsyncClient, host: PiholeHost) -> dict[str, Any]:
+    async def _sign_in(self, client: httpx.AsyncClient, host: PiholeHost) -> str:
         try:
             auth = await client.post(f"{host.address}/api/auth", json={"password": host.token})
         except httpx.HTTPError:
             raise PiholeError("could not reach the server")
         if auth.status_code in (401, 403):
+            self.sessions.pop(host.name, None)
             raise PiholeError("the token was refused")
         if auth.status_code != 200:
             raise PiholeError(f"sign-in failed (HTTP {auth.status_code})")
@@ -100,7 +133,19 @@ class PiholeReader:
         sid = session.get("sid") if isinstance(session, dict) else None
         if not sid:
             raise PiholeError("the sign-in reply had no session")
+        self.sessions[host.name] = sid
+        return sid
 
+    async def _read_host(self, client: httpx.AsyncClient, host: PiholeHost) -> dict[str, Any]:
+        sid = self.sessions.get(host.name) or await self._sign_in(client, host)
+        try:
+            return await self._read_figures(client, host, sid)
+        except _SessionEnded:
+            # The session expired or was ended on the server: sign in once more and read again.
+            sid = await self._sign_in(client, host)
+            return await self._read_figures(client, host, sid)
+
+    async def _read_figures(self, client: httpx.AsyncClient, host: PiholeHost, sid: str) -> dict[str, Any]:
         headers = {"X-FTL-SID": sid}
         summary = await self._get(client, host, "/api/stats/summary", headers)
         blocking = await self._get(client, host, "/api/dns/blocking", headers)
@@ -120,6 +165,9 @@ class PiholeReader:
             resp = await client.get(f"{host.address}{path}", headers=headers)
         except httpx.HTTPError:
             raise PiholeError("could not reach the server")
+        if resp.status_code == 401:
+            self.sessions.pop(host.name, None)
+            raise _SessionEnded("the session was refused")
         if resp.status_code != 200:
             raise PiholeError(f"{path} failed (HTTP {resp.status_code})")
         return _json(resp)

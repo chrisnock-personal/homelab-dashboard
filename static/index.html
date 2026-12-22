@@ -76,6 +76,13 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .cfg-label{display:grid;gap:2px}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
+.pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.pihole-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:13.5px;color:var(--text)}
+.pihole-card.old{border-style:dashed;border-color:var(--warn)}
+.pihole-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pihole-figs{display:flex;flex-direction:column;gap:3px}
+.pihole-card.old .pihole-figs{opacity:.75}
+.pihole-note{color:var(--text2)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
@@ -840,10 +847,13 @@ function renderPihole() {
           h("div", {}, h("b", {}, `${r.blocked_today}`), " ads and trackers blocked today"),
           h("div", {}, `${r.total_queries} queries today`),
           h("div", {}, r.dns_up ? "DNS is up" : "DNS is off or paused"));
+    const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
     return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
-      h("b", {}, r.name),
-      r.stale ? h("div", { class: "backup warn" }, `Old data. ${r.error}. Figures from ${new Date(r.at * 1000).toLocaleString()}.`) : null,
-      figures);
+      h("div", { class: "pihole-head" },
+        h("b", {}, r.name),
+        r.stale ? h("span", { class: "tag" }, "Old data") : null),
+      h("div", { class: "pihole-figs" }, figures),
+      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
   });
   clear($("pihole-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
 }

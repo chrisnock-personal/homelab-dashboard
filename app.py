@@ -1242,7 +1242,8 @@ def create_app(
 
     pihole_env = read_env()
     pihole_reader = pihole.PiholeReader(
-        pihole.parse_pihole_hosts(pihole_env.get("PIHOLE_HOSTS", ""), pihole_env), transport=pihole_transport)
+        pihole.parse_pihole_hosts(pihole_env.get("PIHOLE_HOSTS", ""), pihole_env), transport=pihole_transport,
+        ca_file=pihole_env.get("PIHOLE_CA_FILE", "").strip())
 
     @app.get("/api/pihole")
     async def get_pihole():

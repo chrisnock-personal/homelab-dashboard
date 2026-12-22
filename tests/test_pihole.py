@@ -2,6 +2,10 @@
 
 import asyncio
 import json
+import shutil
+import ssl
+import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
@@ -55,7 +59,8 @@ def test_dns_off_is_reported_as_not_up():
 def test_a_refused_token_keeps_last_good_figures_marked_old():
     good = PiholeReader(hosts("home|https://192.0.2.53", ENV), transport=fake_pihole())
     read(good)
-    good.transport = fake_pihole(sign_in=401)
+    # The server ended the session and now refuses the token on sign-in.
+    good.transport = httpx.MockTransport(lambda request: httpx.Response(401, json={}))
     row = read(good)[0]
     assert row["ok"] is False and row["stale"] is True
     assert row["blocked_today"] == 310 and row["error"] == "the token was refused"
@@ -89,3 +94,84 @@ def test_bad_entries_are_skipped(raw):
 
 def test_a_repeated_name_is_skipped_once():
     assert [h.name for h in parse_pihole_hosts("home|https://192.0.2.53,home|https://192.0.2.99", ENV)] == ["home"]
+
+
+class CountingPihole:
+    """Fake v6 API that counts sign-ins. valid_sids lets a test end a session on the server."""
+
+    def __init__(self):
+        self.sign_ins = 0
+        self.attempts = 0
+        self.valid_sids = set()
+        self.next = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth":
+            self.attempts += 1
+            if json.loads(request.read()).get("password") != TOKEN:
+                return httpx.Response(401, json={})
+            self.sign_ins += 1
+            self.next += 1
+            sid = f"sid-{self.next}"
+            self.valid_sids.add(sid)
+            return httpx.Response(200, json={"session": {"sid": sid, "valid": True}})
+        if request.headers.get("X-FTL-SID") not in self.valid_sids:
+            return httpx.Response(401, json={})
+        if request.url.path == "/api/stats/summary":
+            return httpx.Response(200, json={"queries": {"total": 1200, "blocked": 310}})
+        if request.url.path == "/api/dns/blocking":
+            return httpx.Response(200, json={"blocking": "enabled"})
+        return httpx.Response(404)
+
+
+def test_two_reads_sign_in_once_and_reuse_the_session():
+    server = CountingPihole()
+    reader = PiholeReader(hosts("home|https://192.0.2.53", ENV), transport=httpx.MockTransport(server))
+    assert read(reader)[0]["ok"] is True
+    assert read(reader)[0]["ok"] is True
+    assert server.sign_ins == 1
+
+
+def test_an_ended_session_is_replaced_with_one_new_sign_in():
+    server = CountingPihole()
+    reader = PiholeReader(hosts("home|https://192.0.2.53", ENV), transport=httpx.MockTransport(server))
+    read(reader)
+    server.valid_sids.clear()  # the server ended the session
+    row = read(reader)[0]
+    assert row["ok"] is True and row["blocked_today"] == 310
+    assert server.sign_ins == 2
+
+
+def test_a_refused_token_is_not_retried_in_a_loop():
+    server = CountingPihole()
+    reader = PiholeReader(hosts("home|https://192.0.2.53", {"PIHOLE_TOKEN_HOME": "wrong"}), transport=httpx.MockTransport(server))
+    row = read(reader)[0]
+    assert row["ok"] is False and row["error"] == "the token was refused"
+    assert server.attempts == 1  # one sign-in try per read, no loop
+
+
+def test_a_bad_ca_file_is_an_error_on_each_card_not_a_silent_fallback():
+    reader = PiholeReader(hosts("home|https://192.0.2.53", ENV), ca_file="/nonexistent/pihole-ca.pem")
+    rows = read(reader)
+    assert rows[0]["ok"] is False and rows[0]["blocked_today"] is None
+    assert "PIHOLE_CA_FILE" in rows[0]["error"]
+
+
+def test_checking_is_on_by_default_and_a_good_ca_file_is_used(tmp_path):
+    assert PiholeReader(hosts())._verify() is True
+    openssl = shutil.which("openssl")
+    if not openssl:
+        pytest.skip("openssl is not installed")
+    pem = tmp_path / "pihole-ca.pem"
+    subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(tmp_path / "k.pem"),
+                    "-out", str(pem), "-subj", "/CN=test-private-ca", "-days", "2"], check=True, capture_output=True)
+    context = PiholeReader(hosts(), ca_file=str(pem))._verify()
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_the_card_has_styles_and_an_old_data_tag():
+    page = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
+    for selector in (".pihole-grid{", ".pihole-card{", ".pihole-card.old{", ".pihole-card.old .pihole-figs{"):
+        assert selector in page
+    assert '"Old data"' in page
