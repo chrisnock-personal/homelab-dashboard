@@ -1574,6 +1574,71 @@ let configSettings = null, configNote = null;
 async function loadConfigSettings() {
   try { configSettings = await getJson("/api/config/settings"); }
   catch (_) { configSettings = null; }
+  await loadSecretStatus();
+}
+
+/* Write-only tokens. A saved value is never sent back: the page shows only whether one is set and who changed it.
+   Drafts are kept in memory until saved or removed, so a test does not clear what was typed. */
+let configSecrets = null;
+const secretDrafts = {};
+async function loadSecretStatus() {
+  try { configSecrets = await getJson("/api/config/secrets"); }
+  catch (_) { configSecrets = null; }
+}
+function secretsAllowed() {
+  return location.protocol === "https:" || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(location.hostname);
+}
+async function secretSave(item, input) {
+  try {
+    const reply = await getJson(`/api/config/secrets/${encodeURIComponent(item.key)}`, sendJson("PUT", { value: input.value }));
+    configSecrets.items = configSecrets.items.map(i => (i.key === item.key ? reply.item : i));
+    delete secretDrafts[item.key];
+    configNote = { ok: true, text: `${item.label}: saved and in use now. The value is not shown again.` };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+async function secretTest(item, input) {
+  try {
+    const reply = await getJson(`/api/config/secrets/${encodeURIComponent(item.key)}/test`, sendJson("POST", { value: input.value }));
+    configNote = { ok: reply.ok, text: `${item.label}: ${reply.message}` };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+async function secretRemove(item) {
+  try {
+    const reply = await getJson(`/api/config/secrets/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+    configSecrets.items = configSecrets.items.map(i => (i.key === item.key ? reply.item : i));
+    delete secretDrafts[item.key];
+    configNote = { ok: true, text: reply.item.set ? `${item.label}: removed. The .env value applies again.` : `${item.label}: removed.` };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+function secretRow(item, storeOk) {
+  const input = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", "aria-label": `New ${item.label}`,
+    disabled: !storeOk, oninput: (e) => { secretDrafts[item.key] = e.target.value; } });
+  input.value = secretDrafts[item.key] || "";
+  const when = item.updated_at ? `, changed by ${item.updated_by} on ${item.updated_at.replace("T", " ").slice(0, 16)}` : "";
+  const status = item.set ? `Set (${item.source}${when})` : "Not set";
+  return h("div", { class: "cfg-row" },
+    h("div", { class: "cfg-label" }, h("b", {}, item.label), h("span", { class: "sm" }, item.help)),
+    input,
+    h("span", { class: "sm" }, status),
+    h("div", { class: "acts" },
+      button("Test", `Test ${item.label}`, () => secretTest(item, input), null, `secret-test:${item.key}`),
+      button("Save", `Save ${item.label}`, () => secretSave(item, input), "primary", `secret-save:${item.key}`),
+      item.source === "set here" ? button("Remove", `Remove saved ${item.label}`, () => secretRemove(item), "btn-stop", `secret-remove:${item.key}`) : null));
+}
+function secretSection(storeOk) {
+  if (!configSecrets) return null;
+  const note = !secretsAllowed()
+    ? h("div", { class: "notice err", role: "alert" }, "Tokens can only be changed over HTTPS or from a LAN address. Open the dashboard that way to change them.")
+    : null;
+  const usable = storeOk && configSecrets.store_ok && secretsAllowed();
+  return h("section", { class: "block" }, settingsHead("Dashboard: Tokens", []),
+    h("span", { class: "sm" }, "Write-only: a saved token is never shown again, only replaced or removed. Give Proxmox the PVEAuditor role, plus VM.PowerMgmt only if VM actions stay on."),
+    !configSecrets.store_ok ? h("div", { class: "notice err", role: "alert" }, configSecrets.error) : null,
+    note,
+    ...(usable ? configSecrets.items.map(item => secretRow(item, true)) : []));
 }
 function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
@@ -1623,6 +1688,8 @@ function configSection() {
   });
   groups.forEach(g => out.push(h("section", { class: "block" }, settingsHead(`Dashboard: ${g.name}`, []),
     ...g.items.map(item => configRow(item, storeOk)))));
+  const tokens = secretSection(storeOk);
+  if (tokens) out.push(tokens);
   return out;
 }
 

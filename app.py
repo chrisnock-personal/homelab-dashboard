@@ -11,6 +11,7 @@ background whether they answer.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import ipaddress
 import json
 import logging
@@ -54,6 +55,7 @@ import cleanup
 import config_fields
 import config_store
 import history
+import secrets_store
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -286,6 +288,7 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
         return settings_from_env(dict(environ))
     env = read_env()
     store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
+    secrets_store.apply_secrets(env, secrets_store.default_path(env, BASE_DIR))
     return settings_from_env(env, store_error)
 
 
@@ -596,21 +599,29 @@ def create_app(
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
+    secrets_file: Optional[str] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
     if explicit:
         db_path = config_store.default_path(os.environ, BASE_DIR)
+        secrets_path = secrets_file or secrets_store.default_path(os.environ, BASE_DIR)
     else:
         base_env = read_env()
         env = dict(base_env)
         store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
+        secrets_path = secrets_file or secrets_store.default_path(base_env, BASE_DIR)
+        secrets_store.apply_secrets(env, secrets_path)  # logged there; if unreadable, the .env tokens stay
         settings = settings_from_env(env, store_error)
         db_path = config_store.default_path(base_env, BASE_DIR)
     try:
         settings_db: Optional[config_store.ConfigStore] = config_store.ConfigStore(db_path)
     except config_store.ConfigStoreError:
         settings_db = None  # already reported in settings.config_store_error when it came from .env
+    try:
+        secret_store: Optional[secrets_store.SecretStore] = secrets_store.SecretStore(secrets_path)
+    except secrets_store.SecretStoreError:
+        secret_store = None  # the status endpoint says so; tokens keep their .env values
     run_ssh = ssh_runner or _run_ssh
     store = BookmarkStore(bookmarks_file)
     ha_client = HomeAssistant(settings.ha_url, settings.ha_token, ha_transport) if settings.ha_configured else None
@@ -757,7 +768,19 @@ def create_app(
         env = dict(base_env)
         for key, row in rows.items():
             env[key] = row["value"]
+        for key in secrets_store.SECRET_KEYS:
+            stored = stored_secret(key)
+            if stored:
+                env[key] = stored
         settings = settings_from_env(env, "")
+
+    def stored_secret(key: str) -> str:
+        if secret_store is None:
+            return ""
+        try:
+            return secret_store.value(key)
+        except secrets_store.SecretStoreError:
+            return ""
 
     def stored_rows() -> Optional[dict[str, dict[str, str]]]:
         if settings_db is None:
@@ -837,6 +860,121 @@ def create_app(
             raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was changed.")
         reload_settings()
         return {"ok": True, "item": setting_item(field, stored_rows())}
+
+    def secret_listing() -> dict[str, Any]:
+        """Which secrets are set and who changed them last. Never a value."""
+        try:
+            stored: Optional[dict[str, dict[str, str]]] = secret_store.status() if secret_store else None
+        except secrets_store.SecretStoreError:
+            stored = None
+        in_use = {"PVE_TOKEN_SECRET": settings.pve_token_secret, "HA_TOKEN": settings.ha_token}
+        items = []
+        for key, (label, help_text) in secrets_store.SECRET_KEYS.items():
+            row = (stored or {}).get(key)
+            source = "set here" if row else (".env" if in_use[key] else "not set")
+            items.append({"key": key, "label": label, "help": help_text, "set": bool(in_use[key]), "source": source,
+                          "updated_by": row["updated_by"] if row else "", "updated_at": row["updated_at"] if row else ""})
+        return {"store_ok": stored is not None, "error": "" if stored is not None else secrets_store.PUBLIC_ERROR,
+                "items": items}
+
+    def secret_item(key: str) -> dict[str, Any]:
+        return next(item for item in secret_listing()["items"] if item["key"] == key)
+
+    def apply_secret(key: str, value: str) -> None:
+        """Use a saved token at once. Proxmox calls read the token on each request; Home Assistant is rebuilt."""
+        nonlocal settings, ha_client, ha_cache
+        if key == "PVE_TOKEN_SECRET":
+            settings = dataclasses.replace(settings, pve_token_secret=value)
+        else:
+            settings = dataclasses.replace(settings, ha_token=value)
+            ha_client = HomeAssistant(settings.ha_url, value, ha_transport) if settings.ha_configured else None
+            ha_cache = StateCache(ha_client) if ha_client else None
+
+    def secret_key_label(key: str) -> str:
+        if key not in secrets_store.SECRET_KEYS:
+            raise HTTPException(status_code=404, detail="Unknown secret")
+        return secrets_store.SECRET_KEYS[key][0]
+
+    def secret_value_from(body: dict[str, Any], label: str) -> str:
+        value = body.get("value")
+        if not isinstance(value, str):
+            raise HTTPException(status_code=400, detail="Send the new value as text")
+        try:
+            return secrets_store.check_secret(value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"{label}: {exc}")
+
+    def secret_store_ready() -> secrets_store.SecretStore:
+        if secret_store is None:
+            raise HTTPException(status_code=503, detail="The secrets store is not available, so nothing can be saved. Tokens come from .env.")
+        return secret_store
+
+    @app.get("/api/config/secrets")
+    def secrets_status(request: Request) -> dict[str, Any]:
+        """Write-only tokens: whether each is set, and who changed it. Never the values. Admins only."""
+        require_admin(request)
+        return secret_listing()
+
+    @app.put("/api/config/secrets/{key}")
+    def secret_save(key: str, request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        person = require_admin(request)
+        label = secret_key_label(key)
+        value = secret_value_from(body, label)
+        store = secret_store_ready()
+        try:
+            store.set(key, value, changed_by=person["name"])
+        except secrets_store.SecretStoreError:
+            raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was saved.")
+        apply_secret(key, value)
+        return {"ok": True, "item": secret_item(key)}
+
+    @app.delete("/api/config/secrets/{key}")
+    def secret_remove(key: str, request: Request) -> dict[str, Any]:
+        """Removes the saved value; the .env value applies again, if there is one."""
+        person = require_admin(request)
+        secret_key_label(key)
+        store = secret_store_ready()
+        try:
+            store.delete(key, changed_by=person["name"])
+        except secrets_store.SecretStoreError:
+            raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was changed.")
+        apply_secret(key, (base_env.get(key) or "").strip())
+        return {"ok": True, "item": secret_item(key)}
+
+    def probe_proxmox(value: str) -> dict[str, Any]:
+        if not (settings.pve_host and settings.pve_token_id):
+            raise HTTPException(status_code=503, detail="Set the Proxmox address and token id first.")
+        headers = {"Authorization": f"PVEAPIToken={settings.pve_token_id}={value}"}
+        path = f"/api2/json/nodes/{quote(settings.pve_node, safe='')}/status"
+        try:
+            with httpx.Client(base_url=settings.pve_host, headers=headers, verify=pve_verify(),
+                              timeout=10.0, transport=pve_transport) as client:
+                r = client.get(path)
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
+            return {"ok": False, "message": causes.http_cause(exc, causes.PROXMOX).text}
+        if r.status_code == 200:
+            return {"ok": True, "message": "Proxmox accepted this token. Save it to use it."}
+        if r.status_code == 401:
+            return {"ok": False, "message": causes.token_refused(causes.PROXMOX).text}
+        if r.status_code == 403:
+            return {"ok": False, "message": "Proxmox accepted the token, but it lacks a permission for this check. It needs PVEAuditor."}
+        return {"ok": False, "message": f"Proxmox answered HTTP {r.status_code}. Check the node name and the address."}
+
+    @app.post("/api/config/secrets/{key}/test")
+    async def secret_test(key: str, request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Checks a token against Proxmox or Home Assistant. Nothing is saved and the value is never returned."""
+        require_admin(request)
+        label = secret_key_label(key)
+        value = secret_value_from(body, label)
+        if key == "PVE_TOKEN_SECRET":
+            return await run_in_threadpool(probe_proxmox, value)
+        if not settings.ha_url:
+            raise HTTPException(status_code=503, detail="Set the Home Assistant address first.")
+        try:
+            await HomeAssistant(settings.ha_url, value, ha_transport).states()
+        except HomeAssistantError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True, "message": "Home Assistant accepted this token. Save it to use it."}
 
     @app.get("/api/host")
     def get_host_status():

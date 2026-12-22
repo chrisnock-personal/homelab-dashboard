@@ -161,7 +161,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
 
-**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. Tokens are not shown and cannot be edited there yet.
+**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. Tokens are on the same tab, below the settings: see **Tokens** below.
 
 - Changes to `HA_URL` and `ALLOWED_HOSTS` need a restart of the service to take effect; the tab says so next to them.
 - If `config.db` cannot be read or written, the tab shows the error and the settings cannot be changed until it is fixed.
@@ -169,6 +169,17 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 **Upgrading to the config store:** copy the new `config_store.py`, `app.py`, `static/index.html` and `.gitignore` (or add `config.db*` to it yourself), then restart. The first start creates `config.db`. To go back, stop the service and restart the previous version: it reads `.env` as before.
 
 **New files:** `config_store.py`, `config_fields.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `tests/test_site_guard.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`, `tests/test_config_settings.py`.
+
+### Tokens (`secrets.db`)
+The Proxmox token secret (`PVE_TOKEN_SECRET`) and the Home Assistant token (`HA_TOKEN`) can be set on the Settings tab (admin only) instead of `.env`.
+
+- **Write-only:** the page shows "Set" or "Not set", the source, and who changed it and when. It never sends a value back, and a saved value cannot be read again, only replaced or removed.
+- **Stored** in `secrets.db` next to `app.py`, mode 0600, git-ignored, separate from `config.db`. `SECRETS_DB` (optional) moves it. The history records saves and removals with who and when, never the value.
+- **Not encrypted.** This protects against a copied file. It does not protect against someone who owns the host.
+- **Test** checks a token against Proxmox (reads the node status) or Home Assistant (reads its state list) without saving it. Proxmox needs `PVEAuditor`; add `VM.PowerMgmt` only if VM actions stay on.
+- **Saved values win over `.env`** and apply at once. Removing a saved value brings back the `.env` value, if one is set.
+- The page offers the token fields only over HTTPS or from a LAN address. The server does not check this, so open the dashboard that way.
+- Do not put tokens in screenshots, tests or backups. `secrets.db` is not part of the bookmarks backup.
 
 ### Certificates
 A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.

@@ -7,6 +7,7 @@ import pytest
 
 # Tests never touch a real config.db: the settings database is in memory unless a test sets its own.
 os.environ.setdefault("CONFIG_DB", ":memory:")
+os.environ.setdefault("SECRETS_DB", ":memory:")
 
 import app as app_module  # noqa: E402
 from people import PeopleStore
