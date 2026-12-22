@@ -76,6 +76,13 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .cfg-label{display:grid;gap:2px}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
+.pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.pihole-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:13.5px;color:var(--text)}
+.pihole-card.old{border-style:dashed;border-color:var(--warn)}
+.pihole-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pihole-figs{display:flex;flex-direction:column;gap:3px}
+.pihole-card.old .pihole-figs{opacity:.75}
+.pihole-note{color:var(--text2)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
@@ -366,7 +373,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <div class="tools">
     <button type="button" id="person-button" class="person-button">Sign in</button>
@@ -404,6 +411,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Certificates</h2></div><span class="sm" id="certs-sub">Read about once a day. An end date does not mean the page can be trusted.</span></div>
     <div id="certs-notice"></div>
     <div id="certs-body"></div>
+  </section>
+
+  <section class="block" id="pihole" hidden>
+    <div class="head"><div class="head-l"><h2>Pi-hole</h2></div><span class="sm">Read-only. Figures are for today, from each Pi-hole.</span></div>
+    <div id="pihole-notice"></div>
+    <div id="pihole-body"></div>
   </section>
 
   <section class="block" id="vms">
@@ -605,6 +618,7 @@ const SOURCES = {
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
+  pihole: { url: "/api/pihole", draw: () => renderPihole() },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
@@ -818,6 +832,30 @@ function renderCerts() {
     h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, ["Page", "Time left", "Ends", "Good to know"].map(t => h("th", { scope: "col" }, t)))),
       h("tbody", {}, rows))) : null);
+}
+
+function renderPihole() {
+  const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];
+  const show = rows.length > 0 || !!(entry && entry.error);
+  $("pihole").hidden = $("jump-pihole").hidden = !show;
+  if (!show) return;
+  clear($("pihole-notice"), errorNotice(entry, "Pi-hole"));
+  const cards = rows.map(r => {
+    const figures = r.blocked_today === null
+      ? h("span", { class: "sm" }, r.error || "No figures yet.")
+      : h("div", {},
+          h("div", {}, h("b", {}, `${r.blocked_today}`), " ads and trackers blocked today"),
+          h("div", {}, `${r.total_queries} queries today`),
+          h("div", {}, r.dns_up ? "DNS is up" : "DNS is off or paused"));
+    const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
+      h("div", { class: "pihole-head" },
+        h("b", {}, r.name),
+        r.stale ? h("span", { class: "tag" }, "Old data") : null),
+      h("div", { class: "pihole-figs" }, figures),
+      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
+  });
+  clear($("pihole-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
 }
 
 let attentionShown = null;
