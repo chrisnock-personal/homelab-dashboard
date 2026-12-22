@@ -533,12 +533,12 @@ def settings_checks(browser, web_url):
     check("Settings: the empty page opens the add form", page.url.endswith("#settings") and page.evaluate("document.activeElement.closest('dialog') !== null"))
     dialog.get_by_label("Name", exact=True).fill("Player")
     dialog.get_by_label("Purpose").fill("Films")
-    dialog.get_by_label("Address").fill("javascript:alert(1)")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill("javascript:alert(1)")
     dialog.get_by_role("button", name="Save").click()
     dialog.locator("[role=alert]").wait_for()
     check("Settings: a bad address is refused in the form, which stays filled in",
           "http://" in dialog.locator("[role=alert]").inner_text() and dialog.get_by_label("Name", exact=True).input_value() == "Player" and not site.file.exists())
-    dialog.get_by_label("Address").fill(web_url)
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(web_url)
     with page.expect_file_chooser() as chooser:
         dialog.get_by_role("button", name="Upload icon").click()
     chooser.value.set_files({"name": "drawing.png", "mimeType": "image/png", "buffer": b"<svg xmlns='http://www.w3.org/2000/svg'/>"})
@@ -562,11 +562,11 @@ def settings_checks(browser, web_url):
     # S2. Named machines, and an address with {name} that stays as written
     page.get_by_role("button", name="Add machine").click()
     dialog.get_by_label("Name", exact=True).fill("media")
-    dialog.get_by_label("Address").fill(web[1])
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(web[1])
     save()
     page.get_by_role("button", name="Add bookmark").click()
     dialog.get_by_label("Name", exact=True).fill("Books")
-    dialog.get_by_label("Address").fill(f"http://{{media}}:{closed_port}")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(f"http://{{media}}:{closed_port}")
     check("Settings: the form shows where {name} leads", f"http://127.0.0.1:{closed_port}" in dialog.inner_text())
     dialog.locator("select").first.select_option("new")
     dialog.get_by_label("Name of the new group").fill("Media")
@@ -590,11 +590,11 @@ def settings_checks(browser, web_url):
     # S3. Background service, group and link changes
     page.get_by_role("button", name="Add service").click()
     dialog.get_by_label("Name", exact=True).fill("Speech")
-    dialog.get_by_label("Address").fill(f"{{shelf}}:{web[2]}")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(f"{{shelf}}:{web[2]}")
     save()
     page.get_by_role("button", name="Add bookmark").click()
     dialog.get_by_label("Name", exact=True).fill("Quiet")
-    dialog.get_by_label("Address").fill("http://192.0.2.9")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill("http://192.0.2.9")
     dialog.get_by_label("Show online status").uncheck()
     save()
     check("Settings: status can be turned off for one link", site.data()["groups"][0]["links"][1].get("check") is False)
@@ -1688,6 +1688,53 @@ def overview_shots(browser, url):
         ctx.close()
 
 
+def tokens_checks(browser, url):
+    """Settings tab, write-only tokens: the field starts empty, a saved value is never shown, a test keeps the draft."""
+    token = "sample-token-0192-0000-0000-000000000001"
+    items = [{"key": "PVE_TOKEN_SECRET", "label": "Proxmox token secret", "help": "Only the secret.", "set": True,
+              "source": "set here", "updated_by": "Owner", "updated_at": "2026-12-22T10:30:00+00:00"},
+             {"key": "HA_TOKEN", "label": "Home Assistant token", "help": "A long-lived token.", "set": False,
+              "source": "not set", "updated_by": "", "updated_at": ""}]
+    sent = []
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": items},
+        "/api/people": {"items": []},
+    })
+
+    def handle(route, request):
+        body = request.post_data_json if request.post_data else None
+        path = urlparse(request.url).path
+        sent.append((request.method, path, body))
+        if path.endswith("/test"):
+            return route.fulfill(json={"ok": True, "message": "Proxmox accepted this token. Save it to use it."})
+        if request.method == "DELETE":
+            return route.fulfill(json={"ok": True, "item": {**items[0], "set": False, "source": "not set"}})
+        return route.fulfill(json={"ok": True, "item": {**items[0], "updated_by": "Owner", "updated_at": "2026-12-22T11:00:00+00:00"}})
+
+    page.route("**/api/config/secrets/**", handle)
+    page.goto(url + "#settings")
+    field = page.get_by_label("New Proxmox token secret")
+    field.wait_for()
+    check("tokens: the field is a password box and starts empty", field.get_attribute("type") == "password" and field.input_value() == "")
+    check("tokens: the status says who set it, not the value", "changed by Owner" in page.locator(".cfg-row", has_text="Proxmox token secret").inner_text()
+          and token not in page.content())
+    field.fill(token)
+    page.get_by_role("button", name="Test Proxmox token secret").click()
+    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('accepted this token')")
+    check("tokens: a test sends the value once and keeps the draft", any(m == "POST" and p.endswith("/test") and b == {"value": token} for m, p, b in sent)
+          and field.input_value() == token)
+    page.get_by_role("button", name="Save Proxmox token secret").click()
+    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('not shown again')")
+    check("tokens: after a save the field is empty and the value is not on the page",
+          field.input_value() == "" and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
+    page.get_by_role("button", name="Remove saved Proxmox token secret").click()
+    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('removed')")
+    check("tokens: remove sends a delete", any(m == "DELETE" for m, p, b in sent))
+    ctx.close()
+
+
 def fallback_checks(browser, url):
     """Fallback addresses: the info button shows one, and the switch opens it instead. Sample addresses only."""
     data = json.loads(json.dumps(BOOKMARKS))
@@ -1731,6 +1778,7 @@ def main():
             "compact": lambda: compact_checks(browser, url),
             "smarthome": lambda: smarthome_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
+            "tokens": lambda: tokens_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),

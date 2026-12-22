@@ -1,0 +1,159 @@
+"""Write-only secrets: the Proxmox token secret and the Home Assistant token.
+
+Values live in secrets.db (mode 0600, next to app.py, git-ignored). The API never returns a value: it says only
+whether one is set and who changed it last. Saving replaces the old value and keeps no copy.
+This protects against a copied file. It does not protect against someone who owns the host, and the values
+are not encrypted at rest.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Mapping
+
+from config_store import MEMORY, _ensure_private_file
+
+log = logging.getLogger(__name__)
+
+DEFAULT_FILENAME = "secrets.db"
+SECRET_KEYS = {
+    "PVE_TOKEN_SECRET": ("Proxmox token secret", "Only the secret. Needs PVEAuditor; add VM.PowerMgmt only if VM actions stay on"),
+    "HA_TOKEN": ("Home Assistant token", "A long-lived access token from your Home Assistant profile"),
+}
+# Printable ASCII without spaces, 8 to 512 characters. Real tokens are UUIDs or JWT-like strings.
+SECRET_RE = re.compile(r"[\x21-\x7e]{8,512}")
+
+PUBLIC_ERROR = "The secrets store could not be read. Tokens come from .env only. Check the server log."
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS secrets (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secret_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    action TEXT NOT NULL,
+    changed_by TEXT NOT NULL,
+    changed_at TEXT NOT NULL
+);
+"""
+
+
+class SecretStoreError(Exception):
+    """The store could not be opened, read or written. The message is safe to show."""
+
+
+def check_secret(text: str) -> str:
+    if not SECRET_RE.fullmatch(text):
+        raise ValueError("Paste the token as it is shown, with no spaces or line breaks (8 to 512 characters)")
+    return text
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class SecretStore:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        self._lock = threading.Lock()
+        try:
+            if self.path != MEMORY:
+                _ensure_private_file(Path(self.path))
+            self._db = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
+            self._db.executescript(SCHEMA)
+            self._db.commit()
+        except (OSError, sqlite3.Error) as exc:
+            log.warning("secrets database %s could not be opened: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+
+    def _check_key(self, key: str) -> None:
+        if key not in SECRET_KEYS:
+            raise KeyError(key)
+
+    def value(self, key: str) -> str:
+        """The stored value, for the server only. Never send this to a browser or write it to a log."""
+        self._check_key(key)
+        try:
+            with self._lock:
+                row = self._db.execute("SELECT value FROM secrets WHERE key = ?", (key,)).fetchone()
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be read: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+        return row[0] if row else ""
+
+    def status(self) -> dict[str, dict[str, str]]:
+        """Which secrets are stored, and who changed them last. No values."""
+        try:
+            with self._lock:
+                rows = self._db.execute("SELECT key, updated_by, updated_at FROM secrets").fetchall()
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be read: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+        return {key: {"updated_by": by, "updated_at": at} for key, by, at in rows}
+
+    def set(self, key: str, value: str, changed_by: str) -> None:
+        self._check_key(key)
+        try:
+            with self._lock, self._db:
+                now = _now()
+                self._db.execute(
+                    "INSERT INTO secrets (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, "
+                    "updated_at = excluded.updated_at",
+                    (key, value, changed_by, now),
+                )
+                self._db.execute(
+                    "INSERT INTO secret_history (key, action, changed_by, changed_at) VALUES (?, 'saved', ?, ?)",
+                    (key, changed_by, now),
+                )
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be written: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+
+    def delete(self, key: str, changed_by: str) -> None:
+        self._check_key(key)
+        try:
+            with self._lock, self._db:
+                self._db.execute("DELETE FROM secrets WHERE key = ?", (key,))
+                self._db.execute(
+                    "INSERT INTO secret_history (key, action, changed_by, changed_at) VALUES (?, 'removed', ?, ?)",
+                    (key, changed_by, _now()),
+                )
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be written: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+
+def apply_secrets(env: dict[str, str], path: str | Path) -> str:
+    """Put stored secrets over the .env values. Returns "" when all is well, or the public error text."""
+    try:
+        store = SecretStore(path)
+    except SecretStoreError as exc:
+        return str(exc)
+    try:
+        for key in SECRET_KEYS:
+            stored = store.value(key)
+            if stored:
+                env[key] = stored
+    except SecretStoreError as exc:
+        return str(exc)
+    finally:
+        store.close()
+    return ""
+
+
+def default_path(env: Mapping[str, str], base_dir: Path) -> str:
+    """SECRETS_DB overrides the location; the default is secrets.db next to app.py."""
+    return (env.get("SECRETS_DB") or "").strip() or str(base_dir / DEFAULT_FILENAME)

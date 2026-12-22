@@ -18,3 +18,7 @@ config.db
 config.db-journal
 config.db-wal
 config.db-shm
+secrets.db
+secrets.db-journal
+secrets.db-wal
+secrets.db-shm
