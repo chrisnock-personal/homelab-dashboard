@@ -113,3 +113,14 @@ def test_per_host_token_is_write_only_and_used_for_that_host(tmp_path, monkeypat
     assert env == {"PVE_TOKEN_SECRET_LAB_B": new_secret}
     assert client.delete(f"/api/config/secrets/{key}").status_code == 200
     assert client.put("/api/config/secrets/PVE_TOKEN_SECRET:nope", json={"value": new_secret}).status_code == 404
+
+
+def test_host_status_names_extra_hosts_before_and_after_the_check(client_factory):
+    transport, _ = _transport({"pve.example.com": [], "192.0.2.30": None})
+    client = client_factory(settings=_settings_with_lab_b(), transport=transport)
+    before = client.get("/api/vms/host-errors").json()
+    assert before == {"hosts": ["lab-b"], "checked": False, "errors": []}
+    client.get("/api/vms")
+    after = client.get("/api/vms/host-errors").json()
+    assert after["hosts"] == ["lab-b"] and after["checked"] is True
+    assert [e["host"] for e in after["errors"]] == ["lab-b"]

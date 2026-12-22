@@ -1175,6 +1175,7 @@ def create_app(
         return out_rows
 
     last_host_errors: list[dict] = []
+    host_check = {"done": False}  # set once the VM list has tried every extra host
 
     @app.get("/api/vms")
     def list_vms():
@@ -1183,11 +1184,14 @@ def create_app(
         rows = list_main_vms()
         extra, errors = list_extra_vms()
         last_host_errors[:] = errors
+        host_check["done"] = True
         return rows + extra
 
     @app.get("/api/vms/host-errors")
     def vm_host_errors():
-        return {"errors": list(last_host_errors)}
+        """The extra hosts from PVE_EXTRA_HOSTS, whether they have been checked yet, and the ones that failed."""
+        return {"hosts": [item.name for item in settings.extra_pve_hosts], "checked": host_check["done"],
+                "errors": list(last_host_errors)}
 
     def list_extra_vms():
         """VMs from PVE_EXTRA_HOSTS, read from Proxmox only (no guest memory or backups yet).

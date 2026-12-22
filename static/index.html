@@ -1590,7 +1590,7 @@ function searchKey(e) {
 /* ---------- settings: edits a copy of the bookmarks file and saves it as a whole ---------- */
 const MAX_ICON_BYTES = 256 * 1024;
 const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
-let settings = null, settingsError = null, saving = false, addWhenReady = false;
+let settings = null, settingsError = null, saving = false, addWhenReady = false, hostStatus = null;
 
 /* Dashboard settings (non-secret): admins only. Shown at the top of the Settings tab. */
 let configSettings = null, configNote = null;
@@ -1724,6 +1724,11 @@ async function loadSettings() {
   } catch (err) {
     settingsError = err;
   }
+  try {
+    hostStatus = await getJson("/api/vms/host-errors");
+  } catch (err) {
+    hostStatus = null;
+  }
   await loadPeopleIfAdmin();
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
@@ -1819,6 +1824,16 @@ function renderSettings() {
     h("span", { class: "sm" }, "For things without a web page. The Bookmarks tab shows the address, not a link."),
     services.length ? h("div", { class: "card" }, services.map((s, i) => plainRow("service", i, services.length, s.name, s.address, () => openServiceForm(i),
       (to, key) => quickChange(d => swap(d.services, i, to), `${s.name} moved`, key), () => quickChange(d => d.services.splice(i, 1), `${s.name} deleted`, "add")))) : null));
+  if (hostStatus && hostStatus.hosts.length) {
+    const failed = Object.fromEntries(hostStatus.errors.map(e => [e.host, e.detail]));
+    body.push(h("section", { class: "block" }, settingsHead("Proxmox hosts", []),
+      h("span", { class: "sm" }, "Other Proxmox hosts from PVE_EXTRA_HOSTS. A host that cannot be read is not checked; the others still load."),
+      h("div", { class: "card" }, hostStatus.hosts.map(name => h("div", { class: "row", "data-host": name },
+        h("b", {}, name), " ",
+        !hostStatus.checked ? h("span", { class: "sm" }, "Not checked yet. Open the Infrastructure tab to check.")
+          : failed[name] ? h("span", { class: "notice err" }, "Not checked: ", failed[name])
+          : h("span", { class: "sm" }, "Reachable"))))));
+  }
   const hosts = Object.entries(data.hosts || {});
   body.push(h("section", { class: "block" }, settingsHead("Named machines", button("Add machine", null, () => openMachineForm())),
     h("span", { class: "sm" }, "Write {name} in an address to use one. When a machine moves, change its address once, here."),
