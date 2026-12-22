@@ -53,7 +53,9 @@ def test_store_file_is_private_and_holds_no_values_in_status_or_history(tmp_path
         secrets_store.SecretStore(tmp_path / "other.db").value("PVE_NODE")
 
 
-def test_listing_is_admin_only_and_never_shows_a_value(tmp_path):
+def test_listing_is_admin_only_and_never_shows_a_value(tmp_path, monkeypatch):
+    monkeypatch.setenv("PVE_HOST", "https://192.0.2.10:8006")
+    monkeypatch.setenv("HA_URL", "http://192.0.2.30:8123")
     app = app_for(tmp_path)
     assert TestClient(app, base_url=SITE).get("/api/config/secrets").status_code == 401
     admin = admin_client(tmp_path / "p.json", app)
@@ -64,7 +66,8 @@ def test_listing_is_admin_only_and_never_shows_a_value(tmp_path):
     assert {item["key"] for item in reply.json()["items"]} >= {"PVE_TOKEN_SECRET", "HA_TOKEN"}
 
 
-def test_save_is_used_at_once_and_never_echoed_or_logged(tmp_path, caplog):
+def test_save_is_used_at_once_and_never_echoed_or_logged(tmp_path, caplog, monkeypatch):
+    monkeypatch.setenv("PVE_HOST", "https://192.0.2.10:8006")
     sent = []
     app = app_for(tmp_path, record=sent)
     admin = admin_client(tmp_path / "p.json", app)
@@ -134,11 +137,12 @@ def test_test_endpoint_checks_home_assistant_with_the_value(tmp_path):
 def test_stored_tokens_override_env_on_start(tmp_path):
     path = tmp_path / "secrets.db"
     store = secrets_store.SecretStore(path)
-    store.set("PVE_TOKEN_SECRET", SAMPLE, changed_by="Owner")
+    store.set("PVE_TOKEN_SECRET", SAMPLE, changed_by="Owner", address="https://192.0.2.10:8006")
     store.close()
-    env = {"PVE_TOKEN_SECRET": "old-env-token-0000", "HA_TOKEN": "env-ha-token-0000"}
+    env = {"PVE_HOST": "https://192.0.2.10:8006", "PVE_TOKEN_SECRET": "old-env-token-0000", "HA_TOKEN": "env-ha-token-0000"}
     assert secrets_store.apply_secrets(env, path) == ""
-    assert env == {"PVE_TOKEN_SECRET": SAMPLE, "HA_TOKEN": "env-ha-token-0000"}
+    assert env["PVE_TOKEN_SECRET"] == SAMPLE
+    assert env["HA_TOKEN"] == ""  # no HA_URL, so no address for this .env token: it is not used
 
 
 def test_unreadable_store_keeps_env_tokens_and_says_so(tmp_path):

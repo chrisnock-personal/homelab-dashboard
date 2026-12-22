@@ -357,8 +357,9 @@ def load_settings(environ: Optional[dict[str, str]] = None) -> Settings:
     if environ is not None:
         return settings_from_env(dict(environ))
     env = read_env()
+    env_file = dict(env)  # the .env values alone, before the settings database overrides them
     store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
-    secrets_store.apply_secrets(env, secrets_store.default_path(env, BASE_DIR))
+    secrets_store.apply_secrets(env, secrets_store.default_path(env, BASE_DIR), env_file)
     return settings_from_env(env, store_error)
 
 
@@ -696,7 +697,7 @@ def create_app(
         env = dict(base_env)
         store_error = config_store.apply_store(env, config_store.default_path(env, BASE_DIR))
         secrets_path = secrets_file or secrets_store.default_path(base_env, BASE_DIR)
-        secrets_store.apply_secrets(env, secrets_path)  # logged there; if unreadable, the .env tokens stay
+        secrets_store.apply_secrets(env, secrets_path, base_env)  # logged there; if unreadable, the .env tokens stay
         settings = settings_from_env(env, store_error)
         db_path = config_store.default_path(base_env, BASE_DIR)
     try:
@@ -943,8 +944,14 @@ def create_app(
             env[key] = row["value"]
         for key in stored_secret_keys():
             stored = stored_secret(key)
-            if stored:
+            if stored and not secrets_store.is_bound_token(key):
                 env[secrets_store.env_name(key)] = stored
+        if secret_store is not None:
+            try:
+                secrets_store.bind_tokens(env, base_env, secret_store)
+            except secrets_store.SecretStoreError:
+                for key in secrets_store.bound_token_keys(env):  # unreadable store: no address-bound token is used
+                    env[secrets_store.env_name(key)] = ""
         settings = settings_from_env(env, "")
 
     def stored_secret_keys() -> list[str]:
@@ -1017,7 +1024,7 @@ def create_app(
             normalized = config_fields.validate(key, value)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"{field.label}: {exc}")
-        secret_key = secrets_store.CARD_URL_SECRETS.get(key)
+        secret_key = secrets_store.CARD_URL_SECRETS.get(key) or secrets_store.ADDRESS_FOR_CONFIG.get(key)
         entered_secret: Optional[tuple[str, str]] = None
         if secret_key:
             label = secret_key_label(secret_key)
@@ -1028,9 +1035,19 @@ def create_app(
                 entered_secret = (secret_key, secret_value_from({"value": entered}, label))
                 secret_store_ready()  # checked before the address is saved, so a missing store saves nothing
             address_changes = norm_address(normalized) != norm_address(effective_env().get(key, ""))
-            if address_changes and entered_secret is None and raw_card_secret(secret_key):
+            if address_changes and normalized and entered_secret is None and raw_card_secret(secret_key):
                 # A saved or .env token is never sent to a new address; it is entered again with the address.
                 raise HTTPException(status_code=409, detail=f"Changing this address needs the {label} entered again. Send it with the new address.")
+        if key == "PVE_EXTRA_HOSTS":
+            # A Proxmox host token is never sent to a new address: a host whose address changes needs its token cleared first.
+            old_hosts = secrets_store.host_addresses(effective_env().get("PVE_EXTRA_HOSTS", ""))
+            new_hosts = secrets_store.host_addresses(normalized)
+            for name, old_address in old_hosts.items():
+                moved = name in new_hosts and norm_address(new_hosts[name]) != norm_address(old_address)
+                token_key = secrets_store.host_key(name)
+                has_token = bool(stored_card_secret(token_key)[0] or (read_env().get(secrets_store.env_name(token_key)) or "").strip())
+                if moved and has_token:
+                    raise HTTPException(status_code=409, detail=f"Changing the address of {name} needs its Proxmox token entered again. Clear the token first, change the address, then enter the token.")
         if key == "PIHOLE_HOSTS":
             # A Pi-hole token is never sent to a new address: a host whose address changes needs its token cleared first.
             old_hosts = dict(pihole.host_entries(effective_env().get("PIHOLE_HOSTS", "")))
@@ -1170,6 +1187,12 @@ def create_app(
             address = norm_address(effective_env().get(card_url_of[key], ""))
             if not address:
                 raise HTTPException(status_code=400, detail=f"{label}: Set the address first, then the token")
+        if key in secrets_store.ADDRESS_SECRETS or secrets_store.HOST_KEY_RE.fullmatch(key):
+            # A Proxmox or Home Assistant token is tied to the address it is entered for.
+            address = norm_address(secrets_store.address_for(key, effective_env()))
+            if not address:
+                where = "PVE_HOST" if key == "PVE_TOKEN_SECRET" else "HA_URL" if key == "HA_TOKEN" else "PVE_EXTRA_HOSTS"
+                raise HTTPException(status_code=400, detail=f"{label}: Set the address in {where} first, then the token")
         if secrets_store.is_pihole_key(key):
             # A Pi-hole token is tied to its host's address in PIHOLE_HOSTS.
             name = key[len(secrets_store.PIHOLE_KEY_PREFIX):]
