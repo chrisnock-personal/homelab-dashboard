@@ -2,12 +2,13 @@
 
 Values live in secrets.db (mode 0600, next to app.py, git-ignored). The API never returns a value: it says only
 whether one is set and who changed it last. Saving replaces the old value and keeps no copy.
-This protects against a copied file. It does not protect against someone who owns the host, and the values
-are not encrypted at rest.
+With a key (see secret_crypto.py) values are encrypted at rest; without one they are stored as they are.
+Neither protects against someone who owns the host or controls the app.
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 import threading
@@ -15,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping, Optional
 
+import pihole
+import secret_crypto
 from config_store import MEMORY, _ensure_private_file
 
 log = logging.getLogger(__name__)
@@ -94,9 +97,51 @@ class SecretStore:
                 _ensure_private_file(Path(self.path))
             self._db = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
             self._db.executescript(SCHEMA)
+            if "encrypted" not in {row[1] for row in self._db.execute("PRAGMA table_info(secrets)")}:
+                self._db.execute("ALTER TABLE secrets ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0")
             self._db.commit()
+            self._key = secret_crypto.load_key(os.environ)
+            self._open_encrypted()
+        except secret_crypto.KeyFileError as exc:
+            log.warning("secrets database %s: %s", self.path, exc)
+            raise SecretStoreError(f"{exc} Tokens come from .env only, and nothing can be saved.") from exc
         except (OSError, sqlite3.Error) as exc:
             log.warning("secrets database %s could not be opened: %s", self.path, type(exc).__name__)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
+
+    def _open_encrypted(self) -> None:
+        """Check the key opens every encrypted row, then encrypt any row still in clear. Nothing is
+        changed when the key is missing or wrong."""
+        rows = self._db.execute("SELECT key, value FROM secrets WHERE encrypted = 1").fetchall()
+        if self._key is None:
+            if rows:
+                raise secret_crypto.KeyFileError("The saved tokens are encrypted and no secrets key is set.")
+            return
+        for name, stored in rows:
+            secret_crypto.decrypt(self._key, name, stored)
+        if not self._db.execute("SELECT 1 FROM secrets WHERE encrypted = 0").fetchone():
+            return
+        self._db.execute("PRAGMA secure_delete = ON")  # overwrite the old text, do not just free it
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            for name, value in self._db.execute("SELECT key, value FROM secrets WHERE encrypted = 0").fetchall():
+                self._db.execute("UPDATE secrets SET value = ?, encrypted = 1 WHERE key = ?",
+                                 (secret_crypto.encrypt(self._key, name, value), name))
+        self._db.execute("VACUUM")
+
+    @property
+    def encrypted(self) -> bool:
+        return self._key is not None
+
+    def known_before(self, key: str) -> bool:
+        """Whether this secret is saved now or was ever saved or removed."""
+        try:
+            with self._lock:
+                return self._db.execute(
+                    "SELECT 1 FROM secrets WHERE key = ? UNION SELECT 1 FROM secret_history WHERE key = ?",
+                    (key, key)).fetchone() is not None
+        except sqlite3.Error as exc:
+            log.warning("secrets database %s could not be read: %s", self.path, type(exc).__name__)
             raise SecretStoreError(PUBLIC_ERROR) from exc
 
     def _check_key(self, key: str) -> None:
@@ -108,11 +153,21 @@ class SecretStore:
         self._check_key(key)
         try:
             with self._lock:
-                row = self._db.execute("SELECT value FROM secrets WHERE key = ?", (key,)).fetchone()
+                row = self._db.execute("SELECT value, encrypted FROM secrets WHERE key = ?", (key,)).fetchone()
         except sqlite3.Error as exc:
             log.warning("secrets database %s could not be read: %s", self.path, type(exc).__name__)
             raise SecretStoreError(PUBLIC_ERROR) from exc
-        return row[0] if row else ""
+        if not row:
+            return ""
+        if not row[1]:
+            return row[0]
+        try:
+            if self._key is None:  # encrypted by another process since this one opened the store
+                raise secret_crypto.KeyFileError("No secrets key is set.")
+            return secret_crypto.decrypt(self._key, key, row[0])
+        except secret_crypto.KeyFileError as exc:
+            log.warning("secrets database %s: %s", self.path, exc)
+            raise SecretStoreError(PUBLIC_ERROR) from exc
 
     def status(self) -> dict[str, dict[str, str]]:
         """Which secrets are stored, and who changed them last. No values."""
@@ -155,11 +210,12 @@ class SecretStore:
         try:
             with self._lock, self._db:
                 now = _now()
+                stored = secret_crypto.encrypt(self._key, key, value) if self._key else value
                 self._db.execute(
-                    "INSERT INTO secrets (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?) "
+                    "INSERT INTO secrets (key, value, updated_by, updated_at, encrypted) VALUES (?, ?, ?, ?, ?) "
                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, "
-                    "updated_at = excluded.updated_at",
-                    (key, value, changed_by, now),
+                    "updated_at = excluded.updated_at, encrypted = excluded.encrypted",
+                    (key, stored, changed_by, now, int(bool(self._key))),
                 )
                 if address is not None:
                     self._db.execute(
@@ -253,6 +309,7 @@ def apply_secrets(env: dict[str, str], path: str | Path, env_file: Optional[Mapp
         _env_bound_tokens_only(env, snapshot)
         return str(exc)
     try:
+        import_env_tokens(env, snapshot, store)
         for key in store.status():
             if not is_known_key(key) or is_bound_token(key):
                 continue
@@ -277,6 +334,35 @@ def _env_bound_tokens_only(env: dict[str, str], env_file: Mapping[str, str]) -> 
             env[var] = (env_file.get(var) or "").strip()
         elif var in env:
             env[var] = ""
+
+
+IMPORTED_BY = "imported from .env"
+
+
+def import_env_tokens(env: Mapping[str, str], env_file: Mapping[str, str], store: "SecretStore") -> None:
+    """With encryption on, copy each .env token into the store once, bound to its address. A token is taken
+    only when the address in use is the .env one, and never for a name that was saved or removed before.
+    The .env file is not edited."""
+    if not store.encrypted:
+        return
+    wanted: list[tuple[str, str]] = []  # (key, address)
+    for key in bound_token_keys(env_file):
+        address = address_for(key, env_file)
+        if address and address == address_for(key, env):
+            wanted.append((key, address))
+    for url_key, key in CARD_URL_SECRETS.items():
+        address = (env_file.get(url_key) or "").strip().rstrip("/")
+        if address and address == (env.get(url_key) or "").strip().rstrip("/"):
+            wanted.append((key, address))
+    hosts = dict(pihole.host_entries(env.get("PIHOLE_HOSTS", "")))
+    for name, address in pihole.host_entries(env_file.get("PIHOLE_HOSTS", "")):
+        address = address.strip().rstrip("/")
+        if address and address == hosts.get(name, "").strip().rstrip("/"):
+            wanted.append((pihole_key(name), address))
+    for key, address in wanted:
+        value = (env_file.get(env_name(key)) or "").strip()
+        if value and is_known_key(key) and SECRET_RE.fullmatch(value) and not store.known_before(key):
+            store.set(key, value, changed_by=IMPORTED_BY, address=address)
 
 
 def is_known_key(key: str) -> bool:
