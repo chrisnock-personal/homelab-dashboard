@@ -821,11 +821,19 @@ def create_app(
         env = dict(base_env)
         for key, row in rows.items():
             env[key] = row["value"]
-        for key in secrets_store.SECRET_KEYS:
+        for key in stored_secret_keys():
             stored = stored_secret(key)
             if stored:
-                env[key] = stored
+                env[secrets_store.env_name(key)] = stored
         settings = settings_from_env(env, "")
+
+    def stored_secret_keys() -> list[str]:
+        if secret_store is None:
+            return []
+        try:
+            return [key for key in secret_store.status() if secrets_store.is_known_key(key)]
+        except secrets_store.SecretStoreError:
+            return []
 
     def stored_secret(key: str) -> str:
         if secret_store is None:
@@ -921,8 +929,14 @@ def create_app(
         except secrets_store.SecretStoreError:
             stored = None
         in_use = {"PVE_TOKEN_SECRET": settings.pve_token_secret, "HA_TOKEN": settings.ha_token}
+        catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
+        for item in settings.extra_pve_hosts:
+            key = secrets_store.host_key(item.name)
+            in_use[key] = item.token_secret
+            catalogue.append((key, f"Proxmox token secret for {item.name}",
+                              "Only the secret, for the host listed in PVE_EXTRA_HOSTS"))
         items = []
-        for key, (label, help_text) in secrets_store.SECRET_KEYS.items():
+        for key, label, help_text in catalogue:
             row = (stored or {}).get(key)
             source = "set here" if row else (".env" if in_use[key] else "not set")
             items.append({"key": key, "label": label, "help": help_text, "set": bool(in_use[key]), "source": source,
@@ -936,7 +950,12 @@ def create_app(
     def apply_secret(key: str, value: str) -> None:
         """Use a saved token at once. Proxmox calls read the token on each request; Home Assistant is rebuilt."""
         nonlocal settings, ha_client, ha_cache
-        if key == "PVE_TOKEN_SECRET":
+        if key.startswith(secrets_store.HOST_KEY_PREFIX):
+            name = key[len(secrets_store.HOST_KEY_PREFIX):]
+            hosts = tuple(dataclasses.replace(item, token_secret=value) if item.name == name else item
+                          for item in settings.extra_pve_hosts)
+            settings = dataclasses.replace(settings, extra_pve_hosts=hosts)
+        elif key == "PVE_TOKEN_SECRET":
             settings = dataclasses.replace(settings, pve_token_secret=value)
         else:
             settings = dataclasses.replace(settings, ha_token=value)
@@ -944,9 +963,13 @@ def create_app(
             ha_cache = StateCache(ha_client) if ha_client else None
 
     def secret_key_label(key: str) -> str:
-        if key not in secrets_store.SECRET_KEYS:
-            raise HTTPException(status_code=404, detail="Unknown secret")
-        return secrets_store.SECRET_KEYS[key][0]
+        if key in secrets_store.SECRET_KEYS:
+            return secrets_store.SECRET_KEYS[key][0]
+        if key.startswith(secrets_store.HOST_KEY_PREFIX) and secrets_store.is_known_key(key):
+            name = key[len(secrets_store.HOST_KEY_PREFIX):]
+            if any(item.name == name for item in settings.extra_pve_hosts):
+                return f"Proxmox token secret for {name}"
+        raise HTTPException(status_code=404, detail="Unknown secret")
 
     def secret_value_from(body: dict[str, Any], label: str) -> str:
         value = body.get("value")
@@ -991,16 +1014,17 @@ def create_app(
             store.delete(key, changed_by=person["name"])
         except secrets_store.SecretStoreError:
             raise HTTPException(status_code=503, detail="The secrets store could not be written. Nothing was changed.")
-        apply_secret(key, (base_env.get(key) or "").strip())
+        apply_secret(key, (base_env.get(secrets_store.env_name(key)) or "").strip())
         return {"ok": True, "item": secret_item(key)}
 
-    def probe_proxmox(value: str) -> dict[str, Any]:
-        if not (settings.pve_host and settings.pve_token_id):
+    def probe_proxmox(value: str, host: Optional[str] = None) -> dict[str, Any]:
+        target = pve_target(host)
+        if not (target.host and target.token_id):
             raise HTTPException(status_code=503, detail="Set the Proxmox address and token id first.")
-        headers = {"Authorization": f"PVEAPIToken={settings.pve_token_id}={value}"}
-        path = f"/api2/json/nodes/{quote(settings.pve_node, safe='')}/status"
+        headers = {"Authorization": f"PVEAPIToken={target.token_id}={value}"}
+        path = f"/api2/json/nodes/{quote(target.node, safe='')}/status"
         try:
-            with httpx.Client(base_url=settings.pve_host, headers=headers, verify=pve_verify(),
+            with httpx.Client(base_url=target.host, headers=headers, verify=pve_verify(),
                               timeout=10.0, transport=pve_transport) as client:
                 r = client.get(path)
         except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
@@ -1019,6 +1043,8 @@ def create_app(
         require_admin(request)
         label = secret_key_label(key)
         value = secret_value_from(body, label)
+        if key.startswith(secrets_store.HOST_KEY_PREFIX):
+            return await run_in_threadpool(probe_proxmox, value, key[len(secrets_store.HOST_KEY_PREFIX):])
         if key == "PVE_TOKEN_SECRET":
             return await run_in_threadpool(probe_proxmox, value)
         if not settings.ha_url:

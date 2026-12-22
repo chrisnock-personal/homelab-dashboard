@@ -24,6 +24,9 @@ SECRET_KEYS = {
     "PVE_TOKEN_SECRET": ("Proxmox token secret", "Only the secret. Needs PVEAuditor; add VM.PowerMgmt only if VM actions stay on"),
     "HA_TOKEN": ("Home Assistant token", "A long-lived access token from your Home Assistant profile"),
 }
+# Per-host Proxmox tokens (PVE_EXTRA_HOSTS) use the key PVE_TOKEN_SECRET:<host name>.
+HOST_KEY_PREFIX = "PVE_TOKEN_SECRET:"
+HOST_KEY_RE = re.compile(r"PVE_TOKEN_SECRET:[a-z0-9][a-z0-9-]{0,31}")
 # Printable ASCII without spaces, 8 to 512 characters. Real tokens are UUIDs or JWT-like strings.
 SECRET_RE = re.compile(r"[\x21-\x7e]{8,512}")
 
@@ -75,7 +78,7 @@ class SecretStore:
             raise SecretStoreError(PUBLIC_ERROR) from exc
 
     def _check_key(self, key: str) -> None:
-        if key not in SECRET_KEYS:
+        if key not in SECRET_KEYS and not HOST_KEY_RE.fullmatch(key):
             raise KeyError(key)
 
     def value(self, key: str) -> str:
@@ -143,15 +146,32 @@ def apply_secrets(env: dict[str, str], path: str | Path) -> str:
     except SecretStoreError as exc:
         return str(exc)
     try:
-        for key in SECRET_KEYS:
+        for key in store.status():
+            if not is_known_key(key):
+                continue
             stored = store.value(key)
             if stored:
-                env[key] = stored
+                env[env_name(key)] = stored
     except SecretStoreError as exc:
         return str(exc)
     finally:
         store.close()
     return ""
+
+
+def is_known_key(key: str) -> bool:
+    return key in SECRET_KEYS or bool(HOST_KEY_RE.fullmatch(key))
+
+
+def host_key(name: str) -> str:
+    return HOST_KEY_PREFIX + name
+
+
+def env_name(key: str) -> str:
+    """The .env name a stored secret overrides: PVE_TOKEN_SECRET:lab-b becomes PVE_TOKEN_SECRET_LAB_B."""
+    if key.startswith(HOST_KEY_PREFIX):
+        return "PVE_TOKEN_SECRET_" + key[len(HOST_KEY_PREFIX):].upper().replace("-", "_")
+    return key
 
 
 def default_path(env: Mapping[str, str], base_dir: Path) -> str:
