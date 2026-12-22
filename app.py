@@ -52,6 +52,7 @@ import backups
 import certificates
 import pihole
 import ntfy
+import nzbget
 import causes
 import cleanup
 import config_fields
@@ -679,6 +680,7 @@ def create_app(
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
     ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
+    nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -1270,6 +1272,18 @@ def create_app(
         if not pihole_reader.hosts:
             return {"hosts": []}
         return {"hosts": await pihole_reader.read_all()}
+
+    nzbget_env = read_env()
+    nzbget_reader = nzbget.NzbgetReader(
+        nzbget_env.get("NZBGET_URL", ""), nzbget_env.get("NZBGET_USERNAME", "").strip(),
+        nzbget_env.get("NZBGET_PASSWORD", ""), transport=nzbget_transport)
+
+    @app.get("/api/nzbget")
+    async def get_nzbget():
+        """Read-only. Download speed, queue size and time left from NZBGet. Old figures are marked stale."""
+        if not nzbget_reader.configured:
+            return {"configured": False, "row": None}
+        return {"configured": True, "row": await nzbget_reader.read()}
 
     @app.get("/api/certificates")
     async def list_certificates():
