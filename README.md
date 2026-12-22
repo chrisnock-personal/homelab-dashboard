@@ -135,6 +135,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_TOKEN_SECRET` | API token secret |
 | `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only if `PVE_CA_FILE` is not possible. |
 | `PVE_CA_FILE` | Optional. A PEM file with the CA certificate that signed Proxmox's certificate (see **Certificates** below). |
+| `PVE_EXTRA_HOSTS` | Optional. More Proxmox hosts, comma-separated `name\|https://address:8006\|node\|tokenid`, for example `lab-b\|https://192.0.2.30:8006\|pve-b\|dashboard@pve!read`. Each host's token secret goes in `.env` as `PVE_TOKEN_SECRET_<NAME>` (name upper-cased, dashes as underscores). VMs from these hosts show their host name. Only VM list and VM start/stop/reboot use them for now; backups, guest memory and history stay on the main host. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |

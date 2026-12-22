@@ -928,6 +928,9 @@ function renderStorage() {
 }
 
 /* VMs */
+function vmIsMainHost(vm) { return !vm.host || vm.host === "default"; }
+function vmHostLabel(vm) { return vmIsMainHost(vm) ? "" : ` · host ${vm.host}`; }
+
 function renderVms() {
   const entry = store.vms;
   clear($("vms-notice"), errorNotice(entry, "VM list"));
@@ -948,10 +951,12 @@ function renderVms() {
     const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm" }, `old, read ${ageMin} min ago`) : null;
     const cpuP = Math.min(100, Math.round(vm.cpu || 0));
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
-    return h("div", { class: "card vm clickable", tabindex: "0", "aria-label": `${vm.name}: open history`,
-        onclick: (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); },
-        onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } },
-      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
+    // History is kept for the main host only; another host's VM id could match one of ours.
+    const hasHistory = vmIsMainHost(vm);
+    return h("div", { class: `card vm${hasHistory ? " clickable" : ""}`, tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
+        onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
+        onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
+      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
       h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote, backupLine(vm),
       h("div", { class: "btns" },
@@ -1272,7 +1277,8 @@ async function vmAction(vm, action, btn) {
   btn.disabled = true;
   toast(`${action} sent to ${vm.name} (VM ${vm.vmid})…`);
   try {
-    await getJson(`/api/vms/${encodeURIComponent(vm.vmid)}/${action}`, { method: "POST" });
+    const hostQuery = vmIsMainHost(vm) ? "" : `?host=${encodeURIComponent(vm.host)}`;
+    await getJson(`/api/vms/${encodeURIComponent(vm.vmid)}/${action}${hostQuery}`, { method: "POST" });
     toast(`${vm.name}: ${action} accepted`);
     setTimeout(refreshAll, 1500);
   } catch (err) {
