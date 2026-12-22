@@ -89,6 +89,22 @@ def check_hosts(text: str) -> str:
 
 
 PVE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+PIHOLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def check_pihole_hosts(text: str) -> str:
+    """Pi-hole hosts: name|https://address. Each token is entered in its own field, never here."""
+    items = _split(text)
+    for item in items:
+        parts = [part.strip() for part in item.split("|")]
+        if len(parts) != 2 or not all(parts):
+            raise ValueError("Use name|https://address, comma separated")
+        name, address = parts
+        if not PIHOLE_NAME_RE.match(name):
+            raise ValueError(f"Check the name {name}: lower-case letters, digits and dashes")
+        if not address.startswith(("https://", "http://")) or any(c.isspace() for c in address):
+            raise ValueError(f"Check the address for {name}: it must start with https:// or http://")
+    return ",".join(items)
 
 
 def check_pve_hosts(text: str) -> str:
@@ -229,6 +245,8 @@ FIELDS: tuple[Field, ...] = (
     Field("RADARR_URL", "Radarr address", "Cards", "text", check_card_url, "Changing it needs the Radarr API key entered again"),
     Field("NTFY_URL", "ntfy address", "Cards", "text", check_card_url, "Changing it needs the ntfy token entered again, if one is set"),
     Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
+    Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
+    Field("PIHOLE_CA_FILE", "Pi-hole CA file", "Cards", "text", check_file, "Full path on the server, or empty"),
     Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
     Field("CLEANUP_KEEP", "Clean-up: names to keep", "Clean-up", "text", check_names, "Comma separated, as the tables show them"),
     Field("CLEANUP_THROWAWAY", "Clean-up: throwaway VM names", "Clean-up", "text", check_names, "Comma separated"),

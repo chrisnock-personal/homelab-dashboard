@@ -767,6 +767,18 @@ def create_app(
                 env[secret_key] = (env_file.get(secret_key) or "").strip()
             else:
                 env[secret_key] = ""
+        # Pi-hole tokens, one per host: used only with the address they were entered for, as the card tokens are.
+        env_hosts = dict(pihole.host_entries(env_file.get("PIHOLE_HOSTS", "")))
+        for name, address in pihole.host_entries(env.get("PIHOLE_HOSTS", "")):
+            key = secrets_store.pihole_key(name)
+            var = secrets_store.env_name(key)
+            stored, bound = stored_card_secret(key)
+            if stored and bound and bound == norm_address(address):
+                env[var] = stored
+            elif norm_address(address) and norm_address(address) == norm_address(env_hosts.get(name, "")):
+                env[var] = (env_file.get(var) or "").strip()
+            else:
+                env[var] = ""
         return env
 
     def alerts_now() -> ntfy.Notifier:
@@ -1019,6 +1031,16 @@ def create_app(
             if address_changes and entered_secret is None and raw_card_secret(secret_key):
                 # A saved or .env token is never sent to a new address; it is entered again with the address.
                 raise HTTPException(status_code=409, detail=f"Changing this address needs the {label} entered again. Send it with the new address.")
+        if key == "PIHOLE_HOSTS":
+            # A Pi-hole token is never sent to a new address: a host whose address changes needs its token cleared first.
+            old_hosts = dict(pihole.host_entries(effective_env().get("PIHOLE_HOSTS", "")))
+            new_hosts = dict(pihole.host_entries(normalized))
+            for name, old_address in old_hosts.items():
+                moved = name in new_hosts and norm_address(new_hosts[name]) != norm_address(old_address)
+                token_key = secrets_store.pihole_key(name)
+                has_token = bool(stored_card_secret(token_key)[0] or (read_env().get(secrets_store.env_name(token_key)) or "").strip())
+                if moved and has_token:
+                    raise HTTPException(status_code=409, detail=f"Changing the address of {name} needs its Pi-hole token entered again. Clear the token first, change the address, then enter the token.")
         rows = stored_rows() or {}
         effective = {f.key: (rows[f.key]["value"] if f.key in rows else (base_env.get(f.key) or "").strip())
                      for f in config_fields.FIELDS}
@@ -1062,8 +1084,13 @@ def create_app(
         except secrets_store.SecretStoreError:
             stored = None
         in_use = {"PVE_TOKEN_SECRET": settings.pve_token_secret, "HA_TOKEN": settings.ha_token}
-        in_use.update({key: card_env().get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
+        env = card_env()
+        in_use.update({key: env.get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
         catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
+        for name, _ in pihole.host_entries(env.get("PIHOLE_HOSTS", "")):
+            key = secrets_store.pihole_key(name)
+            in_use[key] = env.get(secrets_store.env_name(key), "")
+            catalogue.append((key, f"Pi-hole token for {name}", "Only the token, for the Pi-hole in PIHOLE_HOSTS"))
         for item in settings.extra_pve_hosts:
             key = secrets_store.host_key(item.name)
             in_use[key] = item.token_secret
@@ -1091,8 +1118,8 @@ def create_app(
             settings = dataclasses.replace(settings, extra_pve_hosts=hosts)
         elif key == "PVE_TOKEN_SECRET":
             settings = dataclasses.replace(settings, pve_token_secret=value)
-        elif key in secrets_store.CARD_SECRET_KEYS:
-            return  # card secrets are read from the store on each request; nothing to rebuild here
+        elif key in secrets_store.CARD_SECRET_KEYS or secrets_store.is_pihole_key(key):
+            return  # card and Pi-hole secrets are read from the store on each request; nothing to rebuild here
         else:
             settings = dataclasses.replace(settings, ha_token=value)
             ha_client = HomeAssistant(settings.ha_url, value, ha_transport) if settings.ha_configured else None
@@ -1105,6 +1132,10 @@ def create_app(
             name = key[len(secrets_store.HOST_KEY_PREFIX):]
             if any(item.name == name for item in settings.extra_pve_hosts):
                 return f"Proxmox token secret for {name}"
+        if secrets_store.is_pihole_key(key):
+            name = key[len(secrets_store.PIHOLE_KEY_PREFIX):]
+            if any(host == name for host, _ in pihole.host_entries(effective_env().get("PIHOLE_HOSTS", ""))):
+                return f"Pi-hole token for {name}"
         raise HTTPException(status_code=404, detail="Unknown secret")
 
     def secret_value_from(body: dict[str, Any], label: str) -> str:
@@ -1139,6 +1170,12 @@ def create_app(
             address = norm_address(effective_env().get(card_url_of[key], ""))
             if not address:
                 raise HTTPException(status_code=400, detail=f"{label}: Set the address first, then the token")
+        if secrets_store.is_pihole_key(key):
+            # A Pi-hole token is tied to its host's address in PIHOLE_HOSTS.
+            name = key[len(secrets_store.PIHOLE_KEY_PREFIX):]
+            address = norm_address(dict(pihole.host_entries(effective_env().get("PIHOLE_HOSTS", ""))).get(name, ""))
+            if not address:
+                raise HTTPException(status_code=400, detail=f"{label}: Set the address in PIHOLE_HOSTS first, then the token")
         try:
             store.set(key, value, changed_by=person["name"], address=address)
         except secrets_store.SecretStoreError:
@@ -1185,7 +1222,7 @@ def create_app(
         require_admin(request)
         label = secret_key_label(key)
         value = secret_value_from(body, label)
-        if key in secrets_store.CARD_SECRET_KEYS:
+        if key in secrets_store.CARD_SECRET_KEYS or secrets_store.is_pihole_key(key):
             return {"ok": False, "message": "No separate test for this one. The card checks it when it next reads."}
         if key.startswith(secrets_store.HOST_KEY_PREFIX):
             return await run_in_threadpool(probe_proxmox, value, key[len(secrets_store.HOST_KEY_PREFIX):])
@@ -1350,10 +1387,15 @@ def create_app(
             "cert_silent": sorted(settings.cert_silent),
         }
 
-    pihole_env = read_env()
-    pihole_reader = pihole.PiholeReader(
-        pihole.parse_pihole_hosts(pihole_env.get("PIHOLE_HOSTS", ""), pihole_env), transport=pihole_transport,
-        ca_file=pihole_env.get("PIHOLE_CA_FILE", "").strip())
+    def pihole_now() -> pihole.PiholeReader:
+        env = card_env()
+        names = [name for name, _ in pihole.host_entries(env.get("PIHOLE_HOSTS", ""))]
+        tokens = tuple(env.get(secrets_store.env_name(secrets_store.pihole_key(name)), "") for name in names)
+        config = (env.get("PIHOLE_HOSTS", ""), env.get("PIHOLE_CA_FILE", "").strip(), tokens)
+        return reader_for("pihole", config, lambda: pihole.PiholeReader(
+            pihole.parse_pihole_hosts(env.get("PIHOLE_HOSTS", ""), {
+                f"PIHOLE_TOKEN_{name.upper().replace('-', '_')}": token for name, token in zip(names, tokens)}),
+            transport=pihole_transport, ca_file=env.get("PIHOLE_CA_FILE", "").strip()))
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):
@@ -1367,9 +1409,10 @@ def create_app(
     @app.get("/api/pihole")
     async def get_pihole():
         """Read-only. Blocked ads and queries today and whether DNS is up, per Pi-hole. Old figures are marked stale."""
-        if not pihole_reader.hosts:
+        reader = pihole_now()
+        if not reader.hosts:
             return {"hosts": []}
-        return {"hosts": await pihole_reader.read_all()}
+        return {"hosts": await reader.read_all()}
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()

@@ -38,6 +38,9 @@ CARD_URL_SECRETS = {
 # Per-host Proxmox tokens (PVE_EXTRA_HOSTS) use the key PVE_TOKEN_SECRET:<host name>.
 HOST_KEY_PREFIX = "PVE_TOKEN_SECRET:"
 HOST_KEY_RE = re.compile(r"PVE_TOKEN_SECRET:[a-z0-9][a-z0-9-]{0,31}")
+# Per-host Pi-hole tokens (PIHOLE_HOSTS) use the key PIHOLE_TOKEN:<host name>, read as PIHOLE_TOKEN_<NAME> from .env.
+PIHOLE_KEY_PREFIX = "PIHOLE_TOKEN:"
+PIHOLE_KEY_RE = re.compile(r"PIHOLE_TOKEN:[a-z0-9][a-z0-9-]{0,31}")
 # Printable ASCII without spaces, 8 to 512 characters. Real tokens are UUIDs or JWT-like strings.
 SECRET_RE = re.compile(r"[\x21-\x7e]{8,512}")
 
@@ -93,7 +96,7 @@ class SecretStore:
             raise SecretStoreError(PUBLIC_ERROR) from exc
 
     def _check_key(self, key: str) -> None:
-        if key not in SECRET_KEYS and not HOST_KEY_RE.fullmatch(key):
+        if key not in SECRET_KEYS and not HOST_KEY_RE.fullmatch(key) and not PIHOLE_KEY_RE.fullmatch(key):
             raise KeyError(key)
 
     def value(self, key: str) -> str:
@@ -194,7 +197,15 @@ def apply_secrets(env: dict[str, str], path: str | Path) -> str:
 
 
 def is_known_key(key: str) -> bool:
-    return key in SECRET_KEYS or bool(HOST_KEY_RE.fullmatch(key))
+    return key in SECRET_KEYS or bool(HOST_KEY_RE.fullmatch(key)) or bool(PIHOLE_KEY_RE.fullmatch(key))
+
+
+def is_pihole_key(key: str) -> bool:
+    return bool(PIHOLE_KEY_RE.fullmatch(key))
+
+
+def pihole_key(name: str) -> str:
+    return PIHOLE_KEY_PREFIX + name
 
 
 def host_key(name: str) -> str:
@@ -205,6 +216,8 @@ def env_name(key: str) -> str:
     """The .env name a stored secret overrides: PVE_TOKEN_SECRET:lab-b becomes PVE_TOKEN_SECRET_LAB_B."""
     if key.startswith(HOST_KEY_PREFIX):
         return "PVE_TOKEN_SECRET_" + key[len(HOST_KEY_PREFIX):].upper().replace("-", "_")
+    if key.startswith(PIHOLE_KEY_PREFIX):
+        return "PIHOLE_TOKEN_" + key[len(PIHOLE_KEY_PREFIX):].upper().replace("-", "_")
     return key
 
 
