@@ -1,0 +1,96 @@
+[
+ {
+  "Id": "539da54c3ef2",
+  "ParentId": "1a8a4307da66",
+  "Size": 966183276,
+  "SharedSize": 0,
+  "VirtualSize": 966183276,
+  "Containers": 1,
+  "Digest": "sha256:0c9d89d06e5049549c0b52beaed2bc2dff12e87c686af531cfe50210a1c1cbb1",
+  "Names": [
+   "localhost/callraven:5c62a88",
+   "localhost/callraven-qa:latest"
+  ],
+  "Created": 1797901479,
+  "CreatedAt": "2026-12-22T01:04:39Z",
+  "Repository": "localhost/callraven-qa",
+  "Tag": "latest"
+ },
+ {
+  "Id": "539da54c3ef2",
+  "ParentId": "1a8a4307da66",
+  "Size": 966183276,
+  "SharedSize": 0,
+  "VirtualSize": 966183276,
+  "Containers": 1,
+  "Digest": "sha256:0c9d89d06e5049549c0b52beaed2bc2dff12e87c686af531cfe50210a1c1cbb1",
+  "Names": [
+   "localhost/callraven:5c62a88",
+   "localhost/callraven-qa:latest"
+  ],
+  "Created": 1797901479,
+  "CreatedAt": "2026-12-22T01:04:39Z",
+  "Repository": "localhost/callraven",
+  "Tag": "5c62a88"
+ },
+ {
+  "Id": "549a42eac4e5",
+  "ParentId": "f6732dadcf47",
+  "Size": 125085917,
+  "SharedSize": 0,
+  "VirtualSize": 125085917,
+  "Containers": 1,
+  "Digest": "sha256:140543561fdfd11ccb551322af8fab32d8584256c1d08a162db2772733a43925",
+  "Names": [
+   "localhost/callmagpie:fa63171"
+  ],
+  "Created": 1797786787,
+  "CreatedAt": "2026-12-20T17:13:07Z",
+  "Repository": "localhost/callmagpie",
+  "Tag": "fa63171"
+ },
+ {
+  "Id": "59d5c4e7c5e4",
+  "ParentId": "afbda5105cc9",
+  "Size": 1032561059,
+  "SharedSize": 0,
+  "VirtualSize": 1032561059,
+  "Containers": 1,
+  "Digest": "sha256:270f282d7a10fa299d9b83f3441395827e79b1620cf90d9517c84f8a5d16a5fd",
+  "Names": [
+   "localhost/whisper-cpu:latest"
+  ],
+  "Created": 1797766284,
+  "CreatedAt": "2026-12-20T11:31:24Z",
+  "Repository": "localhost/whisper-cpu",
+  "Tag": "latest"
+ },
+ {
+  "Id": "55e2b6daf57e",
+  "ParentId": "3804c30abfd0",
+  "Size": 151797759,
+  "SharedSize": 0,
+  "VirtualSize": 151797759,
+  "Containers": 0,
+  "Dangling": true,
+  "Digest": "sha256:457fea8c8f9b064bbb6200d7f7c5b845deae5092219b20975b87d15dd04cc992",
+  "Created": 1797901471,
+  "CreatedAt": "2026-12-22T01:04:31Z",
+  "Repository": "<none>",
+  "Tag": "<none>"
+ },
+ {
+  "Id": "faf7572d7557",
+  "ParentId": "149ad42119c4",
+  "Size": 966183274,
+  "SharedSize": 0,
+  "VirtualSize": 966183274,
+  "Containers": 0,
+  "Dangling": true,
+  "Digest": "sha256:0a4aee25d0ecaad75275a19c07b35e5f7dae9b0a3ec08328d923796dc239bdb8",
+  "Created": 1797901349,
+  "CreatedAt": "2026-12-22T01:02:29Z",
+  "Repository": "<none>",
+  "Tag": "<none>"
+ }
+]
