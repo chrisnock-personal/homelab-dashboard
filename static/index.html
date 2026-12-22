@@ -373,7 +373,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <div class="tools">
     <button type="button" id="person-button" class="person-button">Sign in</button>
@@ -423,6 +423,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>NZBGet</h2></div><span class="sm">Read-only. Download speed and queue right now.</span></div>
     <div id="nzbget-notice"></div>
     <div id="nzbget-body"></div>
+  </section>
+
+  <section class="block" id="arr" hidden>
+    <div class="head"><div class="head-l"><h2>Sonarr and Radarr</h2></div><span class="sm">Read-only. Downloads, recent imports and missing items.</span></div>
+    <div id="arr-notice"></div>
+    <div id="arr-body"></div>
   </section>
 
   <section class="block" id="vms">
@@ -626,6 +632,7 @@ const SOURCES = {
   certs: { url: "/api/certificates", draw: () => renderCerts() },
   pihole: { url: "/api/pihole", draw: () => renderPihole() },
   nzbget: { url: "/api/nzbget", draw: () => renderNzbget() },
+  arr: { url: "/api/arr", draw: () => renderArr() },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
@@ -890,6 +897,30 @@ function renderNzbget() {
       h("div", { class: "pihole-head" }, h("b", {}, "NZBGet"), r.stale ? h("span", { class: "tag" }, "Old data") : null),
       h("div", { class: "pihole-figs" }, figures),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null)));
+}
+
+function renderArr() {
+  const entry = store.arr, data = entry && entry.data;
+  const rows = data && data.configured ? data.rows : [];
+  const show = rows.length > 0 || !!(entry && entry.error);
+  $("arr").hidden = $("jump-arr").hidden = !show;
+  if (!show) return;
+  clear($("arr-notice"), errorNotice(entry, "Sonarr and Radarr"));
+  const cards = rows.map(r => {
+    const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    const figures = !r.ok && r.queued === null
+      ? h("span", { class: "sm" }, r.error || "No figures yet.")
+      : h("div", {},
+          h("div", {}, h("b", {}, `${r.queued}`), " in the queue, ", h("b", {}, `${r.stuck}`), " stuck"),
+          h("div", {}, `${r.imported_recent} imported in the last 7 days`),
+          h("div", {}, `${r.missing} missing`),
+          h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
+    return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
+      h("div", { class: "pihole-head" }, h("b", {}, r.name), r.stale ? h("span", { class: "tag" }, "Old data") : null),
+      h("div", { class: "pihole-figs" }, figures),
+      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
+  });
+  clear($("arr-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
 }
 
 let attentionShown = null;
