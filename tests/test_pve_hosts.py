@@ -81,7 +81,7 @@ def test_vm_action_goes_to_named_host_and_unknown_host_is_404(client_factory):
 
 def test_per_host_token_is_write_only_and_used_for_that_host(tmp_path, monkeypatch):
     from app import create_app
-    from conftest import fake_ssh, PODMAN_OK, admin_client, healthy_routes, make_pve_transport
+    from conftest import fake_ssh, PODMAN_OK, admin_client
     import secrets_store
     seen_auth = []
 
