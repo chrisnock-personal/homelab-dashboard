@@ -1851,6 +1851,15 @@ function renderSettings() {
   body.push(h("section", { class: "block" }, settingsHead("Display", []),
     h("span", { class: "sm" }, "Comfortable shows the current tiles. Compact shows smaller tiles with a status dot, and the address behind an \"i\" button. Saved on the server, so every device sees the same."), display,
     h("span", { class: "sm" }, "Order: as defined keeps the order you set with the arrows. A to Z sorts the links inside each group by name; groups keep their order."), order));
+  body.push(h("section", { class: "block" }, settingsHead("Down alerts", []),
+    h("span", { class: "sm" }, "A message is sent to your ntfy topic when a bookmarked service stops answering (two checks in a row) and again when it answers. Set NTFY_URL, NTFY_TOPIC and, if the topic needs one, NTFY_TOKEN in .env."),
+    button("Send test", null, async () => {
+      try {
+        const r = await getJson("/api/ntfy/test", sendJson("POST", {}));
+        if (r.ok) toast("Test sent. Check your ntfy app.");
+        else toast(r.error || "The test could not be sent", "err");
+      } catch (e) { toast("The test could not be sent", "err"); }
+    })));
   data.groups.forEach((group, g) => {
     const name = shown.groups[g].name, count = group.links.length;
     body.push(h("section", { class: "block" }, settingsHead(name, [

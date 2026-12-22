@@ -550,11 +550,16 @@ class StatusChecker:
         probe: Callable[[str], Awaitable[bool]] = probe,
         interval: float = CHECK_INTERVAL,
         timeout: float = CHECK_TIMEOUT,
+        on_change: Optional[Callable[[str, str], Awaitable[Any]]] = None,
     ):
         self._targets, self._probe, self._interval, self._timeout = targets, probe, interval, timeout
+        # Called with (address, "down" or "online") only when a service really changes state.
+        # Runs as its own task, so a slow or failed alert never holds up the checks.
+        self._on_change = on_change
         self._fails: dict[str, int] = {}
         self._status: dict[str, str] = {}
         self._changed: Optional[asyncio.Event] = None
+        self._tasks: set[asyncio.Task] = set()
 
     def status(self, key: Optional[str]) -> str:
         return self._status.get(key, "unchecked") if key else "unchecked"
@@ -580,12 +585,25 @@ class StatusChecker:
                 except Exception:  # refused, timed out, unknown name, not HTTP: all mean no answer
                     ok = False
             self._fails[key] = 0 if ok else self._fails.get(key, 0) + 1
+            before = self._status.get(key)
             if ok:
                 self._status[key] = "online"
             elif self._fails[key] >= FAILS_BEFORE_DOWN:
                 self._status[key] = "down"
+            after = self._status.get(key)
+            if self._on_change and before != after and (before, after) in (("online", "down"), ("down", "online")):
+                task = asyncio.create_task(self._notify(key, after))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
 
         await asyncio.gather(*(one(key) for key in keys))
+
+    async def _notify(self, key: str, state: str) -> None:
+        try:
+            await self._on_change(key, state)
+        except Exception:
+            log.exception("The alert for %s could not be sent; checks carry on", key)
 
     async def run(self) -> None:
         self._changed = asyncio.Event()

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from app import create_app, from_this_site, host_allowed, load_settings
 from conftest import PODMAN_OK, fake_ssh, make_pve_transport, healthy_routes, pve_settings
 
-WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/containers/container-host-a/app_example_d/stop"),
+WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/ntfy/test"), ("POST", "/api/containers/container-host-a/app_example_d/stop"),
           ("PUT", "/api/bookmarks"), ("POST", "/api/icons"), ("POST", "/api/bookmarks/restore?revision=new"),
           ("POST", "/api/bookmarks/previous?revision=new"), ("POST", "/api/smarthome/lounge-lamp"),
           ("POST", "/api/session"), ("DELETE", "/api/session"), ("POST", "/api/setup"), ("POST", "/api/people"),
