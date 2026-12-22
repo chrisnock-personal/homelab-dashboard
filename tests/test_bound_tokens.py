@@ -124,3 +124,15 @@ def test_a_proxmox_host_token_is_bound_and_blocks_an_address_change(lab):
     assert client.put("/api/config/settings/PVE_EXTRA_HOSTS", json={"value": moved}).status_code == 409
     assert client.delete(f"/api/config/secrets/{key}").status_code == 200
     assert client.put("/api/config/settings/PVE_EXTRA_HOSTS", json={"value": moved}).status_code == 200
+
+
+def test_unreadable_store_uses_env_tokens_only_at_the_env_address(tmp_path):
+    path = tmp_path / "secrets.db"
+    path.write_bytes(b"not a database")  # the store cannot be opened
+    env_file = {"PVE_HOST": PVE_A, "PVE_TOKEN_SECRET": "env-token-0192-000000000004"}
+    moved = {"PVE_HOST": PVE_B, "PVE_TOKEN_SECRET": "env-token-0192-000000000004"}  # address changed in Settings
+    assert secrets_store.apply_secrets(moved, path, env_file) != ""
+    assert moved["PVE_TOKEN_SECRET"] == ""
+    same = dict(env_file)
+    secrets_store.apply_secrets(same, path, env_file)
+    assert same["PVE_TOKEN_SECRET"] == "env-token-0192-000000000004"

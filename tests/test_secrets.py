@@ -146,6 +146,6 @@ def test_stored_tokens_override_env_on_start(tmp_path):
 
 
 def test_unreadable_store_keeps_env_tokens_and_says_so(tmp_path):
-    env = {"HA_TOKEN": "env-ha-token-0000"}
+    env = {"HA_URL": "http://192.0.2.30:8123", "HA_TOKEN": "env-ha-token-0000"}
     assert secrets_store.apply_secrets(env, tmp_path) == secrets_store.PUBLIC_ERROR  # a directory, not a file
-    assert env == {"HA_TOKEN": "env-ha-token-0000"}
+    assert env == {"HA_URL": "http://192.0.2.30:8123", "HA_TOKEN": "env-ha-token-0000"}
