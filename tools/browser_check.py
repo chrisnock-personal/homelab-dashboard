@@ -508,6 +508,11 @@ def signed_in_page(site, browser, *args, **kw):
     return ctx, page, errors
 
 
+def settings_page(page, name):
+    """Show one group of the Settings tab."""
+    page.click(f'#settings-view [data-page="{name}"]')
+
+
 def settings_checks(browser, web_url):
     site = RealApp()
     png = list(S.ICONS.values())
@@ -633,6 +638,7 @@ def settings_checks(browser, web_url):
     page.locator("#settings-view").get_by_text("Background services").wait_for()
     other = ctx.new_page()
     other.goto(site.url + "#settings")
+    settings_page(other, "bookmarks")
     other.get_by_role("button", name="Rename group Media").click()
     other.locator("#form-dialog").get_by_label("Name", exact=True).fill("Media room")
     other.locator("#form-dialog").get_by_role("button", name="Save").click()
@@ -685,6 +691,7 @@ def settings_checks(browser, web_url):
     # S7. A damaged file: Metrics still opens, nothing is overwritten, the previous version can be used
     site.file.write_text('{"groups": [', encoding="utf-8")
     page.reload()
+    settings_page(page, "bookmarks")
     page.wait_for_selector("text=The saved bookmarks are damaged")
     check("Settings: a damaged file blocks changes", page.get_by_role("button", name="Add bookmark").count() == 0 and site.file.read_text() == '{"groups": [')
     page.get_by_role("button", name="Use the previous version").click()
@@ -702,6 +709,13 @@ def settings_checks(browser, web_url):
             name = f"settings{size}-{theme}"
             ctx, page, errors = signed_in_page(site, browser, width, height, theme=theme)
             page.goto(site.url + "#settings")
+            page.wait_for_selector("#settings-view .service")
+            for group, extra in (("services", "-services"), ("thresholds", "-thresholds")):
+                settings_page(page, group)
+                check(f"{name}: {group} has no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+                check(f"{name}: only {group} is shown", page.locator("#settings-view [data-settings-page]:visible").count() == 1)
+                page.screenshot(path=str(SHOTS / f"settings{extra}{size}-{theme}.png"), full_page=True)
+            settings_page(page, "bookmarks")
             page.wait_for_selector(".srow")
             check(f"{name}: every link, service and machine has a row", page.locator(".srow:not(.person-row)").count() == 11 + 2 + 3)
             check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
@@ -1153,7 +1167,8 @@ def select_checks(browser):
         ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme=theme)
         page.emulate_media(color_scheme=device)
         page.goto(site.url + "#settings")
-        page.wait_for_selector("#settings-view select")
+        settings_page(page, "proxmox")
+        page.wait_for_selector("#settings-view select:visible")
         worst = page.evaluate(r"""() => {
           const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
           return Math.min(...[...document.querySelectorAll("#settings-view select, #settings-view option")].map(e => { const s = getComputedStyle(e), p = getComputedStyle(e.closest("select"));
@@ -1715,8 +1730,12 @@ def tokens_checks(browser, url):
 
     page.route("**/api/config/secrets/**", handle)
     page.goto(url + "#settings")
+    settings_page(page, "proxmox")
     field = page.get_by_label("New Proxmox token secret")
-    field.wait_for()
+    replace = page.get_by_role("button", name="Replace Proxmox token secret")
+    replace.wait_for()
+    check("tokens: a saved token shows as set, with no field until asked", field.count() == 0)
+    replace.click()
     check("tokens: the field is a password box and starts empty", field.get_attribute("type") == "password" and field.input_value() == "")
     check("tokens: the status says who set it, not the value", "changed by Owner" in page.locator(".cfg-row", has_text="Proxmox token secret").inner_text()
           and token not in page.content())
@@ -1728,8 +1747,10 @@ def tokens_checks(browser, url):
     page.get_by_role("button", name="Save Proxmox token secret").click()
     page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('not shown again')")
     check("tokens: after a save the field is empty and the value is not on the page",
-          field.input_value() == "" and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
-    page.get_by_role("button", name="Remove saved Proxmox token secret").click()
+          field.count() == 0 and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
+    page.get_by_role("button", name="Clear saved Proxmox token secret").click()
+    check("tokens: clearing asks first", page.is_visible("#confirm-modal") and not any(m == "DELETE" for m, p, b in sent))
+    page.click("#confirm-ok")
     page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('removed')")
     check("tokens: remove sends a delete", any(m == "DELETE" for m, p, b in sent))
     ctx.close()

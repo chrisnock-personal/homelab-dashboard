@@ -74,6 +74,16 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .cfg-row{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--border)}
 .cfg-row input,.cfg-row select{max-width:420px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
 .cfg-label{display:grid;gap:2px}
+.set-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:18px;align-items:start}
+.set-nav{display:flex;flex-direction:column;gap:4px;position:sticky;top:120px}
+.set-nav .group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 2px}
+.set-nav button{min-height:44px;text-align:left;padding:8px 12px;border-radius:8px;border:2px solid transparent;background:none;color:var(--text);font:inherit;cursor:pointer}
+.set-nav button[aria-current=page]{border-color:var(--accent);background:var(--surface2)}
+.svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
+.svc-state.good{color:var(--ok);border-color:var(--ok)}
+.svc-state.bad{color:var(--bad);border-color:var(--bad)}
+@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 .pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
@@ -636,10 +646,10 @@ const SOURCES = {
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
-  pihole: { url: "/api/pihole", draw: () => renderPihole() },
-  nzbget: { url: "/api/nzbget", draw: () => renderNzbget() },
-  arr: { url: "/api/arr", draw: () => renderArr() },
-  plex: { url: "/api/plex", draw: () => renderPlex() },
+  pihole: { url: "/api/pihole", draw: () => { renderPihole(); paintServiceStates(); } },
+  nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); paintServiceStates(); } },
+  arr: { url: "/api/arr", draw: () => { renderArr(); paintServiceStates(); } },
+  plex: { url: "/api/plex", draw: () => { renderPlex(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
@@ -1752,6 +1762,7 @@ async function secretSave(item, input) {
     const reply = await getJson(`/api/config/secrets/${encodeURIComponent(item.key)}`, sendJson("PUT", { value: input.value }));
     configSecrets.items = configSecrets.items.map(i => (i.key === item.key ? reply.item : i));
     delete secretDrafts[item.key];
+    secretOpen.delete(item.key);
     configNote = { ok: true, text: `${item.label}: saved and in use now. The value is not shown again.` };
   } catch (err) { configNote = { ok: false, text: err.message }; }
   renderSettings();
@@ -1772,36 +1783,28 @@ async function secretRemove(item) {
   } catch (err) { configNote = { ok: false, text: err.message }; }
   renderSettings();
 }
-function secretRow(item, storeOk) {
-  const input = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", "aria-label": `New ${item.label}`,
-    disabled: !storeOk, oninput: (e) => { secretDrafts[item.key] = e.target.value; } });
-  input.value = secretDrafts[item.key] || "";
+const secretOpen = new Set();
+function secretRow(item, usable) {
   const when = item.updated_at ? `, changed by ${item.updated_by} on ${item.updated_at.replace("T", " ").slice(0, 16)}` : "";
   const extra = item.also_in_env ? ". Also still in .env: remove that line there" : "";
   const status = item.set ? `Set (${item.source}${when})${extra}` : "Not set";
-  return h("div", { class: "cfg-row" },
+  const open = usable && (secretOpen.has(item.key) || !!secretDrafts[item.key]);
+  const input = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", "aria-label": `New ${item.label}`,
+    oninput: (e) => { secretDrafts[item.key] = e.target.value; } });
+  input.value = secretDrafts[item.key] || "";
+  const testable = item.key === "HA_TOKEN" || item.key === "PVE_TOKEN_SECRET" || item.key.startsWith("PVE_TOKEN_SECRET:");
+  const toggle = (on) => { if (on) secretOpen.add(item.key); else { secretOpen.delete(item.key); delete secretDrafts[item.key]; } renderSettings(); focusOn(on ? `secret-input:${item.key}` : `secret-open:${item.key}`); };
+  input.dataset.key = `secret-input:${item.key}`;
+  return h("div", { class: "cfg-row secret-row" },
     h("div", { class: "cfg-label" }, h("b", {}, item.label), h("span", { class: "sm" }, item.help)),
-    input,
-    h("span", { class: "sm" }, status),
-    h("div", { class: "acts" },
-      button("Test", `Test ${item.label}`, () => secretTest(item, input), null, `secret-test:${item.key}`),
-      button("Save", `Save ${item.label}`, () => secretSave(item, input), "primary", `secret-save:${item.key}`),
-      item.source === "set here" ? button("Remove", `Remove saved ${item.label}`, () => secretRemove(item), "btn-stop", `secret-remove:${item.key}`) : null));
-}
-function secretSection(storeOk) {
-  if (!configSecrets) return null;
-  const note = !secretsAllowed()
-    ? h("div", { class: "notice err", role: "alert" }, "Tokens can only be changed over HTTPS or from a LAN address. Open the dashboard that way to change them.")
-    : null;
-  const usable = storeOk && configSecrets.store_ok && secretsAllowed();
-  return h("section", { class: "block" }, settingsHead("Dashboard: Tokens", []),
-    h("span", { class: "sm" }, "Write-only: a saved token is never shown again, only replaced or removed. Give Proxmox the PVEAuditor role, plus VM.PowerMgmt only if VM actions stay on."),
-    !configSecrets.store_ok ? h("div", { class: "notice err", role: "alert" }, configSecrets.error) : null,
-    h("span", { class: "sm" }, configSecrets.encrypted
-      ? "Saved tokens are encrypted. Keep a copy of the key file; without it they must be entered again."
-      : "Saved tokens are not encrypted: no secrets key is set (see the README)."),
-    note,
-    ...(usable ? configSecrets.items.map(item => secretRow(item, true)) : []));
+    h("span", { class: "sm secret-status" }, status),
+    open ? input : null,
+    h("div", { class: "acts" }, open
+      ? [testable ? button("Test", `Test ${item.label}`, () => secretTest(item, input), null, `secret-test:${item.key}`) : null,
+         button("Save", `Save ${item.label}`, () => secretSave(item, input), "primary", `secret-save:${item.key}`),
+         button("Cancel", `Cancel ${item.label}`, () => toggle(false))]
+      : [h("button", { type: "button", "aria-label": `${item.set ? "Replace" : "Set"} ${item.label}`, "data-key": `secret-open:${item.key}`, disabled: !usable, onclick: () => toggle(true) }, item.set ? "Replace" : "Set"),
+         usable && item.source === "set here" ? button("Clear", `Clear saved ${item.label}`, () => openConfirm(`Clear ${item.label}?`, "The saved value is removed. A value in .env applies again, if there is one.", "Clear", "btn-stop", () => secretRemove(item)), "btn-stop", `secret-remove:${item.key}`) : null]));
 }
 function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
@@ -1831,37 +1834,120 @@ function configRow(item, storeOk) {
     : h("input", { type: item.kind === "number" ? "number" : "text", step: "any", "aria-label": item.label, disabled: !storeOk });
   input.value = item.value;
   // A card address comes with its token field: a new address needs the token entered again.
+  const secretNote = item.secret_label ? h("div", { class: "notice", hidden: true }, `Changing the address needs the ${item.secret_label} entered again, if one is set.`) : null;
   const secretInput = item.secret_label
     ? h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", disabled: !storeOk,
-        placeholder: `${item.secret_label} (needed only when the address changes)`,
+        hidden: true, placeholder: item.secret_label,
         "aria-label": `${item.secret_label} for the new address` })
     : null;
+  if (secretInput) input.addEventListener("input", () => { secretInput.hidden = secretNote.hidden = input.value.trim() === item.value; });
   return h("div", { class: "cfg-row" },
     h("div", { class: "cfg-label" }, h("b", {}, item.label), item.help ? h("span", { class: "sm" }, item.help) : null),
     input,
+    secretNote,
     secretInput,
     h("span", { class: "sm" }, `Source: ${item.source}${item.restart ? " · restart needed after a change" : ""}`),
     h("div", { class: "acts" },
       button("Save", `Save ${item.label}`, () => configSave(item, input, secretInput), "primary", `cfg-save:${item.key}`),
       button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`)));
 }
-function configSection() {
-  if (!configSettings) return [];
-  const storeOk = !!configSettings.store_ok;
+/* One group on screen at a time. A setting that is not listed here shows under Clean-up and backups. */
+const SETTINGS_PAGES = [
+  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"]]],
+  ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
+  ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
+  ["People", [["people", "People and family"]]],
+  ["Advanced", [["advanced", "Clean-up and backups"]]],
+];
+const PAGE_KEYS = {
+  proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "PODMAN_HOSTS", "VM_MEMORY_HOSTS"],
+  thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
+  access: ["ALLOWED_HOSTS"],
+  advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST"],
+};
+const SERVICES = [
+  { id: "plex", name: "Plex", drives: "the Plex card (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
+  { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
+  { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
+  { id: "nzbget", name: "NZBGet", drives: "the NZBGet card (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
+  { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
+  { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
+  { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
+];
+let settingsPage = null, ntfyState = null;
+
+/* What the last read of a card said, in words. Never guessed: no read means "Not checked yet". */
+function serviceState(id) {
+  const at = (entry) => fmtTime(entry.at || Date.now());
+  if (id === "ntfy") return ntfyState || ["", "Not checked yet"];
+  const entry = store[id === "sonarr" || id === "radarr" ? "arr" : id];
+  if (!entry) return ["", "Not checked yet"];
+  if (entry.error) return ["bad", `Failing: could not be read, ${entry.error}`];
+  const data = entry.data || {};
+  const rows = id === "pihole" ? data.hosts || []
+    : id === "sonarr" || id === "radarr" ? (data.rows || []).filter(r => String(r.name).toLowerCase() === id)
+    : data.row ? [data.row] : [];
+  if (!rows.length) return ["", "Not checked yet"];
+  const failed = rows.find(r => r.error);
+  return failed ? ["bad", `Failing: last check ${at(entry)}, ${failed.error}`] : ["good", "Working"];
+}
+function paintServiceStates() {
+  for (const el of document.querySelectorAll("#settings-view [data-service]")) {
+    const [cls, text] = serviceState(el.dataset.service);
+    el.className = `svc-state ${cls}`;
+    el.textContent = text;
+  }
+}
+function storeNotices(withSecrets) {
   const out = [];
-  if (!storeOk) out.push(h("div", { class: "notice err", role: "alert" }, configSettings.error || "Settings database could not be read. Changes are not possible until it is fixed."));
-  if (configNote) out.push(h("div", { class: configNote.ok ? "notice" : "notice err", role: "status" }, configNote.text));
-  const groups = [];
-  configSettings.items.forEach(item => {
-    let g = groups.find(x => x.name === item.group);
-    if (!g) { g = { name: item.group, items: [] }; groups.push(g); }
-    g.items.push(item);
-  });
-  groups.forEach(g => out.push(h("section", { class: "block" }, settingsHead(`Dashboard: ${g.name}`, []),
-    ...g.items.map(item => configRow(item, storeOk)))));
-  const tokens = secretSection(storeOk);
-  if (tokens) out.push(tokens);
+  if (!withSecrets) return out;
+  if (!configSecrets) return [h("div", { class: "notice err" }, "Tokens could not be loaded.")];
+  if (!secretsAllowed()) out.push(h("div", { class: "notice err", role: "alert" }, "Tokens can only be changed over HTTPS or from a LAN address. Open the dashboard that way to change them."));
+  if (!configSecrets.store_ok) out.push(h("div", { class: "notice err", role: "alert" }, configSecrets.error));
+  out.push(h("span", { class: "sm" }, configSecrets.encrypted
+    ? "Secrets are never shown again after saving. Saved ones are encrypted: keep a copy of the key file."
+    : "Secrets are never shown again after saving. Saved ones are not encrypted: no secrets key is set (see the README)."));
   return out;
+}
+/* The settings an admin can change, sorted into their pages. */
+function configPages() {
+  if (!configSettings) return {};
+  const storeOk = !!configSettings.store_ok;
+  const usable = storeOk && !!configSecrets && configSecrets.store_ok && secretsAllowed();
+  const byKey = Object.fromEntries(configSettings.items.map(i => [i.key, i]));
+  const secrets = configSecrets ? configSecrets.items : [];
+  const placed = new Set();
+  const rows = (keys) => keys.filter(k => byKey[k]).map(k => { placed.add(k); return configRow(byKey[k], storeOk); });
+  const tokens = (match) => secrets.filter(i => match(i.key)).map(i => secretRow(i, usable));
+  const block = (title, ...body) => h("section", { class: "block" }, settingsHead(title, []), ...body);
+  const pages = {};
+  pages.services = [...storeNotices(true), ...SERVICES.map(svc => h("section", { class: "block service", "data-card": svc.id },
+    h("div", { class: "svc-head" }, h("h2", {}, svc.name), h("span", { class: "svc-state", "data-service": svc.id })),
+    h("span", { class: "sm" }, `Drives: ${svc.drives}`),
+    ...rows(svc.keys),
+    ...tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret)))];
+  pages.proxmox = [...storeNotices(true), block("Proxmox hosts", ...rows(PAGE_KEYS.proxmox),
+    ...tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
+  pages.thresholds = [block("Thresholds", ...rows(PAGE_KEYS.thresholds))];
+  pages.access = [block("Access and names", ...rows(PAGE_KEYS.access))];
+  const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
+  pages.advanced = [block("Clean-up and backups", ...rows(rest))];
+  return pages;
+}
+function settingsNav(shown, current) {
+  return h("nav", { class: "set-nav", "aria-label": "Settings groups" }, SETTINGS_PAGES.flatMap(([group, list]) => {
+    const some = list.filter(([id]) => shown.includes(id));
+    return some.length ? [h("div", { class: "group" }, group), ...some.map(([id, label]) => h("button", { type: "button", "data-page": id, "data-key": `page:${id}`,
+      "aria-current": id === current ? "page" : null, onclick: () => { settingsPage = id; renderSettings(); focusOn(`page:${id}`); } }, label))] : [];
+  }));
+}
+/* Messages stay above the groups, so they are seen from any of them. */
+function drawSettings(view, notes, pages) {
+  const shown = SETTINGS_PAGES.flatMap(([, list]) => list.map(([id]) => id)).filter(id => pages[id] && pages[id].length);
+  const current = shown.includes(settingsPage) ? settingsPage : shown[0];  // the choice is only kept once made
+  clear(view, notes, shown.length ? h("div", { class: "set-layout" }, settingsNav(shown, current),
+    h("div", {}, shown.map(id => h("div", { "data-settings-page": id, hidden: id !== current }, pages[id])))) : null);
+  paintServiceStates();
 }
 
 async function loadSettings() {
@@ -1878,6 +1964,7 @@ async function loadSettings() {
     hostStatus = null;
   }
   await loadPeopleIfAdmin();
+  if (addWhenReady) settingsPage = "bookmarks";
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
@@ -1935,19 +2022,24 @@ function conflictOrError(err) {
 }
 
 function renderSettings() {
-  const view = $("settings-view"), body = configSection();
-  if (settingsError) body.push(conflictOrError(settingsError));
-  if (!settings) { clear(view, body.length ? body : h("div", { class: "empty" }, "Loading settings…")); return; }
+  const view = $("settings-view"), pages = configPages(), notes = [];
+  const put = (id, ...blocks) => (pages[id] = pages[id] || []).push(...blocks);
+  if (configSettings && !configSettings.store_ok) notes.push(h("div", { class: "notice err", role: "alert" }, configSettings.error || "Settings database could not be read. Changes are not possible until it is fixed."));
+  if (configNote) notes.push(h("div", { class: configNote.ok ? "notice" : "notice err", role: "status" }, configNote.text));
+  if (settingsError) notes.push(conflictOrError(settingsError));
+  if (isAdmin()) put("people", peopleBlock());
+  if (!settings) { drawSettings(view, notes.length ? notes : h("div", { class: "empty" }, "Loading settings…"), pages); return; }
   const restore = button("Restore", null, () => pickFile("application/json,.json", restoreBackup));
   if (!settings.data) {
-    clear(view, body, h("section", { class: "block" }, settingsHead("Bookmarks", [
+    put("bookmarks", h("section", { class: "block" }, settingsHead("Bookmarks", [
       settings.has_previous ? button("Use the previous version", null, usePrevious, "primary") : null, restore]),
       h("div", { class: "notice err", role: "alert" }, h("b", {}, "The saved bookmarks are damaged. "), settings.error, " Nothing can be changed here until that is solved. Restore a backup",
         settings.has_previous ? ", use the version from before the last save," : "", " or fix the file on the server. The damaged file is kept aside. The Infrastructure tab is not affected.")));
+    drawSettings(view, notes, pages);
     return;
   }
   const { data, view: shown } = settings;
-  body.push(h("section", { class: "block" }, settingsHead("Bookmarks", [
+  put("bookmarks", h("section", { class: "block" }, settingsHead("Bookmarks", [
     button("Add bookmark", null, () => openLinkForm(), "primary", "add"), button("Add group", null, () => openGroupForm()),
     h("a", { class: "button", href: "/api/bookmarks/backup", download: "" }, "Download backup"), restore]),
     data.groups.length ? null : h("div", { class: "empty" }, "No bookmarks yet. Add a bookmark to start.")));
@@ -1957,21 +2049,23 @@ function renderSettings() {
   const order = h("select", { "aria-label": "Order", "data-key": "sort", onchange: (e) => quickChange(d => { d.sort = e.target.value; }, `Order: ${e.target.value === "az" ? "A to Z" : "as defined"}`, "sort") },
     h("option", { value: "defined" }, "As defined"), h("option", { value: "az" }, "A to Z"));
   order.value = data.sort === "az" ? "az" : "defined";
-  body.push(h("section", { class: "block" }, settingsHead("Display", []),
+  put("bookmarks", h("section", { class: "block" }, settingsHead("Display", []),
     h("span", { class: "sm" }, "Comfortable shows the current tiles. Compact shows smaller tiles with a status dot, and the address behind an \"i\" button. Saved on the server, so every device sees the same."), display,
     h("span", { class: "sm" }, "Order: as defined keeps the order you set with the arrows. A to Z sorts the links inside each group by name; groups keep their order."), order));
-  body.push(h("section", { class: "block" }, settingsHead("Down alerts", []),
-    h("span", { class: "sm" }, "A message is sent to your ntfy topic when a bookmarked service stops answering (two checks in a row) and again when it answers. Set NTFY_URL, NTFY_TOPIC and, if the topic needs one, NTFY_TOKEN in .env."),
+  put("alerts", h("section", { class: "block" }, settingsHead("Down alerts", []),
+    h("span", { class: "sm" }, "A message is sent to your ntfy topic when a bookmarked service stops answering (two checks in a row) and again when it answers. Set the ntfy address, topic and, if the topic needs one, token under Services."),
     button("Send test", null, async () => {
       try {
         const r = await getJson("/api/ntfy/test", sendJson("POST", {}));
+        ntfyState = r.ok ? ["good", "Working"] : ["bad", `Failing: last check ${fmtTime(Date.now())}, ${r.error || "the test could not be sent"}`];
+        paintServiceStates();
         if (r.ok) toast("Test sent. Check your ntfy app.");
         else toast(r.error || "The test could not be sent", "err");
       } catch (e) { toast("The test could not be sent", "err"); }
     })));
   data.groups.forEach((group, g) => {
     const name = shown.groups[g].name, count = group.links.length;
-    body.push(h("section", { class: "block" }, settingsHead(name, [
+    put("bookmarks", h("section", { class: "block" }, settingsHead(name, [
       h("label", { class: "shown" }, h("input", { type: "checkbox", role: "switch", "aria-label": `Show ${name} on Bookmarks`, "data-key": `shown:${g}`, ...(group.shown === false ? {} : { checked: true }),
         onchange: (e) => quickChange(d => { d.groups[g].shown = e.target.checked; }, `${name} ${e.target.checked ? "shown" : "hidden"}`, `shown:${g}`) }), "Shown"),
       button("Rename", `Rename group ${name}`, () => openGroupForm(g)),
@@ -1981,13 +2075,13 @@ function renderSettings() {
       count ? h("div", { class: "card" }, group.links.map((link, i) => linkRow(g, i, link.url.trim(), shown.groups[g].links[i], count))) : h("div", { class: "empty" }, "No links in this group. They do not show on the Bookmarks tab until you add one.")));
   });
   const services = data.services || [];
-  body.push(h("section", { class: "block" }, settingsHead("Background services", button("Add service", null, () => openServiceForm())),
+  put("bookmarks", h("section", { class: "block" }, settingsHead("Background services", button("Add service", null, () => openServiceForm())),
     h("span", { class: "sm" }, "For things without a web page. The Bookmarks tab shows the address, not a link."),
     services.length ? h("div", { class: "card" }, services.map((s, i) => plainRow("service", i, services.length, s.name, s.address, () => openServiceForm(i),
       (to, key) => quickChange(d => swap(d.services, i, to), `${s.name} moved`, key), () => quickChange(d => d.services.splice(i, 1), `${s.name} deleted`, "add")))) : null));
   if (hostStatus && hostStatus.hosts.length) {
     const failed = Object.fromEntries(hostStatus.errors.map(e => [e.host, e.detail]));
-    body.push(h("section", { class: "block" }, settingsHead("Proxmox hosts", []),
+    put("proxmox", h("section", { class: "block" }, settingsHead("Other Proxmox hosts", []),
       h("span", { class: "sm" }, "Other Proxmox hosts from PVE_EXTRA_HOSTS. A host that cannot be read is not checked; the others still load."),
       h("div", { class: "card" }, hostStatus.hosts.map(name => h("div", { class: "row", "data-host": name },
         h("b", {}, name), " ",
@@ -1996,12 +2090,11 @@ function renderSettings() {
           : h("span", { class: "sm" }, "Reachable"))))));
   }
   const hosts = Object.entries(data.hosts || {});
-  body.push(h("section", { class: "block" }, settingsHead("Named machines", button("Add machine", null, () => openMachineForm())),
+  put("bookmarks", h("section", { class: "block" }, settingsHead("Named machines", button("Add machine", null, () => openMachineForm())),
     h("span", { class: "sm" }, "Write {name} in an address to use one. When a machine moves, change its address once, here."),
     hosts.length ? h("div", { class: "card" }, hosts.map(([name, address], i) => plainRow("machine", i, hosts.length, name, address, () => openMachineForm(name),
       (to, key) => quickChange(d => { const all = Object.entries(d.hosts); swap(all, i, to); d.hosts = Object.fromEntries(all); }, `${name} moved`, key), () => deleteMachine(name)))) : null));
-  if (isAdmin()) body.push(peopleBlock());
-  clear(view, body);
+  drawSettings(view, notes, pages);
 }
 function linkRow(g, i, url, shown, count) {
   const name = shown.name;
