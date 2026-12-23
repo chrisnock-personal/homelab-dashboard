@@ -2043,11 +2043,11 @@ function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
 }
 /* What was typed and not saved yet, so that it survives the page being drawn again. */
-const configDrafts = {}, addressSecretDrafts = {};
-function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; }
+const configDrafts = {}, addressSecretDrafts = {}, configFieldErrors = {};
+function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; delete configFieldErrors[key]; }
 /* What one person typed and did not save is never shown to the next one. */
 function forgetTyped() {
-  for (const drafts of [secretDrafts, configDrafts, addressSecretDrafts]) for (const key of Object.keys(drafts)) delete drafts[key];
+  for (const drafts of [secretDrafts, configDrafts, addressSecretDrafts, configFieldErrors]) for (const key of Object.keys(drafts)) delete drafts[key];
   secretOpen.clear();
 }
 /* One Save for a card: every field that was changed, one after the other. */
@@ -2067,7 +2067,10 @@ async function configSave(items) {
     configNote = { ok: true, text: !saved.length ? "Nothing to save: no field was changed."
       : `${saved.join(", ")}: saved.${restart ? " Restart the dashboard for it to take effect." : ""}` };
   } catch (err) {
-    configNote = { ok: false, text: `${saved.length ? `${saved.join(", ")}: saved. ` : ""}${changed[saved.length].label}: ${err.message}` };
+    // The refused field shows the message next to itself; the note above says what was saved.
+    const failed = changed[saved.length];
+    configFieldErrors[failed.key] = err.message;
+    configNote = { ok: false, text: `${saved.length ? `${saved.join(", ")}: saved. ` : ""}${failed.label} is not saved. See the message next to it.` };
   }
   renderSettings();
 }
@@ -2098,6 +2101,8 @@ function configRow(item, storeOk) {
   if (secretInput) secretInput.value = addressSecretDrafts[item.key] || "";
   showSecret();
   input.addEventListener(item.kind === "bool" ? "change" : "input", () => {
+    delete configFieldErrors[item.key];
+    input.parentElement.querySelector(".field-error")?.remove();
     if (input.value === item.value) forgetDraft(item.key); else configDrafts[item.key] = input.value;
     showSecret();
   });
@@ -2107,7 +2112,8 @@ function configRow(item, storeOk) {
   const from = item.source === "changed here" ? "Saved" : item.source === "not set" ? "" : "From .env";
   return h("div", { class: "cfg-row" },
     h("b", {}, item.label),
-    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null),
+    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null,
+      configFieldErrors[item.key] ? h("span", { class: "notice err field-error", role: "alert" }, configFieldErrors[item.key]) : null),
     h("div", { class: "cfg-state" }, from ? h("span", { class: "svc-state" }, from) : null,
       item.source === "changed here" ? button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`) : null));
 }

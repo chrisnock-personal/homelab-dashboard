@@ -111,6 +111,29 @@ def test_card_address_must_be_http_or_https(tmp_path, people_file, monkeypatch):
     assert admin.put("/api/config/settings/NTFY_TOPIC", json={"value": "bad\nline"}).status_code == 400
 
 
+def test_http_address_typed_as_host_and_port_is_saved_with_http(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    for key, typed, saved in (
+        ("NZBGET_URL", "192.0.2.50:6789", "http://192.0.2.50:6789"),
+        ("CALIBRE_URL", "192.0.2.51:8080/", "http://192.0.2.51:8080"),
+        ("HA_URL", "192.0.2.30:8123", "http://192.0.2.30:8123"),
+    ):
+        reply = admin.put(f"/api/config/settings/{key}", json={"value": typed})
+        assert reply.status_code == 200, (key, reply.text)
+        assert reply.json()["item"]["value"] == saved
+
+
+def test_scheme_is_added_only_to_plain_host_and_port(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    assert admin.put("/api/config/settings/NZBGET_URL", json={"value": "javascript:alert(1)"}).status_code == 400
+    assert admin.put("/api/config/settings/SONARR_URL", json={"value": "user:pw@192.0.2.52:8989"}).status_code == 400
+    assert admin.put("/api/config/settings/HA_URL", json={"value": "ftp://192.0.2.30"}).status_code == 400
+    # Proxmox stays https only: a bare host is refused, not given a scheme.
+    assert admin.put("/api/config/settings/PVE_HOST", json={"value": "192.0.2.10:8006"}).status_code == 400
+
+
 def test_card_secret_test_is_not_a_proxmox_check(tmp_path, people_file, monkeypatch):
     monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
     admin = admin_client(people_file, make_app(tmp_path, people_file))
