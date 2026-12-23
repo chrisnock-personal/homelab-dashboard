@@ -11,12 +11,15 @@ is retried every RETRY_S until the day ends; a day with no answer from ntfy is n
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, time as dtime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
+
+log = logging.getLogger("homelab-dashboard")
 
 RETRY_S = 15 * 60
 KEEP_LOG = 10
@@ -42,12 +45,14 @@ def is_due(now: datetime, at: dtime, last_day: str) -> bool:
 
 
 class SummaryState:
-    """last_day: the day a message was sent or deliberately not sent. last_attempt: the last failed try (epoch s)."""
+    """last_day: the day a message was sent or deliberately not sent. last_attempt: the last failed try (epoch s).
+    The state is also kept in memory for this run, so a file that cannot be written never causes a second message."""
 
     def __init__(self, path: Path):
         self.path = path
+        self.memory: Optional[dict[str, Any]] = None
 
-    def load(self) -> dict[str, Any]:
+    def _read_file(self) -> dict[str, Any]:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -57,11 +62,20 @@ class SummaryState:
             pass
         return {"last_day": "", "last_attempt": 0.0, "log": []}
 
+    def load(self) -> dict[str, Any]:
+        if self.memory is None:
+            self.memory = self._read_file()
+        return json.loads(json.dumps(self.memory))
+
     def save(self, state: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.memory = json.loads(json.dumps(state))
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            log.warning("morning summary state could not be saved; this run still remembers the day")
 
     def record(self, state: dict[str, Any], at: datetime, outcome: str, final: bool, epoch: float) -> None:
         state["log"] = (state["log"] + [{"at": at.isoformat(timespec="minutes"), "outcome": outcome}])[-KEEP_LOG:]

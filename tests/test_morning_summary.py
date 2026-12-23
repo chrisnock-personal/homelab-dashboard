@@ -188,3 +188,52 @@ def test_the_morning_settings_are_checked():
     assert config_fields.check_morning_time("07:30") == "07:30"
     with pytest.raises(ValueError):
         config_fields.check_morning_time("7.30")
+
+
+def test_a_save_that_fails_after_a_send_does_not_send_again_in_the_same_run(tmp_path):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, so the folder cannot be made", encoding="utf-8")
+    send = Recorder()
+    state = morning.SummaryState(blocked / "summary.json")
+    assert run(DAY, EPOCH, "attention", items("Disk \"media\" at 91%"), send, state) == "1 item sent"
+    assert run(DAY.replace(hour=9), EPOCH + 3600, "attention", items("Disk \"media\" at 91%"), send, state) is None
+    assert len(send.sent) == 1
+
+
+def test_a_failed_source_is_named_and_counts_as_attention_in_the_app(tmp_path, monkeypatch, people_file):
+    import app as app_module
+    from conftest import pve_settings
+
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.example")
+    monkeypatch.setenv("NTFY_TOPIC", "homelab-alerts")
+    monkeypatch.setenv("MORNING_SUMMARY", "always")
+    monkeypatch.setenv("MORNING_SUMMARY_TIME", "07:30")
+    bodies = []
+
+    def handler(request):
+        bodies.append((request.headers["Title"], request.content.decode()))
+        return httpx.Response(200, json={"id": "x"})
+
+    app = app_module.create_app(
+        pve_settings(), ssh_runner=lambda *a, **k: "", people_file=people_file,
+        pve_transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+        bookmarks_file=tmp_path / "bookmarks.json", activity_file=tmp_path / "activity.json",
+        morning_file=tmp_path / "morning.json", morning_clock=lambda: DAY, morning_tick_s=0.01,
+        ntfy_transport=httpx.MockTransport(handler),
+    )
+    with TestClient(app, base_url=SITE):
+        for _ in range(100):
+            if bodies:
+                break
+            time.sleep(0.02)
+    assert len(bodies) == 1
+    title, body = bodies[0]
+    assert "Could not check storage" in body
+    assert title != "Dashboard: all clear, 2026-12-23"
+
+
+def test_ip_addresses_are_never_used_as_certificate_names():
+    import app as app_module
+    assert app_module._is_ip_text("192.0.2.10") is True
+    assert app_module._is_ip_text("[2001:db8::1]") is True
+    assert app_module._is_ip_text("grafana.example.net") is False
