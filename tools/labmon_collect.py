@@ -16,8 +16,13 @@ import time
 
 OUT = os.environ.get("LABMON_OUT", "/var/lib/labmon/updates.json")
 APT_LISTS = "/var/lib/apt/lists"
-DNF_CACHE = os.path.join(os.path.expanduser("~"), ".cache", "libdnf5")
 SECURITY_RE = re.compile(r"-security|Debian-Security")
+
+
+def dnf_cache():
+    """libdnf5's user cache: under XDG_CACHE_HOME when the unit sets it (the labmon service does), else ~/.cache."""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "libdnf5")
 
 
 def newest_mtime(path):
@@ -103,10 +108,12 @@ def dnf_status():
         return None  # any other code: unknown, not zero
     count = check([])
     security = check(["--security"])  # check() adds --cacheonly: it never reaches the network or refreshes lists
-    return {"count": count, "security": security, "lists_at": newest_mtime(DNF_CACHE)}
+    return {"count": count, "security": security, "lists_at": newest_mtime(dnf_cache())}
 
 
 def collect():
+    # The reboot check runs first: on Fedora, `dnf needs-restarting` fills the user cache that check-upgrade reads.
+    reboot = reboot_status()
     status = None
     if os.path.exists("/usr/bin/apt-get"):
         status = apt_status()
@@ -114,7 +121,7 @@ def collect():
         status = dnf_status()
     if status is None:
         status = {"count": None, "security": None, "lists_at": None}
-    status["reboot_required"] = reboot_status()
+    status["reboot_required"] = reboot
     status["checked_at"] = int(time.time())
     return status
 

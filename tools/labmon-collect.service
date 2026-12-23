@@ -11,6 +11,9 @@ ExecStart=/usr/local/bin/labmon-collect
 TimeoutStartSec=300
 NoNewPrivileges=yes
 ProtectSystem=strict
-# dnf (Fedora) keeps its metadata cache in the user's home; the hyphen lets the unit start without it.
-ReadWritePaths=/var/lib/labmon -/home/labmon/.cache
+# dnf (Fedora) caches under XDG_CACHE_HOME. systemd creates /var/cache/labmon on first start, so no setup step
+# is needed, and the cache stays writable under ProtectSystem=strict.
+CacheDirectory=labmon
+Environment=XDG_CACHE_HOME=/var/cache/labmon
+ReadWritePaths=/var/lib/labmon
 PrivateTmp=yes

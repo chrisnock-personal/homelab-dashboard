@@ -164,3 +164,24 @@ def test_write_atomic_writes_json_with_readable_mode(tmp_path):
     assert json.loads(target.read_text()) == {"count": 3, "security": 0}
     assert oct(target.stat().st_mode & 0o777) == "0o644"
     assert list(target.parent.glob(".updates-*")) == []
+
+
+def test_dnf_cache_follows_xdg_cache_home(monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", "/var/cache/labmon")
+    assert collect.dnf_cache() == "/var/cache/labmon/libdnf5"
+
+
+def test_dnf_cache_falls_back_to_home_cache(monkeypatch):
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setenv("HOME", "/home/labmon")
+    assert collect.dnf_cache() == "/home/labmon/.cache/libdnf5"
+
+
+def test_reboot_check_runs_before_the_package_checks(monkeypatch):
+    calls = []
+    monkeypatch.setattr(collect.os.path, "exists", lambda p: p == "/usr/bin/dnf")
+    monkeypatch.setattr(collect, "reboot_status", lambda: calls.append("reboot") or True)
+    monkeypatch.setattr(collect, "dnf_status", lambda: calls.append("dnf") or {"count": 0, "security": 0, "lists_at": None})
+    status = collect.collect()
+    assert calls == ["reboot", "dnf"]
+    assert status["reboot_required"] is True

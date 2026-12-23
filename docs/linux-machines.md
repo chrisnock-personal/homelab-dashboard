@@ -33,5 +33,6 @@ Use the dashboard's own address for `from=` below. Keys live on the machine, nev
 - A different command (for example `ssh ... ls`) should still print the report, because the forced command ignores it.
 
 ## Not covered yet
-- Tests on Ubuntu, Fedora and Debian containers have not been run.
-- Raspberry Pi OS reboot detection is "not known" unless the marker file is present.
+- The collector script ran on Ubuntu and Fedora (and Debian in a container); the Ubuntu and Fedora runs are done in review.
+- The systemd unit has not been run on Fedora; only `systemd-analyze verify` has checked it.
+- Raspberry Pi OS reboot detection shows "not known" unless the marker file `/run/reboot-required` is present.
