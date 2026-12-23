@@ -147,6 +147,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-card.old .pihole-figs{opacity:.75}
 .linux-na{color:var(--muted);font-size:12.5px}
 .pihole-note{color:var(--text2)}
+.pihole-pair{margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}.pihole-pair h3,.pihole-attn h3{font-size:14px;margin:6px 0 2px}.pihole-diff{width:100%;border-collapse:collapse}.pihole-diff th,.pihole-diff td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--border)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
@@ -1344,9 +1345,30 @@ function renderLinux() {
       m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
   }));
 }
+/* Pair check: does each Pi-hole answer DNS, and do the configured pair agree? Read only. */
+function pihole_pairBlock(pair, rows) {
+  const hosts = pair.hosts || [], diffs = pair.differences || [];
+  const answerLines = hosts.map(p => {
+    const tried = rows.some(r => r.name === p.name);
+    const figures = p.checked ? "figures read" : (tried ? "figures could not be read" : "not checked: no token set");
+    return h("div", {}, h("b", {}, p.name), ` ${p.address} · DNS question: `,
+      h("span", { class: p.answers ? "good" : "bad" }, p.answers ? "Answering" : "Not answering"), ` · ${figures}`);
+  });
+  const attention = hosts.length < 2 ? null
+    : h("div", { class: "pihole-attn" }, h("h3", {}, "Needs attention"),
+        diffs.length
+          ? h("table", { class: "pihole-diff" },
+              h("thead", {}, h("tr", {}, h("th", {}, "Item"), hosts.map(p => h("th", {}, p.name)))),
+              h("tbody", {}, diffs.map(d => h("tr", {}, h("td", {}, d.item),
+                hosts.map(p => h("td", {}, `${d.values[p.name] === undefined ? "" : d.values[p.name]}`))))))
+          : h("span", { class: "sm" }, "The configured Pi-holes agree on blocklist size, version and local DNS records."));
+  return h("div", { class: "pihole-pair" }, h("h3", {}, "Pair check"), answerLines, attention,
+    h("span", { class: "sm pihole-note" }, "Read only. A Pi-hole with no token is shown as not checked, never as agreeing."));
+}
 function renderPihole() {
   const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];
-  const show = rows.length > 0 || !!(entry && entry.error);
+  const pair = entry && entry.data && entry.data.pair ? entry.data.pair : { hosts: [], differences: [] };
+  const show = rows.length > 0 || pair.hosts.length > 0 || !!(entry && entry.error);
   $("pihole").hidden = $("jump-pihole").hidden = !show;
   if (!show) return;
   clear($("pihole-notice"), errorNotice(entry, "Pi-hole"));
@@ -1365,7 +1387,8 @@ function renderPihole() {
       h("div", { class: "pihole-figs" }, figures),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
   });
-  clear($("pihole-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
+  clear($("pihole-body"), h("div", {}, cards.length ? h("div", { class: "pihole-grid" }, cards) : null,
+    pair.hosts.length ? pihole_pairBlock(pair, rows) : null));
 }
 
 function formatDuration(s) {

@@ -16,12 +16,17 @@ https certificate. There is no switch that turns certificate checking off.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import secrets
+import socket
 import ssl
+import struct
 import time
 from dataclasses import dataclass
 from typing import Any, Optional, Union
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -167,7 +172,23 @@ class PiholeReader:
         status = blocking.get("blocking") if isinstance(blocking, dict) else None
         if status not in ("enabled", "disabled"):
             raise PiholeError("the blocking reply was not in the expected shape")
-        return {"blocked_today": blocked, "total_queries": total, "dns_up": status == "enabled"}
+        gravity = summary.get("gravity") if isinstance(summary, dict) else None
+        domains = gravity.get("domains_being_blocked") if isinstance(gravity, dict) else None
+        version = _version_of(await self._optional_get(client, host, "/api/info/version", headers))
+        local = _find_hosts_list(await self._optional_get(client, host, "/api/config/dns/hosts", headers))
+        return {"blocked_today": blocked, "total_queries": total, "dns_up": status == "enabled",
+                "gravity": domains if _is_count(domains) else None, "version": version,
+                "local_records": len(local) if local is not None else None}
+
+    async def _optional_get(self, client: httpx.AsyncClient, host: PiholeHost, path: str, headers: dict[str, str]) -> Any:
+        """Extra figures for the pair check. A reply that fails or has another shape gives None ('not read'),
+        but an ended session still goes back to the sign-in retry."""
+        try:
+            return await self._get(client, host, path, headers)
+        except _SessionEnded:
+            raise
+        except PiholeError:
+            return None
 
     async def _get(self, client: httpx.AsyncClient, host: PiholeHost, path: str, headers: dict[str, str]) -> Any:
         try:
@@ -191,3 +212,85 @@ def _json(resp: httpx.Response) -> Any:
 
 def _is_count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+# ---- Pair check (read only): does each Pi-hole answer DNS, and do the pair agree? ----
+
+DNS_QUESTION_NAME = "example.com"  # a sample name; the answer is not used, only that a reply came back
+DNS_PORT = 53
+PAIR_ITEMS = (("blocklist", "Blocklist size"), ("version", "Version"), ("local_records", "Local DNS records"))
+
+
+def dns_question(name: str, txid: int) -> bytes:
+    """A plain DNS A question (RFC 1035) for name."""
+    header = struct.pack(">HHHHHH", txid, 0x0100, 1, 0, 0, 0)  # recursion desired, one question
+    qname = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split(".")) + b"\x00"
+    return header + qname + struct.pack(">HH", 1, 1)  # type A, class IN
+
+
+def _dns_answered(address: str, txid: int) -> bool:
+    host = urlsplit(address).hostname or ""
+    try:
+        family, kind, proto, _, target = socket.getaddrinfo(host, DNS_PORT, type=socket.SOCK_DGRAM)[0]
+    except (OSError, IndexError):
+        return False
+    with socket.socket(family, kind, proto) as sock:
+        sock.settimeout(TIMEOUT)
+        try:
+            sock.sendto(dns_question(DNS_QUESTION_NAME, txid), target)
+            reply, _ = sock.recvfrom(512)
+        except OSError:
+            return False
+    return len(reply) >= 12 and reply[:2] == struct.pack(">H", txid) and bool(reply[2] & 0x80)
+
+
+async def dns_answers(address: str) -> bool:
+    """True when the Pi-hole at this address sent back any DNS reply to one question within the timeout."""
+    return await asyncio.to_thread(_dns_answered, address, secrets.randbelow(65535))
+
+
+def _find_hosts_list(body: Any, depth: int = 0) -> Optional[list]:
+    """The list of local DNS records, wherever the reply nests it (the reply shape is checked on a live Pi-hole)."""
+    if depth > 3:
+        return None
+    if isinstance(body, list):
+        return body
+    if isinstance(body, dict):
+        if isinstance(body.get("hosts"), list):
+            return body["hosts"]
+        for value in body.values():
+            found = _find_hosts_list(value, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _version_of(body: Any) -> Optional[str]:
+    try:
+        version = body["version"]["core"]["local"]["version"]
+    except (KeyError, TypeError):
+        return None
+    return version if isinstance(version, str) and version else None
+
+
+def pair_report(entries: list[tuple[str, str]], answers: dict[str, bool], rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Compare the configured Pi-holes. A host with no figures this round is 'not checked', never as agreeing.
+    Differences are listed only when two or more hosts are configured. Figures a host did not give are 'not read'."""
+    hosts = []
+    for name, address in entries:
+        row = rows.get(name) or {}
+        checked = bool(row.get("ok"))
+        figures = {"blocklist": row.get("gravity"), "version": row.get("version"), "local_records": row.get("local_records")}
+        hosts.append({"name": name, "address": address, "answers": bool(answers.get(name)),
+                      "checked": checked, "figures": figures if checked else None})
+    differences = []
+    if len(hosts) >= 2:
+        for key, label in PAIR_ITEMS:
+            values = {h["name"]: ("not checked" if not h["checked"] else ("not read" if h["figures"][key] is None else h["figures"][key]))
+                      for h in hosts}
+            comparable = [v for v in values.values() if v not in ("not checked", "not read")]
+            if len(values) != len(comparable) or len(set(comparable)) > 1:
+                differences.append({"item": label, "values": values})
+        if len({h["answers"] for h in hosts}) > 1:
+            differences.append({"item": "DNS question", "values": {h["name"]: ("Answering" if h["answers"] else "Not answering") for h in hosts}})
+    return {"hosts": hosts, "differences": differences}
