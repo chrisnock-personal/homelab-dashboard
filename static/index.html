@@ -2746,6 +2746,51 @@ function storeNotices(withSecrets) {
   return out;
 }
 /* The settings an admin can change, sorted into their pages. */
+/* Data backup and restore (#170). Admin only. Nothing changes until the previewed file is confirmed. */
+let backupFile = null, backupPreview = null;
+function dataBackupBlock() {
+  return h("section", { class: "block", id: "data-backup" }, settingsHead("Data backup and restore", []),
+    h("span", { class: "sm" }, "One file with the people, bookmarks, chores, calendar events, smart home and certificate names. It holds PIN hashes: keep it somewhere private. Secrets, sessions and logs are left out. After a restore, enter the tokens again on the Settings tab."),
+    h("div", { class: "set-row" }, h("a", { class: "btn", href: "/api/backup/download", download: "" }, "Download archive")),
+    h("h3", {}, "Restore"),
+    h("span", { class: "sm" }, "Choose a file, then check the preview. Nothing changes until you confirm."),
+    h("input", { type: "file", id: "backup-file", accept: ".zip,application/zip", onchange: e => backupChosen(e.currentTarget.files[0]) }),
+    h("div", { id: "backup-preview" }));
+}
+async function backupChosen(file) {
+  backupFile = file || null;
+  backupPreview = null;
+  const box = $("backup-preview");
+  if (!file) return clear(box, null);
+  clear(box, h("span", { class: "sm" }, "Reading the file..."));
+  try {
+    backupPreview = await getJson("/api/backup/inspect", { method: "POST", body: file });
+  } catch (err) {
+    return clear(box, h("div", { class: "notice err", role: "alert" }, err.message));
+  }
+  const confirm = h("input", { type: "checkbox", id: "backup-confirm" });
+  const go = h("button", { type: "button", class: "btn pri", id: "backup-go", onclick: backupRestore }, "Restore this file");
+  go.disabled = true;
+  confirm.onchange = () => { go.disabled = !confirm.checked; };
+  clear(box,
+    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Data"), h("th", {}, "In the file"), h("th", {}, "Now"), h("th", {}, "Action"))),
+      h("tbody", {}, backupPreview.rows.map(r => h("tr", {}, h("td", {}, r.label), h("td", {}, `${r.in_archive}`),
+        h("td", {}, r.now === null || r.now === undefined ? "none" : `${r.now}`), h("td", {}, r.action))))),
+    h("span", { class: "sm" }, `Made ${backupPreview.created}. Restore replaces the files marked replace and nothing else.`),
+    h("label", { class: "sm set-note" }, confirm, " I understand this replaces the current people, bookmarks, chores, calendar events, smart home and certificate names."),
+    h("div", {}, go));
+}
+async function backupRestore() {
+  if (!backupFile || !backupPreview) return;
+  const box = $("backup-preview");
+  try {
+    const done = await getJson(`/api/backup/restore?preview=${encodeURIComponent(backupPreview.preview_id)}`, { method: "POST", body: backupFile });
+    backupPreview = null;
+    clear(box, h("div", { class: "notice", role: "status" }, `Restored: ${done.restored.join(", ")}. ${done.secrets}`));
+  } catch (err) {
+    clear(box, h("div", { class: "notice err", role: "alert" }, err.message));
+  }
+}
 function configPages() {
   if (!configSettings) return {};
   const storeOk = !!configSettings.store_ok;
@@ -2768,7 +2813,7 @@ function configPages() {
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
   pages.access = [block("Access and names", rows(PAGE_KEYS.access))];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
-  pages.advanced = [block("Clean-up and backups", rows(rest))];
+  pages.advanced = [block("Clean-up and backups", rows(rest)), dataBackupBlock()];
   return pages;
 }
 const bookmarkSettings = (text) => h("a", { href: "#settings", onclick: () => { settingsPage = "bookmarks"; if (settings) renderSettings(); } }, text);

@@ -1,0 +1,160 @@
+"""Data backup and restore (issue 170). Real app, real files in temporary folders, sample data only.
+No secrets: the secret store file and token values are seeded only to check they never reach an archive."""
+import io
+import json
+import zipfile
+
+from fastapi.testclient import TestClient
+
+import app as app_module
+import backup_archive
+from conftest import SITE, PODMAN_OK, admin_client, fake_ssh, healthy_routes, make_pve_transport, pve_settings
+
+SECRET = "sample-secret-value-0192-000000000009"
+FILES = {
+    "people.json": {"people": [{"id": "p1", "name": "Sample Parent", "admin": False}]},
+    "bookmarks.json": [{"title": "Sample link", "url": "https://example.net"}],
+    "chores.json": [{"title": "Sample chore"}, {"title": "Second chore"}],
+    "events.json": [{"title": "Sample event"}],
+    "smarthome.json": {"rooms": ["Sample room"]},
+    "certificates.json": [["example.net", "192.0.2.10"]],
+}
+
+
+def write_site(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in FILES.items():
+        (folder / name).write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+def make_app(folder, monkeypatch=None):
+    return app_module.create_app(
+        pve_settings(), ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK}),
+        pve_transport=make_pve_transport(healthy_routes()), people_file=folder / "people.json",
+        bookmarks_file=folder / "bookmarks.json", chores_file=folder / "chores.json", events_file=folder / "events.json",
+        smarthome_file=folder / "smarthome.json", secrets_file=str(folder / "secrets.db"))
+
+
+def snapshot(folder):
+    return {name: (folder / name).read_bytes() for name in FILES if (folder / name).exists()}
+
+
+def test_round_trip_into_an_empty_instance(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    source = write_site(tmp_path / "source")
+    archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download")
+    assert archive.status_code == 200 and archive.headers["content-type"] == "application/zip"
+    expected = snapshot(source)  # people.json now also holds the signed-in admin, as it was at download time
+
+    target = tmp_path / "empty"
+    target.mkdir()
+    admin = admin_client(target / "people.json", make_app(target))
+    preview = admin.post("/api/backup/inspect", content=archive.content)
+    assert preview.status_code == 200, preview.text
+    assert admin.get("/api/backup/download").status_code == 200  # still signed in
+    result = admin.post(f"/api/backup/restore?preview={preview.json()['preview_id']}", content=archive.content)
+    assert result.status_code == 200, result.text
+    assert set(result.json()["restored"]) == set(FILES) - {"settings.json"}
+    assert snapshot(target) == expected
+
+
+def test_the_preview_shows_counts_now_and_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    source = write_site(tmp_path / "source")
+    archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
+    target = tmp_path / "target"
+    write_site(target)
+    (target / "chores.json").write_text(json.dumps([{"title": "Only one"}]), encoding="utf-8")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    rows = {row["file"]: row for row in admin.post("/api/backup/inspect", content=archive).json()["rows"]}
+    assert rows["chores.json"]["in_archive"] == 2 and rows["chores.json"]["now"] == 1
+    assert rows["events.json"]["action"] == "replace"
+    assert rows["settings.json"]["action"] == "not restored"
+    assert snapshot(target) == before
+
+
+def test_a_damaged_file_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    source = write_site(tmp_path / "source")
+    archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
+    # Change one byte of people.json inside the archive, keep the manifest as it was.
+    damaged = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(archive)) as src, zipfile.ZipFile(damaged, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "people.json":
+                data = data.replace(b"Sample Parent", b"Sample Pyrent")
+            dst.writestr(name, data)
+    target = write_site(tmp_path / "target")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    response = admin.post("/api/backup/restore?preview=anything", content=damaged.getvalue())
+    assert response.status_code == 400 and "checksum" in response.json()["detail"]
+    assert snapshot(target) == before
+
+
+def test_a_foreign_or_broken_file_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    target = write_site(tmp_path / "target")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    not_a_zip = admin.post("/api/backup/inspect", content=b"this is a photo, not an archive")
+    assert not_a_zip.status_code == 400 and "not recognised" in not_a_zip.json()["detail"]
+    foreign = io.BytesIO()
+    with zipfile.ZipFile(foreign, "w") as archive:
+        archive.writestr("holiday.jpg", b"sample bytes")
+    assert admin.post("/api/backup/inspect", content=foreign.getvalue()).status_code == 400
+    assert snapshot(target) == before
+
+
+def test_names_inside_the_archive_cannot_write_outside_the_data_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    target = write_site(tmp_path / "target")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    for bad in ("../escape.json", "sub/people.json", "..\\escape.json", "/tmp/escape.json"):
+        crafted = io.BytesIO()
+        with zipfile.ZipFile(crafted, "w") as archive:
+            archive.writestr("manifest.json", json.dumps({"format": backup_archive.FORMAT, "version": 1, "files": {}}))
+            archive.writestr(bad, b"[]")
+        response = admin.post("/api/backup/inspect", content=crafted.getvalue())
+        assert response.status_code == 400, bad
+    assert not (tmp_path / "escape.json").exists()
+    assert snapshot(target) == before
+
+
+def test_the_archive_holds_no_secrets(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {"PIHOLE_TOKEN_HOME": SECRET, "PIHOLE_HOSTS": "home|http://192.0.2.53"})
+    folder = write_site(tmp_path / "site")
+    (folder / "secrets.db").write_bytes(SECRET.encode() * 3)  # the secrets store is never part of a backup
+    (folder / "sessions.json").write_text(json.dumps({"sessions": {"abc": {"token": SECRET, "person": "p1", "expires": 9999999999}}}), encoding="utf-8")
+    archive = admin_client(folder / "people.json", make_app(folder)).get("/api/backup/download").content
+    assert SECRET.encode() not in archive
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        assert set(zipped.namelist()) == set(FILES) | {"manifest.json", "settings.json"}
+        assert all(SECRET not in zipped.read(name).decode("utf-8", "replace") for name in zipped.namelist())
+        settings = json.loads(zipped.read("settings.json"))
+    assert settings == {"PIHOLE_HOSTS": "home|http://192.0.2.53"}
+
+
+def test_a_restore_needs_the_file_that_was_previewed(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    source = write_site(tmp_path / "source")
+    archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
+    target = write_site(tmp_path / "target")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    wrong = admin.post("/api/backup/restore?preview=not-the-checksum", content=archive)
+    assert wrong.status_code == 400 and "not the one that was previewed" in wrong.json()["detail"]
+    assert snapshot(target) == before
+
+
+def test_backup_routes_need_an_admin(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    folder = write_site(tmp_path / "site")
+    anonymous = TestClient(make_app(folder), base_url=SITE)
+    assert anonymous.get("/api/backup/download").status_code == 401
+    assert anonymous.post("/api/backup/inspect", content=b"x").status_code == 401
+    assert anonymous.post("/api/backup/restore?preview=x", content=b"x").status_code == 401

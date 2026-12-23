@@ -508,7 +508,9 @@ class RealApp:
             view = load_bookmarks(self.file)
             return {k for k in map(status_key, [*(link for g in view["groups"] for link in g["links"]), *view["services"]]) if k}
 
-        app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
+        folder = pathlib.Path(self.folder.name)
+        app = create_app(settings, bookmarks_file=self.file, people_file=folder / "people.json",
+                         chores_file=folder / "chores.json", events_file=folder / "events.json", smarthome_file=folder / "smarthome.json",
                          alert_history_file=pathlib.Path(self.folder.name) / "alert_history.jsonl",
                          changes_file=pathlib.Path(self.folder.name) / "changes.json",
                          status_checker=StatusChecker(targets, interval=0.3))
@@ -3383,6 +3385,48 @@ def trend_switch_checks(browser, url):
     ctx.close()
 
 
+def backup_restore_checks(browser, web_url):
+    """#170: Settings, Clean-up and backups: download link, preview of a chosen file, restore only after the
+    confirm box, and a damaged file that changes nothing. Real server, sample data, temporary folder."""
+    import backup_archive
+    site = RealApp()
+    chores = pathlib.Path(site.folder.name) / "chores.json"
+    chores.write_text(json.dumps([{"title": "Sample chore"}]), encoding="utf-8")
+    sample_zip = pathlib.Path(site.folder.name) / "sample-backup.zip"
+    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps([{"title": "Restored chore"}, {"title": "Second"}]).encode()}, {}))
+    bad_file = pathlib.Path(site.folder.name) / "photo.zip"
+    bad_file.write_bytes(b"this is not a backup archive")
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    page.locator('[data-page="advanced"]').click()
+    page.wait_for_selector("#data-backup")
+    href = page.get_attribute("#data-backup a[download]", "href")
+    check("backup: the download link points at the archive", href == "/api/backup/download", str(href))
+    page.set_input_files("#backup-file", str(sample_zip))
+    page.wait_for_selector("#backup-preview table")
+    preview = page.inner_text("#backup-preview")
+    check("backup: the preview lists the data and says what restore replaces",
+          "Chores" in preview and "Restore replaces" in preview and "Settings (shown only, not restored)" in preview, preview[:200])
+    check("backup: restore stays disabled until the confirm box is ticked",
+          page.is_disabled("#backup-go") and not chores.read_text(encoding="utf-8").count("Restored chore"))
+    page.check("#backup-confirm")
+    page.click("#backup-go")
+    page.wait_for_selector("#backup-preview [role=status]")
+    check("backup: the restored file is on disk, and the page says the tokens must be entered again",
+          "Restored chore" in chores.read_text(encoding="utf-8") and "Enter them again" in page.inner_text("#backup-preview"),
+          page.inner_text("#backup-preview")[:200])
+    page.set_input_files("#backup-file", str(bad_file))
+    page.wait_for_selector("#backup-preview [role=alert]")
+    check("backup: a damaged file says so and changes nothing",
+          "not a dashboard backup" in page.inner_text("#backup-preview") or "not recognised" in page.inner_text("#backup-preview"),
+          page.inner_text("#backup-preview")[:200])
+    # This test app has no Proxmox host, so its host, VM, disk, storage and backup reads answer 503. Only those are allowed.
+    # The damaged-file step is refused with a 400 on purpose, so that status is expected here too.
+    other = [e for e in errors if "503 (Service Unavailable)" not in e and "status of 400" not in e]
+    check("backup: no console errors except the expected 503s and the refused damaged file", not other, "; ".join(other)[:200])
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3401,6 +3445,7 @@ def main():
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),
+            "backup-restore": lambda: backup_restore_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),
