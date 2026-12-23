@@ -79,11 +79,12 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .set-nav .group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 2px}
 .set-nav button{min-height:44px;text-align:left;padding:8px 12px;border-radius:8px;border:2px solid transparent;background:none;color:var(--text);font:inherit;cursor:pointer}
 .set-nav button[aria-current=page]{border-color:var(--accent);background:var(--surface2)}
+.set-layout .block.service{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px 16px;margin-bottom:14px}
 .svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
 .svc-state.bad{color:var(--bad);border-color:var(--bad)}
-@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}}
+@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row .acts{flex-direction:column;align-items:stretch}.set-layout .cfg-row .acts button{min-height:44px}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 .pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
@@ -1689,7 +1690,7 @@ function renderBookmarks() {
   const view = $("links-view");
   const focused = view.contains(document.activeElement) ? document.activeElement.href : null;
   const problem = bookmarksError && h("div", { class: "notice err", role: "alert" }, h("b", {}, "Bookmarks could not be loaded. "), bookmarksError.replace(/\.?$/, "."),
-    bookmarks ? " Below is the last list that worked." : "", " ", h("a", { href: "#settings" }, "Open Settings"));
+    bookmarks ? " Below is the last list that worked." : "", " ", bookmarkSettings("Open Settings"));
   if (problem && !bookmarks) { clear(view, problem); return; }
   if (!bookmarks) { clear(view, h("div", { class: "empty" }, "Loading bookmarks…")); return; }
   const q = $("link-search").value.trim().toLowerCase();
@@ -1714,11 +1715,11 @@ function renderBookmarks() {
   if (!allGroups.length) {
     body.unshift(h("div", { class: "blank" }, h("h2", {}, "No bookmarks yet"),
       h("span", {}, "Add your first link in Settings. No files to edit."),
-      h("button", { type: "button", onclick: () => { addWhenReady = true; location.hash = "#settings"; } }, "Add a bookmark")));
+      h("button", { type: "button", onclick: () => { addWhenReady = true; settingsPage = "bookmarks"; location.hash = "#settings"; } }, "Add a bookmark")));
   } else {
-    if (!body.length && !groups.length) body.push(h("div", { class: "blank" }, h("h2", {}, "All groups are hidden"), h("span", {}, "Show one again in ", h("a", { href: "#settings" }, "Manage groups"), ".")));
+    if (!body.length && !groups.length) body.push(h("div", { class: "blank" }, h("h2", {}, "All groups are hidden"), h("span", {}, "Show one again in ", bookmarkSettings("Manage groups"), ".")));
     else if (!body.length) body.push(h("div", { class: "blank" }, h("h2", {}, "No links match"), h("span", {}, "Try a name, a purpose or part of an address. ", h("kbd", {}, "Esc"), " clears the search.")));
-    body.push(h("p", { class: "manage" }, h("a", { href: "#settings" }, "Manage groups")));
+    body.push(h("p", { class: "manage" }, bookmarkSettings("Manage groups")));
     body.push(h("div", { class: "hint" }, "Status is checked about once a minute; Online means that something answers at the address. Links open in a new tab. ", h("kbd", {}, "/"), " search · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
   }
   clear(view, problem, body);
@@ -1934,6 +1935,7 @@ function configPages() {
   pages.advanced = [block("Clean-up and backups", ...rows(rest))];
   return pages;
 }
+const bookmarkSettings = (text) => h("a", { href: "#settings", onclick: () => { settingsPage = "bookmarks"; if (settings) renderSettings(); } }, text);
 function settingsNav(shown, current) {
   return h("nav", { class: "set-nav", "aria-label": "Settings groups" }, SETTINGS_PAGES.flatMap(([group, list]) => {
     const some = list.filter(([id]) => shown.includes(id));
@@ -1944,7 +1946,7 @@ function settingsNav(shown, current) {
 /* Messages stay above the groups, so they are seen from any of them. */
 function drawSettings(view, notes, pages) {
   const shown = SETTINGS_PAGES.flatMap(([, list]) => list.map(([id]) => id)).filter(id => pages[id] && pages[id].length);
-  const current = shown.includes(settingsPage) ? settingsPage : shown[0];  // the choice is only kept once made
+  const current = [settingsPage, "services", "bookmarks"].find(id => shown.includes(id)) || shown[0];  // the choice is only kept once made
   clear(view, notes, shown.length ? h("div", { class: "set-layout" }, settingsNav(shown, current),
     h("div", {}, shown.map(id => h("div", { "data-settings-page": id, hidden: id !== current }, pages[id])))) : null);
   paintServiceStates();
@@ -1964,7 +1966,6 @@ async function loadSettings() {
     hostStatus = null;
   }
   await loadPeopleIfAdmin();
-  if (addWhenReady) settingsPage = "bookmarks";
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
