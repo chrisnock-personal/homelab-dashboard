@@ -53,6 +53,7 @@ import backups
 import certificates
 import pihole
 import ntfy
+from alert_history import AlertHistory, summary as alert_summary
 import nzbget
 import arr
 import plex
@@ -96,6 +97,7 @@ PEOPLE_FILE = BASE_DIR / "people.json"
 CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
+ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
@@ -725,6 +727,7 @@ def create_app(
     chores_file: Path = CHORES_FILE,
     events_file: Path = EVENTS_FILE,
     activity_file: Path = ACTIVITY_FILE,
+    alert_history_file: Path = ALERT_HISTORY_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
@@ -841,14 +844,17 @@ def create_app(
         config = (env.get("NTFY_URL", ""), env.get("NTFY_TOPIC", ""), env.get("NTFY_TOKEN", ""))
         return reader_for("ntfy", config, lambda: ntfy.from_env(env, ntfy_transport))
 
+    alert_log = AlertHistory(alert_history_file)
+
     async def send_alert(address: str, state: str) -> None:
         alerts = alerts_now()
         if not alerts.configured:
             return
-        if state == "down":
-            await alerts.down(address)
-        else:
-            await alerts.recovered(address)
+        sent, reason = await alerts.alert(address, state)
+        # The history shows the bookmark's name; the address is only the fallback.
+        view = load_bookmarks(bookmarks_file)
+        names = {status_key(link): link["name"] for group in view["groups"] for link in group["links"] if status_key(link)}
+        alert_log.record(names.get(address, address), state, sent, reason)  # never raises: the checks go on
 
     checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert)
 
@@ -882,6 +888,7 @@ def create_app(
 
     people = PeopleStore(people_file)
     app.state.people = people  # tests sign in through this store (tests/conftest.py sign_in_admin)
+    app.state.send_alert = send_alert  # tests drive the alert path without waiting for the checker
     sessions = Sessions(Path(people_file).with_name("sessions.json"))
     guard = SignInGuard()
     try:
@@ -929,7 +936,7 @@ def create_app(
     # for every route listed; the page only shows the sign-in prompt. Writes that need an admin are checked
     # in their handlers (require_admin). Home, family, bookmarks, smart home and Services stay open.
     PROTECTED_PATHS = re.compile(
-        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test|linux-machines)(/|$)"
+        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test|alerts/history|linux-machines)(/|$)"
     )
 
     # The read-only token opens exactly one read: GET /api/vms. A token shorter than 24 characters is refused at start.
@@ -1561,6 +1568,12 @@ def create_app(
             pihole.parse_pihole_hosts(env.get("PIHOLE_HOSTS", ""), {
                 f"PIHOLE_TOKEN_{name.upper().replace('-', '_')}": token for name, token in zip(names, tokens)}),
             transport=pihole_transport, ca_file=env.get("PIHOLE_CA_FILE", "").strip()))
+
+    @app.get("/api/alerts/history")
+    async def get_alert_history():
+        """Read-only. Down and recovered alerts for the last 30 days, newest first, with the failed sends and why."""
+        entries = alert_log.entries()
+        return {"keep_days": 30, "entries": entries, "summary": alert_summary(entries)}
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):

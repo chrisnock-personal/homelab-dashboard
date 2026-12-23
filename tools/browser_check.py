@@ -26,6 +26,7 @@ import sample_data as S  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import Settings, create_app  # noqa: E402
+from alert_history import AlertHistory  # noqa: E402
 from bookmarks import StatusChecker, load_bookmarks, status_key  # noqa: E402
 from people import PeopleStore  # noqa: E402
 
@@ -492,6 +493,7 @@ class RealApp:
             return {k for k in map(status_key, [*(link for g in view["groups"] for link in g["links"]), *view["services"]]) if k}
 
         app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
+                         alert_history_file=pathlib.Path(self.folder.name) / "alert_history.jsonl",
                          status_checker=StatusChecker(targets, interval=0.3))
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
@@ -647,6 +649,35 @@ def backups_checks(browser, url):
     page.wait_for_selector("#backups-view .blank")
     check("backups: with no list the tab says how to add one", "backup_jobs.example.json" in page.inner_text("#backups-view"))
     ctx.close()
+
+
+def alert_history_checks(browser, url):
+    """Issue #63: Settings > Down alerts shows the last 30 days, with the summary, filters and failed sends with their reason. Sample data only."""
+    site = RealApp()
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Plex", "down", False, "ntfy refused the message (HTTP 500)")
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Jellyfin", "recovered", True)
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Pi-hole", "down", True)
+    for width, label in ((1100, "desktop"), (390, "phone")):
+        ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url + "#settings")
+        page.locator("nav.set-nav button[data-page=alerts]").click()
+        page.wait_for_selector(".alert-history-block", state="visible")
+        summary_text = page.locator(".alert-history-block").inner_text()
+        check(f"alerts {label}: the summary counts sent, recovered and failed", "Sent: 1 not answering, 1 recovered. Failed sends: 1." in summary_text, summary_text[:160])
+        check(f"alerts {label}: still down names the services", "Still down: Pi-hole, Plex." in summary_text)
+        check(f"alerts {label}: all three events are listed", page.locator(".alert-history tbody tr").count() == 3)
+        page.get_by_role("button", name="Failed sends only").click()
+        rows = page.locator(".alert-history tbody tr")
+        check(f"alerts {label}: Failed sends only shows the one failed send", rows.count() == 1 and "Plex" in rows.first.inner_text())
+        check(f"alerts {label}: the failed send says why", "ntfy refused the message (HTTP 500)" in rows.first.inner_text())
+        check(f"alerts {label}: the selected filter is marked by aria-pressed", page.get_by_role("button", name="Failed sends only").get_attribute("aria-pressed") == "true" and page.get_by_role("button", name="All").get_attribute("aria-pressed") == "false")
+        check(f"alerts {label}: the selected filter is bold, not colour only", page.get_by_role("button", name="Failed sends only").evaluate("el => getComputedStyle(el).fontWeight") in ("700", "bold"))
+        check(f"alerts {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        # This test app has no Proxmox host, so its host, VM, disk, storage and backup reads answer 503. Only those are allowed.
+        other = [e for e in errors if "503 (Service Unavailable)" not in e]
+        check(f"alerts {label}: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
+        ctx.close()
+    site.stop()
 
 
 def services_checks(browser, url):
@@ -2184,6 +2215,7 @@ def main():
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
+            "alerts": lambda: alert_history_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
