@@ -3917,7 +3917,7 @@ document.addEventListener("keydown", (e) => {
 /* ---------- wiring ---------- */
 $("refresh-btn").addEventListener("click", refreshAll);
 $("theme-btn").addEventListener("click", toggleTheme);
-$("filter").addEventListener("input", () => { renderVms(); renderContainers(); });
+$("filter").addEventListener("input", () => { renderVms(); renderContainers(); renderLinux(); });
 $("use-fallback").checked = useFallback;
 $("use-fallback").addEventListener("change", (e) => {
   useFallback = e.target.checked;

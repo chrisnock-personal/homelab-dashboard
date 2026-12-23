@@ -1320,6 +1320,18 @@ def linux_checks(browser, url):
         check(f"{name}: an unreachable machine says how old its last values are", "Last values from" in page.inner_text("#linux-body"))
         check(f"{name}: a bad LINUX_MACHINES entry is named in the section", "is not name|user@address" in page.inner_text("#linux-notice"))
         check(f"{name}: the summary line counts up and need-attention machines", "1 up" in page.inner_text("#linux-sub") and "2 need attention" in page.inner_text("#linux-sub"))
+        if name == "linux":
+            page.fill("#filter", "nas")
+            page.wait_for_timeout(100)
+            check("filter: typing narrows the Linux cards to the match", page.locator("#linux .linux-card:visible").count() == 1
+                  and page.locator("#linux .linux-card:visible").first.get_attribute("aria-label") == "nas-01", str(page.locator("#linux .linux-card:visible").count()))
+            page.fill("#filter", "zzz-none")
+            page.wait_for_timeout(100)
+            check("filter: no match shows the empty line, not the cards", page.locator("#linux .linux-card:visible").count() == 0
+                  and "No matching Linux machines." in page.inner_text("#linux-body"))
+            page.fill("#filter", "")
+            page.wait_for_timeout(100)
+            check("filter: clearing it brings every machine back", page.locator("#linux .linux-card:visible").count() == 3)
         check(f"{name}: the cards are in one column on the phone", name != "linux-phone" or len({round(page.locator("#linux .linux-card").nth(i).bounding_box()["x"]) for i in range(3)}) == 1)
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         page.locator("#linux .collapse-btn").click()
