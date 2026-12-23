@@ -1710,16 +1710,15 @@ def create_app(
     def backup_targets() -> dict[str, Path]:
         """The data file for each name in a backup. Names in an archive are only ever matched against this list."""
         return {"people.json": Path(people_file), "bookmarks.json": Path(bookmarks_file), "chores.json": Path(chores_file),
-                "events.json": Path(events_file), "smarthome.json": Path(smarthome_file),
-                "certificates.json": Path(bookmarks_file).with_name("certificates.json")}
+                "events.json": Path(events_file), "smarthome.json": Path(smarthome_file)}
 
     def backup_counts() -> dict[str, Optional[int]]:
         counts: dict[str, Optional[int]] = {}
         for name, path in backup_targets().items():
             try:
-                counts[name] = backup_archive._count(json.loads(path.read_text(encoding="utf-8-sig")))
-            except (OSError, ValueError):
-                counts[name] = None
+                counts[name] = backup_archive.count_of(name, path.read_bytes())
+            except (OSError, backup_archive.RestoreError):
+                counts[name] = None  # missing or not in the expected shape: shown as "not readable" in the preview
         return counts
 
     async def backup_body(request: Request) -> bytes:

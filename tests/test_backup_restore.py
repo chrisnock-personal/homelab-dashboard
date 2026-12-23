@@ -4,6 +4,8 @@ import io
 import json
 import zipfile
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -12,12 +14,13 @@ from conftest import SITE, PODMAN_OK, admin_client, fake_ssh, healthy_routes, ma
 
 SECRET = "sample-secret-value-0192-000000000009"
 FILES = {
-    "people.json": {"people": [{"id": "p1", "name": "Sample Parent", "admin": False}]},
-    "bookmarks.json": [{"title": "Sample link", "url": "https://example.net"}],
-    "chores.json": [{"title": "Sample chore"}, {"title": "Second chore"}],
-    "events.json": [{"title": "Sample event"}],
-    "smarthome.json": {"rooms": ["Sample room"]},
-    "certificates.json": [["example.net", "192.0.2.10"]],
+    "people.json": {"version": 1, "people": [{"id": "p1", "name": "Sample Parent", "admin": False}]},
+    "bookmarks.json": {"groups": [{"name": "Home", "links": [{"name": "Sample link", "url": "https://example.net"}]}], "services": []},
+    "chores.json": {"version": 1, "chores": [{"id": "c1", "title": "Sample chore"}, {"id": "c2", "title": "Second chore"}]},
+    "events.json": {"version": 1, "events": [{"id": "e1", "title": "Sample event"}]},
+    "smarthome.json": {"rooms": [{"id": "sample-room", "name": "Sample room"}], "items": [{"id": "lamp", "name": "Lamp", "room": "Sample room", "entity": "light.sample_lamp"}],
+                       "people": [{"id": "alex", "name": "Alex", "entity": "person.sample_alex"}],
+                       "whole_house": [{"id": "power", "name": "Using now", "entity": "sensor.sample_power", "unit": "W", "group": "Sample"}]},
 }
 
 
@@ -65,11 +68,11 @@ def test_the_preview_shows_counts_now_and_changes_nothing(tmp_path, monkeypatch)
     archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
     target = tmp_path / "target"
     write_site(target)
-    (target / "chores.json").write_text(json.dumps([{"title": "Only one"}]), encoding="utf-8")
+    (target / "chores.json").write_text(json.dumps({"version": 1, "chores": [{"id": "c9", "title": "Only one"}]}), encoding="utf-8")
     admin = admin_client(target / "people.json", make_app(target))
     before = snapshot(target)
     rows = {row["file"]: row for row in admin.post("/api/backup/inspect", content=archive).json()["rows"]}
-    assert rows["chores.json"]["in_archive"] == 2 and rows["chores.json"]["now"] == 1
+    assert rows["chores.json"]["in_archive"] == 2 and rows["chores.json"]["now"] == 1  # counts the entries, not the wrapper
     assert rows["events.json"]["action"] == "replace"
     assert rows["settings.json"]["action"] == "not restored"
     assert snapshot(target) == before
@@ -158,3 +161,66 @@ def test_backup_routes_need_an_admin(tmp_path, monkeypatch):
     assert anonymous.get("/api/backup/download").status_code == 401
     assert anonymous.post("/api/backup/inspect", content=b"x").status_code == 401
     assert anonymous.post("/api/backup/restore?preview=x", content=b"x").status_code == 401
+
+
+def test_counts_are_the_entries_in_the_real_store_format(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    source = write_site(tmp_path / "source")
+    archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
+    target = write_site(tmp_path / "target")
+    five = [{"id": f"c{i}", "title": f"Chore {i}"} for i in range(5)]
+    (target / "chores.json").write_text(json.dumps({"version": 1, "chores": five}), encoding="utf-8")
+    (target / "people.json").write_text(json.dumps({"version": 1, "people": []}), encoding="utf-8")
+    admin = admin_client(target / "people.json", make_app(target))
+    rows = {row["file"]: row for row in admin.post("/api/backup/inspect", content=archive).json()["rows"]}
+    assert rows["chores.json"]["now"] == 5 and rows["chores.json"]["in_archive"] == 2
+    assert rows["people.json"]["now"] == 1 and rows["people.json"]["in_archive"] == 2  # the sample parent and the admin who downloaded it
+    assert rows["bookmarks.json"]["in_archive"] == 1  # one link, no services
+    assert rows["smarthome.json"]["in_archive"] == 2  # one item and one person, as the smart home store counts them
+
+
+def test_a_file_with_the_wrong_shape_is_refused_not_a_server_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    target = write_site(tmp_path / "target")
+    admin = admin_client(target / "people.json", make_app(target))
+    before = snapshot(target)
+    wrong_shapes = {
+        "people.json": b"[]",  # a bare list, not the store's object
+        "chores.json": b'{"version": 1, "chores": "many"}',
+        "bookmarks.json": b'{"groups": "none"}',
+    }
+    for name, content in wrong_shapes.items():
+        archive = backup_archive.build({name: content}, {})  # checksums are correct: only the shape is wrong
+        response = admin.post("/api/backup/inspect", content=archive)
+        assert response.status_code == 400, name
+        assert "shape" in response.json()["detail"] or "not valid" in response.json()["detail"], response.json()
+    settings_list = backup_archive.build({}, {})
+    with zipfile.ZipFile(io.BytesIO(settings_list)) as zipped:
+        manifest = json.loads(zipped.read("manifest.json"))
+    crafted = io.BytesIO()
+    with zipfile.ZipFile(crafted, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({**manifest, "files": {"settings.json": "oops"}}))
+        archive.writestr("settings.json", b"[1, 2]")
+    response = admin.post("/api/backup/inspect", content=crafted.getvalue())
+    assert response.status_code == 400 and "manifest entry" in response.json()["detail"]
+    assert snapshot(target) == before
+
+
+def test_certificate_memory_is_not_in_the_backup_and_is_refused_if_offered(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    folder = write_site(tmp_path / "site")
+    (folder / "certificates.json").write_text(json.dumps([["example.net", "192.0.2.10"]]), encoding="utf-8")
+    archive = admin_client(folder / "people.json", make_app(folder)).get("/api/backup/download").content
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        assert "certificates.json" not in zipped.namelist()
+    with pytest.raises(backup_archive.RestoreError):
+        backup_archive.count_of("certificates.json", b"[]")
+    crafted = backup_archive.build({"people.json": json.dumps({"version": 1, "people": []}).encode()}, {})
+    with zipfile.ZipFile(io.BytesIO(crafted)) as zipped:
+        manifest = json.loads(zipped.read("manifest.json"))
+    offered = io.BytesIO()
+    with zipfile.ZipFile(offered, "w") as archive_out:
+        archive_out.writestr("manifest.json", json.dumps({**manifest, "files": {**manifest["files"], "certificates.json": {"sha256": "x", "size": 2}}}))
+        archive_out.writestr("certificates.json", b"[]")
+    with pytest.raises(backup_archive.RestoreError):
+        backup_archive.inspect(offered.getvalue())

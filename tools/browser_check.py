@@ -3391,9 +3391,9 @@ def backup_restore_checks(browser, web_url):
     import backup_archive
     site = RealApp()
     chores = pathlib.Path(site.folder.name) / "chores.json"
-    chores.write_text(json.dumps([{"title": "Sample chore"}]), encoding="utf-8")
+    chores.write_text(json.dumps({"version": 1, "chores": [{"id": "c1", "title": "Sample chore"}]}), encoding="utf-8")
     sample_zip = pathlib.Path(site.folder.name) / "sample-backup.zip"
-    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps([{"title": "Restored chore"}, {"title": "Second"}]).encode()}, {}))
+    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps({"version": 1, "chores": [{"id": "c2", "title": "Restored chore"}, {"id": "c3", "title": "Second"}]}).encode()}, {}))
     bad_file = pathlib.Path(site.folder.name) / "photo.zip"
     bad_file.write_bytes(b"this is not a backup archive")
     ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")

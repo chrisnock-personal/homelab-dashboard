@@ -26,11 +26,13 @@ FORMAT = "homelab-dashboard-data"
 VERSION = 1
 MAX_BYTES = 20 * 1024 * 1024  # a whole archive, in bytes
 MAX_MEMBER_BYTES = 10 * 1024 * 1024
-RESTORED = ("people.json", "bookmarks.json", "chores.json", "events.json", "smarthome.json", "certificates.json")
+# certificates.json is left out on purpose: it is the certificate checker's memory, held in the running process,
+# so a restored copy would be ignored or overwritten at the next save.
+RESTORED = ("people.json", "bookmarks.json", "chores.json", "events.json", "smarthome.json")
 REFERENCE_ONLY = ("settings.json",)
 LABELS = {
     "people.json": "People and PIN hashes", "bookmarks.json": "Bookmarks", "chores.json": "Chores",
-    "events.json": "Calendar events", "smarthome.json": "Smart home", "certificates.json": "Certificate names",
+    "events.json": "Calendar events", "smarthome.json": "Smart home",
     "settings.json": "Settings (shown only, not restored)",
 }
 
@@ -61,8 +63,30 @@ def build(files: dict[str, bytes], settings: dict[str, str], now: datetime | Non
     return out.getvalue()
 
 
-def _count(data: Any) -> int:
-    return len(data)  # a list of entries, or a dict of entries
+def count_of(name: str, raw: bytes) -> int:
+    """How many entries a data file holds, after checking that it has the shape its store expects.
+    Raises RestoreError for anything else, so a wrong-shaped file is refused before anything is written."""
+    if name not in RESTORED:
+        raise RestoreError(f"File not recognised: {name} is not a file this dashboard restores. Nothing was changed.")
+    try:
+        if name == "bookmarks.json":
+            import bookmarks
+            view = bookmarks.check_bookmarks(bookmarks.parse_json(raw))
+            return sum(len(group["links"]) for group in view["groups"]) + len(view["services"])
+        if name == "smarthome.json":
+            import smarthome
+            home = smarthome.parse_home(json.loads(raw.decode("utf-8")))
+            return len(home.items) + len(home.people)
+        data = json.loads(raw.decode("utf-8-sig"))
+        key = {"people.json": "people", "chores.json": "chores", "events.json": "events"}[name]
+        items = data.get(key) if isinstance(data, dict) else None
+        if not isinstance(items, list) or not all(isinstance(entry, dict) and "id" in entry for entry in items):
+            raise ValueError("shape")
+        return len(items)
+    except RestoreError:
+        raise
+    except Exception:  # any shape problem in the file: refuse it, never a server error
+        raise RestoreError(f"File damaged: {name} does not have the shape the dashboard expects. Nothing was changed.")
 
 
 def inspect(data: bytes) -> dict[str, Any]:
@@ -95,26 +119,23 @@ def inspect(data: bytes) -> dict[str, Any]:
             raise RestoreError("File damaged: the files do not match the manifest. Nothing was changed.")
         contents: dict[str, bytes] = {}
         for name, info in listed.items():
-            if info.get("size", -1) > MAX_MEMBER_BYTES or info.get("size") != archive.getinfo(name).file_size:
+            if not isinstance(info, dict) or not isinstance(info.get("size"), int) or not isinstance(info.get("sha256"), str):
+                raise RestoreError(f"File damaged: the manifest entry for {name} is not valid. Nothing was changed.")
+            if info["size"] > MAX_MEMBER_BYTES or info["size"] != archive.getinfo(name).file_size:
                 raise RestoreError(f"File damaged: {name} has the wrong size. Nothing was changed.")
             content = archive.read(name)
-            if _sha(content) != info.get("sha256"):
+            if _sha(content) != info["sha256"]:
                 raise RestoreError(f"File damaged: {name} does not match its checksum. Nothing was changed.")
             contents[name] = content
-    counts: dict[str, int] = {}
-    for name in RESTORED:
-        if name not in contents:
-            continue
-        try:
-            counts[name] = _count(json.loads(contents[name].decode("utf-8-sig")))
-        except (ValueError, UnicodeDecodeError):
-            raise RestoreError(f"File damaged: {name} is not valid JSON. Nothing was changed.")
+    counts: dict[str, int] = {name: count_of(name, contents[name]) for name in RESTORED if name in contents}
     settings: dict[str, str] = {}
     if "settings.json" in contents:
         try:
             settings = json.loads(contents["settings.json"].decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise RestoreError("File damaged: the settings are not valid. Nothing was changed.")
+        if not isinstance(settings, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in settings.items()):
+            raise RestoreError("File damaged: the settings have the wrong shape. Nothing was changed.")
     return {"preview_id": _sha(data), "created": manifest.get("created"), "contents": contents,
             "counts": counts, "settings": settings}
 
