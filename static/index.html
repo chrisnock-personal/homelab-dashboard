@@ -351,6 +351,21 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 }
 
 .person-button { white-space: nowrap; }
+.search-btn{white-space:nowrap}
+.search-btn kbd{margin-left:4px}
+#search-dialog{width:min(600px,calc(100% - 1.5rem));max-height:min(70vh,560px);margin:8vh auto auto;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
+#search-dialog[open]{display:flex;flex-direction:column;gap:8px}
+#search-dialog::backdrop{background:rgba(0,0,0,.55)}
+.search-top{display:flex;gap:8px}
+.search-top input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--surface2);color:var(--text);font:inherit}
+.search-top button{min-height:44px}
+#search-results{overflow-y:auto;min-height:0}
+.search-group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:8px 8px 2px}
+.search-hit{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:44px;padding:6px 8px;border-radius:8px;border:2px solid transparent;cursor:pointer;overflow-wrap:anywhere}
+.search-hit .sm{margin-left:6px}
+.search-hit[aria-selected=true]{border-color:var(--accent);background:var(--surface2)}
+.found{outline:3px solid var(--accent);outline-offset:2px}
+@media (max-width:720px){.search-btn kbd{display:none}}
 #signin-dialog { max-width: 22rem; width: calc(100% - 2rem); text-align: center; }
 .person-tiles { display: grid; gap: .6rem; margin: 1rem 0; }
 .person-tile { display: flex; align-items: center; gap: .7rem; text-align: left; font-size: 1rem; padding: .6rem .8rem; }
@@ -414,6 +429,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a>
   </nav>
   <div class="tools">
+    <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
     <button type="button" id="person-button" class="person-button">Sign in</button>
     <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
     <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
@@ -425,6 +441,14 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
 </header>
 <div id="config-warning" class="notice err" role="alert" hidden></div>
+<dialog id="search-dialog" aria-label="Search everything">
+  <div class="search-top">
+    <input type="search" id="search-all" placeholder="Search VMs, containers, disks and bookmarks" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search everything" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list">
+    <button type="button" id="search-close">Close</button>
+  </div>
+  <div id="search-results" role="listbox" aria-label="Results"></div>
+  <div class="sm" id="search-note" role="status"></div>
+</dialog>
 
 <main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
@@ -1084,7 +1108,7 @@ function renderDisks() {
     const bad = health && /fail|bad|critical/i.test(health);
     const good = health && /^(passed|ok)$/i.test(health.trim());
     const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
-    return h("tr", { class: "clickable", tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${orNR(d.device)}` },
+    return h("tr", { class: `clickable${foundClass(`disk:${d.device}`)}`, "data-find": `disk:${d.device}`, tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${orNR(d.device)}` },
       h("td", { "data-label": "Device", class: "mono" }, orNR(d.device)),
       h("td", { "data-label": "Model" }, orNR(d.model)),
       h("td", { "data-label": "Connection" }, orNR(d.type)),
@@ -1137,7 +1161,7 @@ function renderStorage() {
   }
   clear($("storage-body"), items.map(s => {
     const p = s.used_pct === null ? 0 : Math.round(s.used_pct);
-    return h("div", { class: "card pad" },
+    return h("div", { class: `card pad${foundClass(`storage:${s.storage}`)}`, "data-find": `storage:${s.storage}` },
       h("div", { class: "row" }, h("h3", { style: "font-size:16px" }, s.storage), h("span", { class: "badge" }, s.active ? (s.type || "active") : "inactive")),
       h("div", { class: "row sm", style: "margin-top:9px" }, h("span", {}, s.content ? `holds ${s.content}` : "content not reported"), h("span", {}, s.used_pct === null ? "not reported" : `${p}%`)),
       bar(p),
@@ -1172,7 +1196,7 @@ function renderVms() {
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
     // History is kept for the main host only; another host's VM id could match one of ours.
     const hasHistory = vmIsMainHost(vm);
-    return h("div", { class: `card vm${hasHistory ? " clickable" : ""}`, tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
+    return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
         onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
@@ -1446,7 +1470,7 @@ function containerRow(c) {
   const links = (c.ports || []).filter(p => p.protocol === "tcp").map(p => httpLink(`http://${c.host_ip}:${p.host_port}/`, `:${p.host_port} ↗`)).filter(Boolean);
   const portText = (c.ports || []).length ? (links.length ? links : (c.ports || []).map(p => `${p.host_port}/${p.protocol}`).join(", ")) : "internal only";
   const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestCtAction(c, action, e.currentTarget) }, label);
-  return h("tr", { class: c._old ? "old" : "" },
+  return h("tr", { class: `${c._old ? "old" : ""}${foundClass(ctKey(c))}`, "data-find": ctKey(c) },
     h("td", { "data-label": "Name", class: "name-cell" }, h("b", {}, c.name), c._old ? h("span", { class: "old-badge" }, "old") : null, h("div", { class: "cell-sub" }, c.image || "")),
     h("td", { "data-label": "Runs on" }, h("div", {}, c.host), h("div", { class: "cell-sub" }, c.host_ip || "")),
     h("td", { "data-label": "State" }, badgeFor(c.status)),
@@ -2970,7 +2994,7 @@ function smRooms() {
     if (room.humidity) lines.push(h("div", { class: "ln" }, h("span", {}, "Humidity"),
       h("b", { class: room.humidity.responding === false ? "bad" : "" }, smPercent(room.humidity))));
     const temp = room.temperature ? smTemp(room.temperature) : "";
-    return h("div", { class: "box", "data-room": room.name },
+    return h("div", { class: `box${foundClass(`room:${room.name}`)}`, "data-room": room.name, "data-find": `room:${room.name}` },
       h("h3", {}, room.name, h("span", {}, temp)),
       lines.length ? lines : null, scenes,
       !lines.length && !scenes ? h("div", { class: "room-empty" }, items.length ? "Nothing matches the search" : "No devices") : null);
@@ -3155,6 +3179,126 @@ function toggleTheme() {
   localStorage.setItem("homelab_theme", next);
   applyTheme(next);
 }
+
+/* ---------- one search box (Ctrl K): only what the page has already loaded; choosing never switches anything ---------- */
+const SEARCH_PER_GROUP = 8, FOUND_MS = 2500;
+let foundKey = null, foundTimer = null, searchHits = [], searchAt = 0;
+const vmKey = (v) => `vm:${v.host || "default"}:${v.type || "vm"}:${v.vmid}`;
+const ctKey = (c) => `ct:${c.host}:${c.name}`;
+function foundClass(key) { return key === foundKey ? " found" : ""; }
+/* Shows one thing on its tab: opens its section if it is hidden, scrolls to it and marks it for a moment. */
+function goTo(hash, sectionId, key, redraw) {
+  foundKey = key;
+  clearTimeout(foundTimer);
+  document.querySelectorAll(".found").forEach(el => el.classList.remove("found"));
+  if (location.hash !== hash) history.pushState(null, "", hash);
+  showView();
+  const section = sectionId && $(sectionId);
+  if (section && section.classList.contains("collapsed")) section.querySelector(".collapse-btn").click();
+  redraw();
+  const el = document.querySelector(`[data-find="${CSS.escape(key)}"]`);
+  if (el) {
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+    el.scrollIntoView({ block: "center" });
+    el.focus({ preventScroll: true });
+  }
+  foundTimer = setTimeout(() => { foundKey = null; document.querySelectorAll(".found").forEach(x => x.classList.remove("found")); }, FOUND_MS);
+}
+function searchIndex() {
+  const out = [];
+  const add = (group, name, detail, right, extra, go) => out.push({ group, name: String(name), detail, right, text: [name, detail, ...extra].join(" \n ").toLowerCase(), go });
+  const showVm = (v) => goTo("#vms", "vms", vmKey(v), () => { $("filter").value = ""; renderVms(); renderContainers(); });
+  for (const v of (store.vms && store.vms.data) || []) {
+    const lxc = v.type === "lxc";
+    add(lxc ? "Containers" : "VMs", v.name, `${lxc ? "LXC" : "VM"} ${v.vmid}${vmHostLabel(v)}`, v.status, [v.host || ""], () => showVm(v));
+  }
+  for (const host of Object.keys(store.hosts)) for (const item of store.hosts[host].containers || []) {
+    const c = { ...item, host };
+    const ports = (c.ports || []).map(p => `${p.host_port}`);
+    add("Containers", c.name, [c.host, ...ports.map(p => `:${p}`)].join(" "), c.status, [c.image || "", c.host_ip || ""],
+      () => goTo("#containers", "containers", ctKey(c), () => { $("filter").value = ""; renderVms(); renderContainers(); }));
+  }
+  for (const d of (store.disks && store.disks.data && store.disks.data.items) || []) {
+    add("Disks", orNR(d.device), [d.model, d.size_gb === null ? "" : `${d.size_gb} GB`].filter(Boolean).join(" · "), d.health || "", [], () => goTo("#disks", "disks", `disk:${d.device}`, renderDisks));
+  }
+  for (const s of (store.storage && store.storage.data && store.storage.data.items) || []) {
+    const ahead = forecastData() && forecastData().pools[s.storage];
+    add("Storage", s.storage, s.type || "", ahead ? forecastText(ahead) : "", [], () => goTo("#storage", "storage", `storage:${s.storage}`, renderStorage));
+  }
+  if (bookmarks) {
+    for (const g of bookmarks.groups) for (const l of g.links) {
+      const link = httpLink(openTarget(l), l.name);
+      if (link) add("Bookmarks", l.name, shownAddress(openTarget(l)), "opens link", [l.note || "", shownAddress(l.url), g.name], () => link.click());
+    }
+    for (const b of bookmarks.services) add("Bookmarks", b.name, b.address, "address only", [b.note || ""], () => {
+      $("link-search").value = b.name;
+      history.pushState(null, "", "#bookmarks");
+      showView();
+      renderBookmarks();
+    });
+  }
+  const home = !$("tab-home").hidden && smartHome && smartHome.home;
+  for (const item of home ? home.items : []) {
+    add("Smart home", item.name, item.room || "", item.type, [], () => goTo("#home", null, `room:${item.room}`, () => { $("smarthome-search").value = ""; renderSmartHome(); }));
+  }
+  return out;
+}
+const SEARCH_GROUPS = ["VMs", "Containers", "Disks", "Storage", "Bookmarks", "Smart home"];
+function renderSearch() {
+  const q = $("search-all").value.trim().toLowerCase();
+  const all = q ? searchIndex().filter(x => x.text.includes(q)) : [];
+  searchHits = [];
+  const body = [];
+  let more = 0;
+  for (const group of SEARCH_GROUPS) {
+    const found = all.filter(x => x.group === group);
+    if (!found.length) continue;
+    more += Math.max(0, found.length - SEARCH_PER_GROUP);
+    body.push(h("div", { role: "group", "aria-label": group }, h("div", { class: "search-group", "aria-hidden": "true" }, group), found.slice(0, SEARCH_PER_GROUP).map(hit => {
+      const n = searchHits.push(hit) - 1;
+      return h("div", { class: "search-hit", role: "option", id: `search-hit-${n}`, "aria-selected": "false", onclick: () => chooseHit(n) },
+        h("div", {}, h("span", {}, hit.name), hit.detail ? h("span", { class: "sm" }, hit.detail) : null), h("span", { class: "sm" }, hit.right));
+    })));
+  }
+  clear($("search-results"), body);
+  $("search-note").textContent = !q ? "Type a name, host, VM number, image, port, disk model or address." : !all.length ? "No matches. Only what this page has loaded is searched."
+    : more ? `${more} more not shown: type more to narrow it down.` : `${all.length} match${all.length === 1 ? "" : "es"}.`;
+  selectHit(0);
+}
+function selectHit(n) {
+  const rows = $("search-results").querySelectorAll(".search-hit");
+  searchAt = rows.length ? (n + rows.length) % rows.length : 0;
+  rows.forEach((row, i) => row.setAttribute("aria-selected", String(i === searchAt)));
+  if (rows.length) { $("search-all").setAttribute("aria-activedescendant", rows[searchAt].id); rows[searchAt].scrollIntoView({ block: "nearest" }); }
+  else $("search-all").removeAttribute("aria-activedescendant");
+}
+function chooseHit(n) {
+  const hit = searchHits[n];
+  if (!hit) return;
+  $("search-dialog").close();
+  closeConfirm(); closeLogs(); closeDisk(); closeHistory();
+  hit.go();
+}
+function openSearch() {
+  if (document.querySelector("dialog[open]") || !$("confirm-modal").hidden) return;
+  $("search-all").value = "";
+  renderSearch();
+  $("search-dialog").showModal();
+  $("search-all").focus();
+}
+$("search-btn").addEventListener("click", openSearch);
+$("search-close").addEventListener("click", () => $("search-dialog").close());
+$("search-all").addEventListener("input", renderSearch);
+$("search-dialog").addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("search-dialog").close(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); selectHit(searchAt + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); selectHit(searchAt - 1); }
+  else if (e.key === "Enter" && e.target === $("search-all")) { e.preventDefault(); chooseHit(searchAt); }
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); }
+});
 
 /* ---------- wiring ---------- */
 $("refresh-btn").addEventListener("click", refreshAll);
