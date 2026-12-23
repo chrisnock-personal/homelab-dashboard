@@ -1,6 +1,6 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr and Plex, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
 
 **Warning: the PIN is not a security boundary.** Sign-in only separates admins (who change Settings and People) from members. Anyone who can reach the port can still stop VMs and containers and use the Smart home controls. Run it only on a trusted network, and never expose it to the internet.
 
@@ -9,7 +9,7 @@ A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage
 Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [dark](docs/screenshots/phone-dark.png), [light](docs/screenshots/phone-light.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
 
 ## What it shows
-The page has three tabs. The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section. `/#settings` opens Settings.
+The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section. `/#services` opens **Services**, with the Pi-hole, NZBGet, Sonarr/Radarr and Plex cards that are set up; card links such as `/#nzbget` open it at that card. `/#settings` opens Settings.
 
 - **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
 - **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
@@ -182,7 +182,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
 
-**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. Tokens are on the same tab, below the settings: see **Tokens** below.
+**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups. Each service shows what it drives, whether its token is set, and what the last read of its card said. There is no separate tokens page: each token is with its service, see **Tokens** below.
 
 - Changes to `HA_URL` and `ALLOWED_HOSTS` need a restart of the service to take effect; the tab says so next to them.
 - If `config.db` cannot be read or written, the tab shows the error and the settings cannot be changed until it is fixed.
@@ -196,11 +196,22 @@ The Proxmox token secret (`PVE_TOKEN_SECRET`) and the Home Assistant token (`HA_
 
 - **Write-only:** the page shows "Set" or "Not set", the source, and who changed it and when. It never sends a value back, and a saved value cannot be read again, only replaced or removed.
 - **Stored** in `secrets.db` next to `app.py`, mode 0600, git-ignored, separate from `config.db`. `SECRETS_DB` (optional) moves it. The history records saves and removals with who and when, never the value.
-- **Not encrypted.** This protects against a copied file. It does not protect against someone who owns the host.
+- **Encrypted when a key is set** (AES-256-GCM). Without a key, values are stored as they are and the page says so. Either way, someone who owns the host or controls the app can read them; encryption protects a copied database or backup.
 - **Test** checks a token against Proxmox (reads the node status) or Home Assistant (reads its state list) without saving it. Proxmox needs `PVEAuditor`; add `VM.PowerMgmt` only if VM actions stay on.
 - **Saved values win over `.env`** and apply at once. Removing a saved value brings back the `.env` value, if one is set.
 - The page offers the token fields only over HTTPS or from a LAN address. The server does not check this, so open the dashboard that way.
 - Do not put tokens in screenshots, tests or backups. `secrets.db` is not part of the bookmarks backup.
+
+#### Turning encryption on
+
+1. Back up `secrets.db`. That copy is unencrypted, so keep it safe and delete it once all is well.
+2. Make the key: `sudo mkdir -p /etc/homelab-dashboard && sudo .venv/bin/python tools/make_secrets_key.py /etc/homelab-dashboard/secrets.key`. Keep a copy somewhere else, such as a password manager. Losing it means entering every token again.
+3. In the systemd unit, remove the `#` before `LoadCredential=`. Elsewhere, set `SECRETS_KEY_FILE` to the key's path (in the process environment, not in `.env`).
+4. Run `pip install -r requirements.txt`, then `systemctl daemon-reload` and restart.
+
+On that start, saved tokens are encrypted, and tokens in `.env` are copied in once. From then on the saved copy wins over `.env`: the Settings tab says which are "also still in .env", and you remove those lines yourself. A token you have removed on the page is never imported again. If the key is missing or wrong, the page says so, nothing can be saved, and only `.env` tokens are used.
+
+If tokens ever left this machine in an unencrypted copy, replace them.
 
 ### Certificates
 A new Proxmox signs its own certificate, so other machines do not trust it. Trust it rather than switching the check off: with the check off, another machine on the network could pose as Proxmox and collect the token.

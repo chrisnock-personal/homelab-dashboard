@@ -707,7 +707,9 @@ def create_app(
         settings_db = None  # already reported in settings.config_store_error when it came from .env
     try:
         secret_store: Optional[secrets_store.SecretStore] = secrets_store.SecretStore(secrets_path)
-    except secrets_store.SecretStoreError:
+        secrets_error = ""
+    except secrets_store.SecretStoreError as exc:
+        secrets_error = str(exc)
         secret_store = None  # the status endpoint says so; tokens keep their .env values
     run_ssh = ssh_runner or _run_ssh
     store = BookmarkStore(bookmarks_file)
@@ -1103,6 +1105,7 @@ def create_app(
             stored = None
         in_use = {"PVE_TOKEN_SECRET": settings.pve_token_secret, "HA_TOKEN": settings.ha_token}
         env = card_env()
+        env_file = read_env()
         in_use.update({key: env.get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
         catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
         for name, _ in pihole.host_entries(env.get("PIHOLE_HOSTS", "")):
@@ -1119,8 +1122,11 @@ def create_app(
             row = (stored or {}).get(key)
             source = "set here" if row else (".env" if in_use[key] else "not set")
             items.append({"key": key, "label": label, "help": help_text, "set": bool(in_use[key]), "source": source,
+                          "also_in_env": bool(row and (env_file.get(secrets_store.env_name(key)) or "").strip()),
                           "updated_by": row["updated_by"] if row else "", "updated_at": row["updated_at"] if row else ""})
-        return {"store_ok": stored is not None, "error": "" if stored is not None else secrets_store.PUBLIC_ERROR,
+        error = "" if stored is not None else (secrets_error or secrets_store.PUBLIC_ERROR)
+        return {"store_ok": stored is not None, "error": error,
+                "encrypted": bool(secret_store and secret_store.encrypted),
                 "items": items}
 
     def secret_item(key: str) -> dict[str, Any]:
