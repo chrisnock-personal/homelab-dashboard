@@ -95,6 +95,14 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .job-chips{display:flex;gap:8px;overflow-x:auto}
 .job-chips button{min-height:44px;white-space:nowrap}
 .job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
+.alert-filters{display:flex;flex-wrap:wrap;gap:8px}
+.alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
+.alert-filters button[aria-pressed=true]{border:2px solid var(--text);font-weight:700}
+.alert-history td.note{white-space:normal}
+.alert-strip{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--badbg);color:var(--text);border:1px solid var(--bad);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px}
+.alert-strip[hidden]{display:none}
+.alert-strip ul{margin:0;padding:0;list-style:none;flex:1 1 auto}
+.alert-strip button{min-height:44px;padding:6px 14px;border:1px solid var(--text);border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:700}
 .job{border:2px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 14px;display:grid;gap:6px}
 .job h3{margin:0;font-size:16px}
 .job dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;font-size:13px}
@@ -486,6 +494,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <p>This part of the dashboard is for signed-in people only.</p>
   <button type="button" id="gate-sign-in">Sign in</button>
 </section>
+<section id="alert-strip" class="alert-strip" role="status" aria-label="Services not answering" hidden></section>
 <main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
@@ -851,6 +860,7 @@ function keep(key, body, error, at) {
 function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
+  loadAlertStrip(); // the red strip (#63), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
@@ -2306,6 +2316,7 @@ async function loadSettings() {
     hostStatus = null;
   }
   await loadPeopleIfAdmin();
+  await loadAlertHistory();
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
@@ -2362,6 +2373,35 @@ function conflictOrError(err) {
     h("button", { type: "button", onclick: next }, label));
 }
 
+/* Down-alert history (#63): the sends the dashboard tried in the last 30 days, with failed sends and their reason. */
+let alertHistory = null, alertFilter = "all";
+async function loadAlertHistory() {
+  try { alertHistory = await getJson("/api/alerts/history"); } catch (err) { alertHistory = { error: err.message }; }
+}
+function alertHistoryBlock() {
+  const filters = [["all", "All"], ["down", "Not answering"], ["recovered", "Recovered"], ["failed", "Failed sends only"]];
+  const head = h("h3", { class: "sub" }, "History, last 30 days");
+  if (!alertHistory) return h("div", { class: "sm" }, "Loading history…");
+  if (alertHistory.error) return h("div", { class: "notice err", role: "alert" }, h("b", {}, "History could not be read. "), alertHistory.error);
+  const s = alertHistory.summary;
+  const line = h("span", { class: "sm" }, `Sent: ${s.sent_down} not answering, ${s.recovered} recovered. Failed sends: ${s.failed}. Still down: ${s.still_down.length ? s.still_down.join(", ") : "none"}.`);
+  const chips = h("div", { class: "alert-filters", role: "group", "aria-label": "Show" }, filters.map(([key, label]) =>
+    h("button", { type: "button", "aria-pressed": alertFilter === key ? "true" : "false", onclick: () => { alertFilter = key; renderSettings(); } }, label)));
+  const keep = (e) => alertFilter === "all" || (alertFilter === "down" && e.event === "down") || (alertFilter === "recovered" && e.event === "recovered") || (alertFilter === "failed" && !e.sent);
+  const rows = alertHistory.entries.filter(keep);
+  const table = rows.length
+    ? h("div", { class: "table-wrap" }, h("table", { class: "tbl alert-history" },
+        h("thead", {}, h("tr", {}, ["When", "Service", "Event", "Sent to ntfy", "Note"].map(t => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, rows.map(e => h("tr", { class: e.sent ? "" : "old" },
+          h("td", { "data-label": "When" }, fmtTime(e.time * 1000)),
+          h("td", { "data-label": "Service" }, e.service),
+          h("td", { "data-label": "Event" }, e.event === "down" ? "Not answering" : "Recovered"),
+          h("td", { "data-label": "Sent to ntfy" }, e.sent ? "Sent" : "Failed"),
+          h("td", { "data-label": "Note", class: "note" }, e.sent ? "" : e.reason))))))
+    : h("div", { class: "empty" }, alertHistory.entries.length ? "No alerts match this filter." : "No alerts in the last 30 days.");
+  return h("div", { class: "alert-history-block" }, head, line, chips, table);
+}
+
 function renderSettings() {
   const view = $("settings-view"), pages = configPages(), notes = [];
   const put = (id, ...blocks) => (pages[id] = pages[id] || []).push(...blocks);
@@ -2403,7 +2443,7 @@ function renderSettings() {
         if (r.ok) toast("Test sent. Check your ntfy app.");
         else toast(r.error || "The test could not be sent", "err");
       } catch (e) { toast("The test could not be sent", "err"); }
-    })));
+    }), alertHistoryBlock()));
   data.groups.forEach((group, g) => {
     const name = shown.groups[g].name, count = group.links.length;
     put("bookmarks", h("section", { class: "block" }, settingsHead(name, [
@@ -3693,8 +3733,22 @@ setInterval(() => refreshAll(), REFRESH_MS);
 setInterval(tick, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); refreshAll(); } });
 /* Only reads the last results; the server does the checking, however many pages are open. */
+/* Red strip (#63): services whose down alert was sent and that have not recovered yet. Signed in only: the history is protected. */
+async function loadAlertStrip() {
+  const strip = $("alert-strip");
+  if (!session.person) { strip.hidden = true; clear(strip); return; }
+  let data;
+  try { data = await getJson("/api/alerts/history"); } catch (err) { return; } // the strip stays as it was; the settings page shows the error
+  const since = (data.summary && data.summary.still_down_since) || {};
+  const names = (data.summary && data.summary.still_down) || [];
+  if (!names.length) { strip.hidden = true; clear(strip); return; }
+  clear(strip, h("ul", {}, names.map(name => h("li", {}, h("b", {}, "Not answering: "), `${name} since ${fmtTime(since[name] * 1000)}`))),
+    h("button", { type: "button", onclick: () => { settingsPage = "alerts"; location.hash = "#settings"; if (settings) renderSettings(); } }, "View history"));
+  strip.hidden = false;
+}
 function refreshStatus() {
   if (document.hidden) return;
+  loadAlertStrip();
   if (currentView === "bookmarks") loadBookmarks();
   if (currentView === "home" || currentView === "services") loadSmartHome();
   if (currentView === "backups") loadJobs();
