@@ -14,14 +14,17 @@ from typing import Any, Callable, Iterable
 import causes
 
 UNREADABLE_AFTER = 2  # failed reads in a row before the change log says a host could not be read
+REFRESH_AFTER = 30.0  # seconds: a cached list older than this is refreshed in the background (#150)
 QueryHost = Callable[[str, str], dict[str, Any]]  # (host name, ssh target) -> one host result
 
 
 class ContainerCache:
-    def __init__(self, query: QueryHost, timeout: float, clock: Callable[[], float] = time.time):
+    def __init__(self, query: QueryHost, timeout: float, clock: Callable[[], float] = time.time,
+                 refresh_after: float = REFRESH_AFTER):
         self._query = query
         self._timeout = timeout
         self._clock = clock
+        self._refresh_after = refresh_after
         self._lock = threading.Lock()
         self._state: dict[str, dict[str, Any]] = {}
         self._refreshing = False
@@ -32,15 +35,18 @@ class ContainerCache:
             return self._refreshing
 
     def read(self, hosts: dict[str, str], *, wait_all: bool = False) -> dict[str, Any]:
-        """The hosts as the page shows them. A host with a cached list answers at once and is refreshed in the
-        background. A host that has no list yet, that an action changed, or every host when `wait_all` is set,
-        is read before the answer."""
+        """The hosts as the page shows them. A host with a cached list answers at once; when that list is older than
+        `refresh_after`, it is refreshed in the background, so a page that asks again soon does not start another
+        read. A host that has no list yet, that an action changed, or every host when `wait_all` is set, is read
+        before the answer."""
+        now = self._clock()
         with self._lock:
             must = [n for n in hosts if wait_all or n not in self._state or self._state[n]["must_wait"]]
+            due = [n for n in hosts if n not in must and now - self._state[n].get("checked_at", float("-inf")) >= self._refresh_after]
         if must:
             self._run({n: hosts[n] for n in must})
-        if len(must) < len(hosts):
-            self._start_background(hosts)
+        if due:
+            self._start_background({n: hosts[n] for n in due})
         served = set(must)
         return {"hosts": [self._view(n, hosts[n], fresh=n in served) for n in hosts], "refreshing": self.refreshing}
 
@@ -77,6 +83,7 @@ class ContainerCache:
                 return  # an action changed this host while the read ran: its answer is out of date
             st["ok"] = bool(result.get("ok"))
             st["error"] = result.get("error")
+            st["checked_at"] = started
             st["must_wait"] = False
             if st["ok"]:
                 st["good"] = result

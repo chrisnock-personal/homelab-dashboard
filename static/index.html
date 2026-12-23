@@ -910,8 +910,11 @@ function keep(key, body, error, at) {
       containers: r.containers || [], at: r.read_at ? r.read_at * 1000 : null, stale: !r.fresh };
   }
   store.containersRefreshing = !!body.refreshing;
-  if (body.refreshing) setTimeout(() => refresh("containers"), 2000);
+  // One follow-up read at a time: a newer answer replaces the pending one, and none is queued once the server is done (#150).
+  clearTimeout(containersFollowUp);
+  containersFollowUp = body.refreshing ? setTimeout(() => { containersFollowUp = null; refresh("containers"); }, 2000) : null;
 }
+let containersFollowUp = null;
 function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for

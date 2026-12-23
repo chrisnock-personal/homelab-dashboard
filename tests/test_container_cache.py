@@ -64,7 +64,8 @@ def test_cached_list_is_served_at_once_with_its_age_while_a_refresh_runs():
 
 
 def test_a_refresh_that_is_already_running_is_not_started_again():
-    cache = make(lambda name, target: good(name, target))
+    clock = Clock(1000.0)
+    cache = make(lambda name, target: good(name, target), clock)
     cache.read(HOSTS, wait_all=True)
     release = threading.Event()
     calls = []
@@ -75,6 +76,7 @@ def test_a_refresh_that_is_already_running_is_not_started_again():
         return good(name, target)
 
     cache._query = blocked
+    clock.now = 1600.0
     cache.read(HOSTS)
     cache.read(HOSTS)
     release.set()
@@ -169,3 +171,40 @@ def test_the_podman_list_marks_containers_started_with_rm():
     rows = {r["name"]: r for r in parse_podman_output(out, "192.0.2.10", "deploy@192.0.2.10", CpuMeter())}
     assert rows["web"]["auto_remove"] is False
     assert rows["job"]["auto_remove"] is True
+
+
+def wait_idle(cache):
+    for _ in range(300):
+        if not cache.refreshing:
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError("the refresh did not finish")
+
+
+def test_a_list_read_recently_is_not_read_again_for_a_page_that_asks_soon_after():
+    clock = Clock(1000.0)
+    calls = []
+    cache = make(lambda name, target: (calls.append(name), good(name, target))[1], clock)
+    cache.read(HOSTS, wait_all=True)
+    assert len(calls) == 2
+    clock.now = 1005.0
+    data = cache.read(HOSTS)
+    wait_idle(cache)
+    assert data["refreshing"] is False
+    assert len(calls) == 2, "a list read 5 s ago is served as it is, without a new host read"
+
+
+def test_the_follow_up_after_a_finished_refresh_says_not_refreshing_and_reads_no_host_again():
+    clock = Clock(1000.0)
+    calls = []
+    cache = make(lambda name, target: (calls.append(name), good(name, target))[1], clock)
+    cache.read(HOSTS, wait_all=True)  # 2 host reads
+    clock.now = 1600.0
+    cache.read(HOSTS)  # the list is 600 s old: one background refresh
+    wait_idle(cache)
+    assert len(calls) == 4, "the stale list was refreshed once, one read per host"
+    clock.now = 1602.0
+    follow = cache.read(HOSTS)  # the page's follow-up, 2 s later
+    wait_idle(cache)
+    assert follow["refreshing"] is False
+    assert len(calls) == 4, "the follow-up does not start another refresh or read the hosts again"
