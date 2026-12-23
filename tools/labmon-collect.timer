@@ -1,0 +1,11 @@
+# homelab-dashboard #113: the collector runs hourly.
+[Unit]
+Description=Hourly check of pending package updates for the homelab dashboard
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

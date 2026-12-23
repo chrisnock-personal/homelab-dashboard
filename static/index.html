@@ -122,6 +122,14 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .pihole-figs{display:flex;flex-direction:column;gap:3px}
 .pihole-card.old .pihole-figs{opacity:.75}
+.linux-figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+.linux-fig{display:flex;flex-direction:column;min-width:0}
+.linux-fig b{overflow-wrap:anywhere}
+.linux-na{color:var(--muted);font-size:12.5px}
+.linux-state{font-size:12.5px;font-weight:600;text-align:right;overflow-wrap:anywhere}
+.linux-state.up{color:var(--good)}
+.linux-state.warning{color:var(--warn)}
+.linux-state.unreachable{color:var(--muted)}
 .pihole-note{color:var(--text2)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
@@ -449,7 +457,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -529,6 +537,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Pi-hole</h2></div></div>
     <div id="pihole-notice"></div>
     <div id="pihole-body"></div>
+  </section>
+
+  <section class="block service-card" id="linux" hidden title="Read-only. Figures from each machine's report over SSH.">
+    <div class="head"><div class="head-l"><h2>Linux machines</h2></div></div>
+    <div id="linux-notice"></div>
+    <div id="linux-body"></div>
   </section>
 
   <section class="block service-card" id="nzbget" hidden title="Read-only. Download speed and queue right now.">
@@ -764,6 +778,7 @@ const SOURCES = {
   forecast: { url: "/api/disks/forecast", wait: 120000, draw: () => { renderDisks(); renderStorage(); } },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
   pihole: { url: "/api/pihole", draw: () => { renderPihole(); renderServicesEmpty(); paintServiceStates(); } },
+  linux: { url: "/api/linux-machines", draw: () => { renderLinux(); renderServicesEmpty(); paintServiceStates(); } },
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
@@ -788,10 +803,10 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "linux", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (PROTECTED_KEYS.has(key) && !session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108)
@@ -841,7 +856,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", nzbget: "nzbget", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1030,6 +1045,44 @@ function renderSpeed() {
     h("div", { class: "pihole-card" },
       h("div", { class: "pihole-figs" }, readings.map(r => h("div", {}, `${r.name} `, h("b", { class: r.responding === false ? "bad" : "" }, smValue(r))))))) : null);
   renderServicesEmpty();
+}
+/* Standalone Linux machines (#113). A value that is not available shows as such, never 0. */
+const LINUX_FIGURES = [
+  ["cpu_pct", "CPU", v => `${v}%`],
+  ["mem_pct", "Memory", v => `${v}%`],
+  ["disk_pct", "Disk (/)", v => `${v}%`],
+  ["temp_c", "Temperature", v => `${v} °C`],
+  ["uptime_s", "Uptime", linuxUptime],
+  ["failed", "Failed services", v => `${v}`],
+  ["updates", "Updates waiting", v => `${v}`],
+];
+function linuxUptime(s) {
+  const days = Math.floor(s / 86400), hours = Math.floor((s % 86400) / 3600);
+  return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((s % 3600) / 60)} min`;
+}
+function renderLinux() {
+  const entry = store.linux, rows = entry && entry.data ? entry.data.machines : [];
+  const show = rows.length > 0 || !!(entry && entry.error);
+  $("linux").hidden = $("jump-linux").hidden = !show;
+  if (!show) return;
+  clear($("linux-notice"), errorNotice(entry, "Linux machines"));
+  const cards = rows.map(m => {
+    const word = m.status === "up" ? "Up" : m.status === "warning" ? `Warning: ${m.reasons.join(", ")}` : "Unreachable";
+    const f = m.figures;
+    const figs = LINUX_FIGURES.map(([key, label, fmt]) => {
+      const v = f ? f[key] : null;
+      return h("div", { class: "linux-fig" }, h("span", { class: "sm" }, label),
+        v === null || v === undefined ? h("span", { class: "linux-na" }, "Not available") : h("b", {}, fmt(v)));
+    });
+    return h("div", { class: "pihole-card linux-card" + (m.stale ? " old" : "") },
+      h("div", { class: "pihole-head" }, h("b", {}, m.name), h("span", { class: `linux-state ${m.status}` }, word)),
+      f && f.os ? h("div", { class: "sm" }, f.os) : null,
+      !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
+      h("div", { class: "linux-figs" }, figs),
+      f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
+      m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
+  });
+  clear($("linux-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
 }
 function renderPihole() {
   const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];

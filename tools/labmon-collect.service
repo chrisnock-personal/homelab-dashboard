@@ -1,0 +1,15 @@
+# homelab-dashboard #113: pending package updates for lab-report. Runs as labmon; reads only.
+[Unit]
+Description=Pending package updates for the homelab dashboard
+
+[Service]
+Type=oneshot
+User=labmon
+Group=labmon
+StateDirectory=labmon
+ExecStart=/usr/local/bin/labmon-collect
+TimeoutStartSec=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/labmon
+PrivateTmp=yes

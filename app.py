@@ -60,6 +60,7 @@ import media
 import causes
 import cleanup
 import config_fields
+import linux_machines
 import config_store
 import diskforecast
 import history
@@ -892,7 +893,7 @@ def create_app(
     # for every route listed; the page only shows the sign-in prompt. Writes that need an admin are checked
     # in their handlers (require_admin). Home, family, bookmarks, smart home and Services stay open.
     PROTECTED_PATHS = re.compile(
-        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test)(/|$)"
+        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test|linux-machines)(/|$)"
     )
 
     # The read-only token opens exactly one read: GET /api/vms. A token shorter than 24 characters is refused at start.
@@ -1541,6 +1542,20 @@ def create_app(
         if not reader.hosts:
             return {"hosts": []}
         return {"hosts": await reader.read_all()}
+
+    def linux_now() -> linux_machines.LinuxMachineReader:
+        env = card_env()
+        machines, _ = linux_machines.parse_machines(env.get("LINUX_MACHINES", ""))
+        return reader_for("linux-machines", tuple(machines),
+                          lambda: linux_machines.LinuxMachineReader(machines, run_ssh))
+
+    @app.get("/api/linux-machines")
+    async def get_linux_machines():
+        """Read-only. Standalone Linux machines over SSH (forced lab-report command): status, figures, age. Not available is null."""
+        reader = linux_now()
+        if not reader.machines:
+            return {"machines": []}
+        return {"machines": await run_in_threadpool(reader.read_all)}
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()
