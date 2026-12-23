@@ -6,6 +6,8 @@ After=network.target
 Type=simple
 WorkingDirectory=/opt/homelab-dashboard
 EnvironmentFile=/opt/homelab-dashboard/.env
+# To encrypt saved tokens, make a key (see the README) and remove the # below.
+#LoadCredential=secrets.key:/etc/homelab-dashboard/secrets.key
 # No sign-in, so listen on this machine only and put a reverse proxy in front (see the README).
 ExecStart=/opt/homelab-dashboard/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
 Restart=always

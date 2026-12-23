@@ -68,9 +68,15 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
+        "/api/config/status": {"ok": True, "error": ""},
+        "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
+        "/api/pihole": {"hosts": []},  # the four cards, not set up
+        "/api/nzbget": {"configured": False, "row": None},
+        "/api/arr": {"configured": False, "rows": []},
+        "/api/plex": {"configured": False, "row": None},
         "/api/session": {"setup_needed": False, "person": None},
         "/api/people/public": {"items": [{"id": "p1", "name": "Sam", "colour": "#cc6633"}, {"id": "p2", "name": "Mia", "colour": "#3366cc"}]},
     }
@@ -176,7 +182,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Infrastructure tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -450,6 +456,7 @@ def compact_checks(browser, url):
     page.get_by_role("link", name="Manage groups").click()
     page.wait_for_selector("#settings-view *")
     switch = page.get_by_role("switch", name=f"Show {hidden_name} on Bookmarks")
+    switch.wait_for()
     check("hidden group: Settings shows the Shown switch off", switch.count() == 1 and switch.is_checked() is False)
     check("hidden group: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
@@ -506,6 +513,78 @@ def signed_in_page(site, browser, *args, **kw):
     ctx, page, errors = new_page(browser, *args, **kw)
     ctx.add_cookies([{"name": "homelab_session", "value": site.token, "url": site.url}])
     return ctx, page, errors
+
+
+def backups_checks(browser, url):
+    """The Backups tab: results, filters and what it says when there is no list. Sample data only."""
+    def job(name, kind, state, words, source=None, **more):
+        return {"name": name, "kind": kind, "source": source, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
+    listed = [job("Health checks", "automation", "not_checked", "Not checked", items=[{"name": "Image clean-up", "schedule": "Sunday 04:00", "note": ""}]),
+              job("Proxy config backup", "backup", "not_checked", "Not checked"),
+              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00",
+                  retention="Keep 1 weekly", next_run=1798333200, last_run={"age": 90000, "words": "failed"})]
+    for name, width, height, theme in (("backups", 1280, 900, "dark"), ("backups-light", 1280, 900, "light"), ("backups-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+        page.goto(url + "#backups")
+        page.wait_for_selector(".job")
+        first = page.locator(".job").first.inner_text()
+        check(f"{name}: the failed job comes first, with schedule, retention, last and next run",
+              all(t in first for t in ("VM backups", "Failed: 1 of 6 VMs", "sun 01:00", "Keep 1 weekly", "25 h ago, failed")) and "Not read" not in first)
+        check(f"{name}: a job without a source says Not checked, never OK", "Not checked" in page.locator(".job", has_text="Proxy config").inner_text()
+              and page.locator(".job.ok").count() == 0)
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        page.get_by_role("button", name="Automations (1)").click()
+        check(f"{name}: a filter chip shows only its jobs", page.locator(".job").count() == 1 and "Image clean-up" in page.text_content(".job"))
+        page.get_by_role("button", name="Missed (0)").click()
+        check(f"{name}: Missed says it is not detected", "not detected" in page.inner_text("#backups-view .empty"))
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#backups")
+    page.wait_for_selector("#backups-view .blank")
+    check("backups: with no list the tab says how to add one", "backup_jobs.example.json" in page.inner_text("#backups-view"))
+    ctx.close()
+
+
+def services_checks(browser, url):
+    """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#services")
+    page.wait_for_selector("#services-empty h2")
+    check("services: with nothing set up the tab says so and points to Settings",
+          "No services are set up" in page.inner_text("#services-empty") and page.locator("#services-empty a", has_text="Settings").is_visible())
+    check("services: the tab is marked and no card shows", page.get_attribute("#tab-services", "aria-current") == "page"
+          and not any(page.is_visible(f"#{c}") for c in ("pihole", "nzbget", "arr", "plex")))
+    ctx.close()
+    row = {"error": None, "stale": False, "at": 1797984000, "streams": 1, "viewers": 1, "paused": 0, "libraries": [{"name": "Films", "items": 3}]}
+    for name, width, height in (("services", 1280, 900), ("services-phone", 390, 844)):
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/plex": {"configured": True, "row": row}})
+        page.goto(url + "#plex")
+        page.wait_for_selector("#plex:visible")
+        check(f"{name}: an old card link opens the Services tab", page.is_visible("#services-view") and not page.is_visible("#top")
+              and page.get_attribute("#tab-services", "aria-current") == "page")
+        check(f"{name}: only the set up card shows, with its jump link and Refresh", page.is_visible("#jump-plex") and not page.is_visible("#jump-nzbget")
+              and not page.is_visible("#nzbget") and not page.is_visible("#services-empty") and page.get_by_role("button", name="Refresh Plex").is_visible())
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        page.click("#tab-metrics")
+        page.wait_for_selector("#vms-body .card")
+        check(f"{name}: Infrastructure has no service cards", page.is_visible("#vms") and not page.is_visible("#plex"))
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def settings_page(page, name):
+    """Show one group of the Settings tab."""
+    page.click(f'#settings-view [data-page="{name}"]')
 
 
 def settings_checks(browser, web_url):
@@ -633,6 +712,7 @@ def settings_checks(browser, web_url):
     page.locator("#settings-view").get_by_text("Background services").wait_for()
     other = ctx.new_page()
     other.goto(site.url + "#settings")
+    settings_page(other, "bookmarks")
     other.get_by_role("button", name="Rename group Media").click()
     other.locator("#form-dialog").get_by_label("Name", exact=True).fill("Media room")
     other.locator("#form-dialog").get_by_role("button", name="Save").click()
@@ -685,6 +765,7 @@ def settings_checks(browser, web_url):
     # S7. A damaged file: Metrics still opens, nothing is overwritten, the previous version can be used
     site.file.write_text('{"groups": [', encoding="utf-8")
     page.reload()
+    settings_page(page, "bookmarks")
     page.wait_for_selector("text=The saved bookmarks are damaged")
     check("Settings: a damaged file blocks changes", page.get_by_role("button", name="Add bookmark").count() == 0 and site.file.read_text() == '{"groups": [')
     page.get_by_role("button", name="Use the previous version").click()
@@ -702,6 +783,21 @@ def settings_checks(browser, web_url):
             name = f"settings{size}-{theme}"
             ctx, page, errors = signed_in_page(site, browser, width, height, theme=theme)
             page.goto(site.url + "#settings")
+            page.wait_for_selector("#settings-view .service")
+            for group, extra in (("services", "-services"), ("thresholds", "-thresholds")):
+                settings_page(page, group)
+                check(f"{name}: {group} has no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+                check(f"{name}: only {group} is shown", page.locator("#settings-view [data-settings-page]:visible").count() == 1)
+                page.screenshot(path=str(SHOTS / f"settings{extra}{size}-{theme}.png"), full_page=True)
+            settings_page(page, "services")
+            address = page.get_by_label("Sonarr address")
+            address.fill("http://192.0.2.20:8989")
+            settings_page(page, "thresholds")
+            settings_page(page, "services")
+            check(f"{name}: a typed address survives a change of group", address.input_value() == "http://192.0.2.20:8989")
+            check(f"{name}: no reset button for a value that was not set here", page.get_by_role("button", name=re.compile("^Reset ")).count() == 0)
+            address.fill("")
+            settings_page(page, "bookmarks")
             page.wait_for_selector(".srow")
             check(f"{name}: every link, service and machine has a row", page.locator(".srow:not(.person-row)").count() == 11 + 2 + 3)
             check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
@@ -730,7 +826,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -741,7 +837,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Smart home", "Family", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -1153,7 +1249,8 @@ def select_checks(browser):
         ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme=theme)
         page.emulate_media(color_scheme=device)
         page.goto(site.url + "#settings")
-        page.wait_for_selector("#settings-view select")
+        settings_page(page, "proxmox")
+        page.wait_for_selector("#settings-view select:visible")
         worst = page.evaluate(r"""() => {
           const light = (c) => { const [r, g, b] = c.match(/[\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
           return Math.min(...[...document.querySelectorAll("#settings-view select, #settings-view option")].map(e => { const s = getComputedStyle(e), p = getComputedStyle(e.closest("select"));
@@ -1715,8 +1812,12 @@ def tokens_checks(browser, url):
 
     page.route("**/api/config/secrets/**", handle)
     page.goto(url + "#settings")
+    settings_page(page, "proxmox")
     field = page.get_by_label("New Proxmox token secret")
-    field.wait_for()
+    replace = page.get_by_role("button", name="Replace Proxmox token secret")
+    replace.wait_for()
+    check("tokens: a saved token shows as set, with no field until asked", field.count() == 0)
+    replace.click()
     check("tokens: the field is a password box and starts empty", field.get_attribute("type") == "password" and field.input_value() == "")
     check("tokens: the status says who set it, not the value", "changed by Owner" in page.locator(".cfg-row", has_text="Proxmox token secret").inner_text()
           and token not in page.content())
@@ -1728,10 +1829,31 @@ def tokens_checks(browser, url):
     page.get_by_role("button", name="Save Proxmox token secret").click()
     page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('not shown again')")
     check("tokens: after a save the field is empty and the value is not on the page",
-          field.input_value() == "" and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
-    page.get_by_role("button", name="Remove saved Proxmox token secret").click()
+          field.count() == 0 and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
+    page.get_by_role("button", name="Clear saved Proxmox token secret").click()
+    check("tokens: clearing asks first", page.is_visible("#confirm-modal") and not any(m == "DELETE" for m, p, b in sent))
+    page.click("#confirm-ok")
     page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('removed')")
     check("tokens: remove sends a delete", any(m == "DELETE" for m, p, b in sent))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Owner", "role": "admin"}},
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": items},
+        "/api/people": {"items": []},
+    })
+    page.goto(url + "#settings")
+    settings_page(page, "proxmox")
+    page.get_by_role("button", name="Replace Proxmox token secret").click()
+    page.get_by_label("New Proxmox token secret").fill(token)
+    page.click("#person-button")
+    page.wait_for_selector("#signin-dialog[open]")
+    page.keyboard.press("Escape")
+    settings_page(page, "proxmox")
+    page.get_by_role("button", name="Replace Proxmox token secret").wait_for()
+    check("tokens: a typed, unsaved secret is forgotten on sign-out", page.get_by_label("New Proxmox token secret").count() == 0)
     ctx.close()
 
 
@@ -1779,6 +1901,8 @@ def main():
             "smarthome": lambda: smarthome_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
+            "backups": lambda: backups_checks(browser, url),
+            "services": lambda: services_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
