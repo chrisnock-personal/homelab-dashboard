@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {"name": "VM backups", "kind": "backup", "source": "proxmox-vm-backups", "what": "Backs up the virtual machines.",
+     "runs_on": "Proxmox node", "schedule": "Not read", "destination": "Backup storage on the NAS"},
+    {"name": "Proxy config backup", "kind": "backup", "what": "Copies the proxy settings to the NAS.",
+     "runs_on": "services host", "schedule": "Daily 03:50", "destination": "NAS backup share"},
+    {"name": "Health checks and clean-up", "kind": "automation", "what": "Timers that check and tidy the hosts.",
+     "runs_on": "services host",
+     "items": [
+       {"name": "Health check", "schedule": "Daily 04:10"},
+       {"name": "Image clean-up", "schedule": "Sunday 04:00"}
+     ]}
+  ]
+}

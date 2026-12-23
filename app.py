@@ -61,6 +61,7 @@ import config_fields
 import config_store
 import history
 import secrets_store
+import jobs
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -91,6 +92,7 @@ CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
+BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -679,6 +681,7 @@ def create_app(
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
+    jobs_file: Path = BACKUP_JOBS_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -1507,6 +1510,25 @@ def create_app(
             now = time.monotonic()
             backup_cache.update(items=items, at=now, until=now + keep)
             return {"items": items}
+
+    @app.get("/api/jobs")
+    def list_jobs() -> dict[str, Any]:
+        """Read-only. The backup jobs and automations in backup_jobs.json, with the results that can be read."""
+        try:
+            listed = jobs.load_jobs(jobs_file)
+        except jobs.JobsError as exc:
+            return {"configured": True, "error": str(exc), "jobs": []}
+        if listed is None:
+            return {"configured": False, "error": None, "jobs": []}
+        vm_rows = None
+        if any(job["source"] == jobs.PROXMOX for job in listed):
+            try:
+                vm_rows = list_backups()["items"]
+            except HTTPException:
+                pass  # shown as old data
+        unread = {"state": "not_checked", "words": "Not checked", "age": None}
+        return {"configured": True, "error": None, "jobs": [
+            {**job, **(jobs.proxmox_status(vm_rows) if job["source"] == jobs.PROXMOX else unread)} for job in listed]}
 
     @app.get("/api/history/host")
     def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range")):

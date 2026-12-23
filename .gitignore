@@ -9,6 +9,7 @@ bookmarks.damaged.json
 /icons/
 .bookmarks*.json.*
 smarthome.json
+backup_jobs.json
 people.json
 people.json.bak
 people.json.tmp
