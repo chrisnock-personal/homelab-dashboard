@@ -27,6 +27,10 @@ The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infr
 
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
 
+## Search
+
+**Ctrl K** (Cmd K on a Mac), or the **Search** button in the header, searches VMs, containers, disks, storage, bookmarks and, when that tab is on, smart home devices. It matches names, hosts, VM numbers, images, ports, disk models and addresses, using only what the page has already loaded. Arrow keys and Enter choose a result: the page jumps to it, opens a hidden section and marks it for a moment; a bookmark opens its link. Searching never switches anything.
+
 ## Backups and automations
 
 The Backups tab lists what you write in `backup_jobs.json` on the server (copy `backup_jobs.example.json`; the file is not committed). Each job has a `name`, a `kind` (`backup` or `automation`), and optionally `what`, `runs_on`, `schedule`, `destination`, `note` and `items` (grouped automations, each with `name`, `schedule` and `note`). Use host and share names: IP addresses are refused.

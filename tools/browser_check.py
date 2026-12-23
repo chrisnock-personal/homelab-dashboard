@@ -515,6 +515,56 @@ def signed_in_page(site, browser, *args, **kw):
     return ctx, page, errors
 
 
+def search_checks(browser, url):
+    """The one search box (Ctrl K): grouped results, jumping, a hidden section, no match, names with HTML. Sample data only."""
+    twin = {"id": "a1", "name": "app_twin <img src=x onerror=alert(1)>", "image": "localhost/app_twin", "status": "running", "ports": [], "cpu": 0, "mem_pct": 1, "mem_usage": "1MB / 8GB"}
+    hosts = {"hosts": [{"host": name, "host_ip": ip, "ok": True, "error": None, "containers": [{**twin, "host": name, "host_ip": ip}]}
+                       for name, ip in (("container-host-a", "192.0.2.10"), ("container-host-b", "192.0.2.11"))]}
+    for name, width, height in (("search", 1280, 900), ("search-phone", 390, 844)):
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/containers": hosts})
+        posts = []
+        page.on("request", lambda request: posts.append(request.url) if request.method != "GET" else None)
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#vms-body .card")
+        page.wait_for_selector("#ct-body tbody tr")
+        page.locator("#containers .collapse-btn").click()
+        asked = []
+        page.on("request", lambda request: asked.append(request.url) if "/api/" in request.url else None)
+        if width > 500:
+            page.keyboard.press("Control+k")
+        else:
+            page.click("#search-btn")
+        page.wait_for_selector("#search-dialog[open]")
+        box = page.locator("#search-all")
+        box.fill("zzz-nothing")
+        check(f"{name}: no match is said", "No matches" in page.inner_text("#search-note") and page.locator(".search-hit").count() == 0)
+        box.fill("app_twin")
+        rows = page.locator(".search-hit")
+        check(f"{name}: the same name on two hosts gives two results, HTML shown as text", rows.count() == 2 and "<img" in rows.first.inner_text()
+              and "container-host-b" in rows.nth(1).inner_text() and page.locator("#search-dialog img").count() == 0)
+        check(f"{name}: no horizontal overflow", overflow_of(page) <= 0 and page.evaluate("(d => d.scrollWidth <= d.clientWidth)(document.getElementById('search-dialog'))"))
+        page.screenshot(path=str(SHOTS / f"{name}.png"))
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        found = page.locator("#ct-body tr.found")
+        check(f"{name}: Enter opens the hidden section and marks the chosen one", not page.is_visible("#search-dialog") and found.count() == 1
+              and found.is_visible() and "container-host-b" in found.inner_text())
+        page.click("#search-btn")
+        box.fill("vm_example_a")
+        check(f"{name}: results are grouped", page.locator(".search-group").all_text_contents()[0] == "VMs")
+        page.keyboard.press("Escape")
+        check(f"{name}: Esc closes the search", not page.is_visible("#search-dialog"))
+        page.click("#tab-bookmarks")
+        page.click("#search-btn")
+        box.fill("vm_example_a")
+        rows.first.click()
+        check(f"{name}: a VM result jumps to its tab and card", page.is_visible("#vms") and "vm_example_a" in page.inner_text("#vms-body .card.found"))
+        check(f"{name}: searching changes nothing on a host", not posts, "; ".join(posts)[:200])
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def backups_checks(browser, url):
     """The Backups tab: results, filters and what it says when there is no list. Sample data only."""
     def job(name, kind, state, words, source=None, **more):
@@ -1925,7 +1975,8 @@ def main():
             "smarthome": lambda: smarthome_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
-            "backups": lambda: backups_checks(browser, url),
+            "search": lambda: search_checks(browser, url),
+            "jobs": lambda: backups_checks(browser, url),
             "services": lambda: services_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
