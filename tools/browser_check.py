@@ -880,6 +880,62 @@ def folded_card_checks(browser, url):
     ctx.close()
 
 
+def folded_state_checks(browser, url):
+    """Folded cards (#146): every state names itself. Empty and load-error states never say All good, one item reads
+    'needs attention', the Show control names what it opens even without a count, and the layout follows the approved design."""
+    def ct(name, status):
+        return {"id": name, "name": name, "image": "registry.example.test/" + name, "status": status, "ports": [], "cpu": 1, "mem_pct": 0, "mem_usage": "300MB / 8GB"}
+    def host(name, ip, rows):
+        return {"host": name, "host_ip": ip, "ok": True, "error": None, "containers": [{**r, "host": name, "host_ip": ip} for r in rows]}
+    cases = [
+        ("storage", {"/api/storage": {"items": []}}, "Nothing visible", "Show details ›", "storage with no pools"),
+        ("storage", {"/api/storage": (500, "Proxmox returned HTTP 500")}, "Could not be read", "Show details ›", "storage load error"),
+        ("vms", {"/api/vms": []}, "Nothing visible", "Show details ›", "VMs with none on the node"),
+        ("vms", {"/api/vms": (500, "Proxmox returned HTTP 500")}, "Could not be read", "Show details ›", "VMs load error"),
+        ("containers", {"/api/containers": {"hosts": []}}, "No hosts", "Show details ›", "containers with no hosts"),
+        ("containers", {"/api/containers": {"hosts": [host("container-host-a", "192.0.2.10", [])]}}, "Nothing visible", "Show details ›", "containers on a host with none"),
+        ("containers", {"/api/containers": {"hosts": [host("container-host-a", "192.0.2.10", [ct("db", "exited")])]}}, "1 needs attention", "Show 1 container ›", "one container needs attention"),
+        ("containers", {"/api/containers": (500, "Docker hosts timed out")}, "Could not be read", "Show details ›", "containers load error"),
+    ]
+    for sid, overrides, pill_text, show_text, label in cases:
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page, overrides=overrides)
+        page.goto(url + "#infrastructure")
+        page.wait_for_function(f"(() => {{ const p = document.querySelector('#{sid} .fold-pill'); return !!p && !p.hidden && p.textContent.length > 0; }})()")
+        pill = page.locator(f"#{sid} .fold-pill").inner_text()
+        check(f"{label}: the card says {pill_text}", pill == pill_text, pill)
+        if "collapsed" not in (page.locator(f"#{sid}").get_attribute("class") or ""):
+            page.locator(f"#{sid} .collapse-btn").click()  # fold it too, so the folded card is checked as well
+            page.wait_for_function(f"document.querySelector('#{sid}').classList.contains('collapsed')")
+        pill = page.locator(f"#{sid} .fold-pill").inner_text()
+        btn = page.locator(f"#{sid} .collapse-btn").inner_text()
+        check(f"{label}: folded, the card keeps its pill and says what Show opens", pill == pill_text and btn == show_text, f"{pill} / {btn}")
+        ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#storage .collapse-btn') && document.querySelector('#storage .collapse-btn').textContent.includes('Show')")
+    title = page.locator("#storage h2").bounding_box()
+    summary = page.locator("#storage-sub").bounding_box()
+    btn = page.locator("#storage .collapse-btn").bounding_box()
+    check("folded layout (desktop): the summary sits under the title, left aligned", abs(summary["x"] - title["x"]) < 2 and summary["y"] >= title["y"] + title["height"] - 2, f"title {title}, summary {summary}")
+    check("folded layout (desktop): the Show button is on the right, level with the title", btn["x"] >= summary["x"] + summary["width"] - 1 and btn["y"] < summary["y"], f"button {btn}")
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#storage .collapse-btn') && document.querySelector('#storage .collapse-btn').textContent.includes('Show')")
+    title = page.locator("#storage h2").bounding_box()
+    summary = page.locator("#storage-sub").bounding_box()
+    btn = page.locator("#storage .collapse-btn").bounding_box()
+    check("folded layout (phone): the Show button sits under the title", btn["y"] >= title["y"] + title["height"] - 2 and btn["y"] < summary["y"], f"title {title}, button {btn}")
+    check("folded layout (phone): the summary comes after the button", summary["y"] >= btn["y"] + btn["height"] - 2, f"summary {summary}, button {btn}")
+    check("folded layout (phone): no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def infra_layout_checks(browser, url):
     """Issues #124 and #125: Containers and Certificates fold with a summary, only problems are rows, Show all groups by host,
     sorting by header (desktop) or Sort by (phone), search opens the full list. Sample data only."""
@@ -2616,6 +2672,7 @@ def main():
             "container-width": lambda: container_width_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
+            "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
