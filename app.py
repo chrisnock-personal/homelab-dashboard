@@ -55,6 +55,7 @@ import ntfy
 import nzbget
 import arr
 import plex
+import media
 import causes
 import cleanup
 import config_fields
@@ -693,6 +694,7 @@ def create_app(
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
     plex_transport: Optional[httpx.AsyncBaseTransport] = None,
+    media_transports: Optional[dict[str, httpx.AsyncBaseTransport]] = None,
 ) -> FastAPI:
     explicit = settings is not None
     base_env: dict[str, str] = {}  # the .env and process values, before the settings database overrides them
@@ -1537,6 +1539,23 @@ def create_app(
         if not reader.configured:
             return {"configured": False, "row": None}
         return {"configured": True, "row": await reader.read()}
+
+    def media_route(service: str) -> None:
+        kind, url_key, secret_key, user_key = media.SERVICES[service]
+
+        async def get_media():
+            """Read-only figures from one media service. Old figures are marked stale."""
+            env = card_env()
+            config = (env.get(url_key, ""), env.get(secret_key, ""), env.get(user_key, "") if user_key else "")
+            reader = reader_for(service, config, lambda: kind(*config, transport=(media_transports or {}).get(service)))
+            if not reader.configured:
+                return {"configured": False, "row": None}
+            return {"configured": True, "row": await reader.read()}
+
+        app.get(f"/api/{service}")(get_media)
+
+    for service in media.SERVICES:
+        media_route(service)
 
     @app.get("/api/certificates")
     async def list_certificates():
