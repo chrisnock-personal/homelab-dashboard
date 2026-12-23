@@ -307,7 +307,10 @@ def bookmarks_checks(browser, url):
     check("Enter opens the first match in a new tab", opened.value.evaluate("window.opener === null") and page.url == links_url)
     opened.value.close()
     page.keyboard.press("Tab")
-    check("Tab from the search box reaches Theme, then the first link", page.evaluate("document.activeElement.id") == "theme-btn")
+    # The "Use fallback addresses" switch sits between the search box and Theme (its order on screen), so Tab lands on it first.
+    check("Tab from the search box reaches the fallback switch", page.evaluate("document.activeElement.id") == "use-fallback")
+    page.keyboard.press("Tab")
+    check("Tab from the fallback switch reaches Theme, then the first link", page.evaluate("document.activeElement.id") == "theme-btn")
     page.keyboard.press("Tab")
     check("focused link has a visible ring", page.evaluate("document.activeElement.matches('a.tile') && getComputedStyle(document.activeElement).outlineStyle") == "solid")
     page.fill("#link-search", "192.0.2.30")
@@ -523,7 +526,9 @@ def compact_checks(browser, url):
     shown_total = sum(len(g["links"]) for g in hidden["groups"][1:])
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     settings_reply = {"revision": "hidden-test", "data": hidden, "view": hidden, "has_previous": False, "error": None}
-    install_routes(page, overrides={"/api/bookmarks": hidden, "/api/bookmarks/settings": settings_reply})
+    install_routes(page, overrides={"/api/bookmarks": hidden, "/api/bookmarks/settings": settings_reply,
+                                    "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+                                    "/api/config/secrets": {"store_ok": True, "error": "", "items": []}})
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("hidden group: its links are not shown", page.locator("a.tile").count() == shown_total and not any(tile(page, n).count() for n in hidden_links))
