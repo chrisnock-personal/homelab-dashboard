@@ -138,6 +138,13 @@ def new_page(browser, width, height, theme=None, touch=False):
     return ctx, page, errors
 
 
+def open_folded(page, sid):
+    """VMs, storage and clean-up start folded (#124): open one the way a person would, before reading or clicking in it."""
+    if "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or ""):
+        page.locator(f"#{sid}").locator(".collapse-btn").click()
+        page.evaluate("document.activeElement && document.activeElement.blur()")  # leave focus where it was
+
+
 def overflow_of(page):
     return page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
 
@@ -163,7 +170,8 @@ def bookmarks_checks(browser, url):
     ctx, page, errors = new_page(browser, 390, 844, theme="light")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
     page.screenshot(path=str(SHOTS / "phone-light.png"), full_page=True)
     ctx.close()
 
@@ -173,7 +181,7 @@ def bookmarks_checks(browser, url):
         ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
         install_routes(page)
         page.goto(url + tail)
-        page.wait_for_selector({"bookmarks": "a.tile", "metrics": "#vms-body .card", "settings": "#settings-view *"}[tab])
+        page.wait_for_selector({"bookmarks": "a.tile", "metrics": "#vms-body .card", "settings": "#settings-view *"}[tab], state="attached")
         check(f"/{tail} opens {tab}", page.get_attribute(f"#tab-{tab}", "aria-current") == "page"
               and page.locator("nav.tabs [aria-current]").count() == 1
               and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
@@ -190,7 +198,8 @@ def bookmarks_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 800, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#vms-body .card")
+    page.wait_for_selector("#vms-body .card", state="attached")
+    open_folded(page, "vms")
     check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Infrastructure tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
@@ -271,7 +280,8 @@ def bookmarks_checks(browser, url):
         page.wait_for_selector(f"#links-view >> text={text.split('.')[0]}")
         check(f"{label}: Bookmarks says so", text in page.inner_text("#links-view"))
         page.click("#tab-metrics")
-        page.wait_for_selector("#vms-body .card")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
         check(f"{label}: Metrics is not affected", page.locator("#vms-body .card").count() == 4 and "Updated" in page.inner_text("#status"))
         ctx.close()
 
@@ -526,6 +536,14 @@ def signed_in_page(site, browser, *args, **kw):
     return ctx, page, errors
 
 
+def wait_containers(page):
+    """Waits for the container rows. Running containers are a count until Show all (#124), so this opens the full list when there is one."""
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.trim() !== ''")
+    if page.locator("#ct-body button", has_text="Show all").count():
+        page.locator("#ct-body button", has_text="Show all").first.click()
+    page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+
+
 def search_checks(browser, url):
     """The one search box (Ctrl K): grouped results, jumping, a hidden section, no match, names with HTML. Sample data only."""
     twin = {"id": "a1", "name": "app_twin <img src=x onerror=alert(1)>", "image": "localhost/app_twin", "status": "running", "ports": [], "cpu": 0, "mem_pct": 1, "mem_usage": "1MB / 8GB"}
@@ -537,9 +555,11 @@ def search_checks(browser, url):
         posts = []
         page.on("request", lambda request: posts.append(request.url) if request.method != "GET" else None)
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#vms-body .card")
-        page.wait_for_selector("#ct-body tbody tr")
-        page.locator("#containers .collapse-btn").click()
+        page.wait_for_selector("#vms-body .card", state="attached")  # VMs are folded by default now
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+        # running containers are not rows by default, so this section starts folded; fold it if it opened
+        if "collapsed" not in (page.locator("#containers").get_attribute("class") or ""):
+            page.locator("#containers .collapse-btn").click()
         asked = []
         page.on("request", lambda request: asked.append(request.url) if "/api/" in request.url else None)
         if width > 500:
@@ -758,19 +778,184 @@ def container_width_checks(browser, url):
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
         install_routes(page, overrides={"/api/containers": hosts})
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#ct-body tbody tr")
+        wait_containers(page)
         page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
         wrap = page.locator("#ct-body .table-wrap").bounding_box()
-        buttons = page.locator("#ct-body tbody tr").first.locator("td.actions-cell button")
+        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")
         boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
         inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
         check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
         check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        name_box = page.locator("#ct-body tbody tr").first.locator("td.name-cell").bounding_box()
+        name_box = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.name-cell").bounding_box()
         check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
         check(f"containers {width}px: no console errors", not errors, "; ".join(errors[:2]))
         ctx.close()
 
+
+def infra_layout_checks(browser, url):
+    """Issues #124 and #125: Containers and Certificates fold with a summary, only problems are rows, Show all groups by host,
+    sorting by header (desktop) or Sort by (phone), search opens the full list. Sample data only."""
+    def ct(name, status, cpu=None, mem=""):
+        return {"id": name, "name": name, "image": "registry.example.test/" + name, "status": status, "ports": [], "cpu": cpu, "mem_pct": 0, "mem_usage": mem}
+    def host(name, ip, rows):
+        return {"host": name, "host_ip": ip, "ok": True, "error": None, "containers": [{**r, "host": name, "host_ip": ip} for r in rows]}
+    problems = {"hosts": [
+        host("container-host-a", "192.0.2.10", [ct("web", "running", 5, "300MB / 8GB"), ct("db", "exited"), ct("cache", "restarting", 2, "1GB / 8GB")]),
+        host("container-host-b", "192.0.2.11", [ct("api", "running", 40, "2GB / 8GB"), ct("ai", "paused", 0, "100MB / 8GB")])]}
+    healthy = {"hosts": [host("container-host-a", "192.0.2.10", [ct("web", "running", 5, "300MB / 8GB")])]}
+    names = lambda page: page.locator("#ct-body tbody tr td.name-cell b").all_inner_texts()
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": problems})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+        check(f"infra {label}: summary counts running, restarting and need attention", page.locator("#ct-sub").inner_text() == "2 running · 1 restarting · 2 need attention", page.locator("#ct-sub").inner_text())
+        check(f"infra {label}: a section with a problem opens by itself", "collapsed" not in (page.locator("#containers").get_attribute("class") or ""))
+        check(f"infra {label}: only the problems are rows by default, by name", names(page) == ["ai", "cache", "db"], str(names(page)))
+        page.get_by_role("button", name="Show all 5").click()
+        check(f"infra {label}: Show all lists every container", len(names(page)) == 5, str(names(page)))
+        check(f"infra {label}: the full list is grouped by host", page.locator("#ct-body tbody tr.group-row").count() == 2)
+        page.get_by_role("button", name="Show only the ones needing attention").click()
+        check(f"infra {label}: back to the problems only", names(page) == ["ai", "cache", "db"])
+        if width == 1280:
+            head = lambda t: page.locator("#ct-body thead th button", has_text=t)
+            head("Name").click()  # Name is the default column, so the first click reverses it
+            check("containers: Name reverses to Z to A, aria-sort set", names(page) == ["db", "cache", "ai"] and page.locator("#ct-body thead th").first.get_attribute("aria-sort") == "descending", str(names(page)))
+            head("Name").click()
+            check("containers: Name back to A to Z", names(page) == ["ai", "cache", "db"] and page.locator("#ct-body thead th").first.get_attribute("aria-sort") == "ascending")
+            head("State").click()
+            check("containers: State puts problems first on the first click", names(page) == ["db", "ai", "cache"], str(names(page)))
+            head("State").click()
+            check("containers: State reverses to running first", names(page) == ["cache", "ai", "db"], str(names(page)))
+            head("CPU").click()
+            check("containers: CPU highest first, rows without a reading last", names(page) == ["cache", "ai", "db"], str(names(page)))
+            head("CPU").click()
+            check("containers: CPU lowest first, rows without a reading still last", names(page) == ["ai", "cache", "db"], str(names(page)))
+            head("Memory").click()
+            check("containers: Memory most used first (1 GB above 100 MB)", names(page) == ["cache", "ai", "db"], str(names(page)))
+            head("Memory").click()
+            check("containers: Memory least used first, rows without a reading last", names(page) == ["ai", "cache", "db"], str(names(page)))
+            head("Runs on").click()
+            check("containers: Runs on sorts A to Z by host, then by name", names(page) == ["cache", "db", "ai"], str(names(page)))
+            head("Runs on").click()
+            check("containers: Runs on reverses to Z to A by host", names(page) == ["ai", "cache", "db"], str(names(page)))
+            # the choice is kept in this browser
+            page.reload()
+            page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+            check("containers: the sort choice is remembered after a reload", names(page) == ["ai", "cache", "db"], str(names(page)))
+        else:
+            picker = page.locator("#ct-body .sort-pick select")
+            picker.select_option("name:desc")
+            check("containers phone: Sort by name Z to A", names(page) == ["db", "cache", "ai"], str(names(page)))
+            picker.select_option("state:asc")
+            check("containers phone: Sort by state, problems first", names(page) == ["db", "ai", "cache"], str(names(page)))
+            picker.select_option("mem:asc")
+            check("containers phone: Sort by memory, least used first, no reading last", names(page) == ["ai", "cache", "db"], str(names(page)))
+        check(f"infra {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"infra {label}: no console errors except the unset Proxmox reads", not [e for e in errors if "503 (Service Unavailable)" not in e], "; ".join(errors[:2]))
+        ctx.close()
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": healthy})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#ct-sub")
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+        check(f"infra {label}: all running means the section stays folded with its summary", "collapsed" in (page.locator("#containers").get_attribute("class") or "") and page.locator("#ct-sub").is_visible())
+        check(f"infra {label}: a folded section says nothing needs attention", page.locator("#ct-sub").inner_text() == "1 running · 0 restarting · nothing needs attention", page.locator("#ct-sub").inner_text())
+        page.locator("#containers .collapse-btn").click()
+        check(f"infra {label}: opening the folded section shows the running count and Show all", page.get_by_role("button", name="Show all 1").is_visible())
+        page.fill("#filter", "web")
+        page.wait_for_function("document.querySelectorAll('#ct-body tbody tr td.name-cell b').length === 1")
+        check(f"infra {label}: search shows the matching running container", names(page) == ["web"], str(names(page)))
+        page.fill("#filter", "")
+        ctx.close()
+    # Search opens a folded section and shows the container it found (#124)
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": healthy})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+    check("infra search: the running-only section starts folded", "collapsed" in (page.locator("#containers").get_attribute("class") or ""))
+    page.click("#search-btn")
+    page.fill("#search-all", "web")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    check("infra search: choosing a running container opens its folded section", "collapsed" not in (page.locator("#containers").get_attribute("class") or ""))
+    check("infra search: the found container is shown and marked", page.locator('#ct-body tr.found, #ct-body tr[data-find]').first.is_visible())
+    ctx.close()
+    # Every section says what it holds, folded or not (#124 review): VMs & LXCs, storage and clean-up
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/cleanup": cleanup_sample()})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#vm-sub').textContent.trim() !== ''")
+    page.wait_for_function("!document.querySelector('#storage-sub').textContent.includes('How full')")
+    vm_sub = page.locator("#vm-sub").inner_text()
+    check("summary: VMs & LXCs counts running and stopped", re.fullmatch(r"\d+ running · \d+ stopped", vm_sub) is not None, vm_sub)
+    storage_sub = page.locator("#storage-sub").inner_text()
+    check("summary: storage says how many pools and how many are nearly full", re.fullmatch(r"\d+ pools? · (all below 85%|\d+ at 85% or more)", storage_sub) is not None, storage_sub)
+    folded = lambda sid: "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or "")
+    check("folded: VMs & LXCs starts folded with its summary showing", folded("vms") and page.locator("#vm-sub").is_visible())
+    check("folded: storage starts folded when no pool is nearly full", folded("storage") and page.locator("#storage-sub").is_visible())
+    check("folded: clean-up starts folded before it is read", folded("cleanup") and page.locator("#cu-sub").is_visible())
+    page.locator("#cleanup .collapse-btn").click()
+    page.click("#cu-check")
+    page.wait_for_function("document.querySelector('#cu-sub').textContent.includes('Old means')")
+    cu_sub = page.locator("#cu-sub").inner_text()
+    check("summary: clean-up says how many candidates were read", re.fullmatch(r"\d+ candidates? · Read .+\. Old means .+", cu_sub) is not None, cu_sub)
+    ctx.close()
+    # Search/jump opens a folded section without saving it as the user's choice, and keeps it open while the result is highlighted or filtered (#130)
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": healthy})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+    chosen = lambda: page.evaluate("JSON.parse(localStorage.getItem('homelab_sections_chosen_v1') || '[]')")
+    is_open = lambda: "collapsed" not in (page.locator("#containers").get_attribute("class") or "")
+    before = chosen()
+    page.click("#search-btn")
+    page.fill("#search-all", "web")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(400)
+    check("search jump: opens the folded section", is_open())
+    check("search jump: does not save the section as the user's choice", chosen() == before and "containers" not in chosen(), str(chosen()))
+    page.evaluate("refreshAll()")
+    page.wait_for_timeout(500)
+    check("search jump: a refresh does not re-fold it while the result is highlighted", is_open())
+    page.wait_for_timeout(2600)
+    page.fill("#filter", "web")
+    page.evaluate("refreshAll()")
+    page.wait_for_timeout(500)
+    check("search jump: a refresh does not re-fold it while the filter is typed", is_open())
+    check("search jump: still not saved as the user's choice after refresh", chosen() == before, str(chosen()))
+    check("search jump: no page errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+    # Certificates (#125): the sample has one page expiring in 21 days, so the section opens by itself
+    cert_names = [c["names"][0] for c in S.CERTIFICATES["items"]]
+    by_end = [c["names"][0] for c in sorted(S.CERTIFICATES["items"], key=lambda c: c["not_after"])]
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#certs-body tbody tr")
+        cert_rows = lambda: [r.inner_text().split("\n")[0] for r in page.locator("#certs-body tbody tr").all()]
+        check(f"certs {label}: a list with a problem opens by itself, with a summary", "collapsed" not in (page.locator("#certificates").get_attribute("class") or "") and "need" in page.locator("#certs-sub").inner_text(), page.locator("#certs-sub").inner_text())
+        order = lambda: [next(n for n in cert_names if n in t) for t in cert_rows()]
+        if width == 1280:
+            head = lambda t: page.locator("#certs-body thead th button", has_text=t)
+            check("certs: the default order is the order the list arrives in", order() == cert_names, str(order()))
+            head("Page").click()
+            check("certs: Page sorts A to Z on the first click", order() == sorted(cert_names, key=str.lower), str(order()))
+            head("Page").click()
+            check("certs: Page reverses to Z to A", order() == sorted(cert_names, key=str.lower)[::-1], str(order()))
+            head("Ends").click()
+            check("certs: Ends puts the soonest expiry first on the first click", order() == by_end, str(order()))
+            head("Ends").click()
+            check("certs: Ends reverses to latest first", order() == by_end[::-1], str(order()))
+            head("Time left").click()
+            check("certs: Time left sorts soonest first, like Ends", order() == by_end, str(order()))
+        else:
+            page.locator("#certs-body .sort-pick select").select_option("ends:asc")
+            check("certs phone: Sort by ends, soonest first", order() == by_end, str(order()))
+        check(f"certs {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        ctx.close()
 
 def services_checks(browser, url):
     """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
@@ -797,7 +982,8 @@ def services_checks(browser, url):
         check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         page.click("#tab-metrics")
-        page.wait_for_selector("#vms-body .card")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
         check(f"{name}: Infrastructure has no service cards", page.is_visible("#vms") and not page.is_visible("#plex"))
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
@@ -1377,7 +1563,7 @@ def backup_checks(browser, url):
             {"state": "bad", "age": 9 * 86400}, {}, {"running": True}, {"state": "none", "age": None, "failed_age": 3000}))]
         install_routes(page, overrides={"/api/backups": {"items": rows}})
         page.goto(url)
-        page.wait_for_selector(".backup.ok")
+        page.wait_for_selector(".backup.ok", state="attached")
         looks = {n: colour(page, f"vm_example_{n}") for n in "abcd"}
         check(f"backups {theme}: age in words", [looks[n][0] for n in "abcd"] == ["Backed up 9 days ago", "Backed up 14 h ago", "Backed up 3 days ago", "No backup found"], str(looks))
         check(f"backups {theme}: green, amber and red differ, no backup is red", len({looks[n][1] for n in "abc"}) == 3 and looks["d"][1] == looks["a"][1], str(looks))
@@ -1390,7 +1576,8 @@ def backup_checks(browser, url):
         # The next read fails: the old answer must not stay green.
         install_routes(page, overrides={"/api/backups": (403, "Proxmox accepted the token, but it lacks a permission")})
         page.evaluate("refresh('backups')")
-        page.wait_for_selector(".backup.u")
+        page.wait_for_selector(".backup.u", state="attached")
+        open_folded(page, "vms")  # the backup badges sit on the VM cards, which start folded
         after = [colour(page, f"vm_example_{n}") for n in "abcd"]
         check(f"backups {theme}: refused access is unknown and not green", all(w == "Backup state unknown" and c != good for w, c in after), str(after))
         check(f"backups {theme}: summary says backups are not refreshing", "Backups not refreshing" in page.inner_text("#attention-block"))
@@ -1400,7 +1587,7 @@ def backup_checks(browser, url):
     ctx, page, errors = new_page(browser, 360, 780, theme="dark")
     install_routes(page, overrides={"/api/vms": [{**S.VMS[1], "mem": 1}], "/api/backups": {"items": [{"vmid": 110, "state": "unknown", "age": 300000, "failed_age": None, "running": False}]}})
     page.goto(url)
-    page.wait_for_selector(".backup.u")
+    page.wait_for_selector(".backup.u", state="attached")  # badges sit in the folded VM list
     check("backups phone: unreadable log is unknown and in the summary", "vm_example_b backup state unknown" in page.inner_text("#attention-block"))
     check("backups phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
     ctx.close()
@@ -1474,7 +1661,7 @@ def section_age_checks(browser, url):
             waiting.append(route) if path in hold else route.fallback()
         page.route("**/api/**", watch)
         page.goto(url)
-        page.wait_for_selector("#ct-body tbody tr" if "/api/containers" not in hold else ".backup.ok")
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)" if "/api/containers" not in hold else ".backup.ok", state="attached")
         page.wait_for_function("Object.keys(inFlight).length === " + str(len(hold)))
         return ctx, page, seen, waiting, hold
 
@@ -1573,7 +1760,7 @@ def section_age_checks(browser, url):
     ctx, page, errors = new_page(browser, 360, 780, theme="light")
     install_routes(page)
     page.goto(url)
-    page.wait_for_selector("#ct-body tbody tr")
+    wait_containers(page)
     check("ages phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
     ctx.close()
 
@@ -1776,7 +1963,11 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 1000, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")  # VMs are folded by default
+    if "collapsed" in (page.locator("#vms").get_attribute("class") or ""):
+        page.locator("#vms .collapse-btn").click()  # open the list to read its cards
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
     check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
     attention = page.inner_text("#attention-block")
     check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
@@ -1788,7 +1979,9 @@ def overview_checks(browser, url):
           and "from inside the VM" not in page.inner_text("#vms-body"))
     gap = memory_gap(page, "vm_example_b")
     check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
-    check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr").count() == 4)
+    if page.locator("#ct-body button", has_text="Show all").count():  # running containers are a count until Show all (#124)
+        page.locator("#ct-body button", has_text="Show all").first.click()
+    check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr:not(.group-row)").count() == 4)
     cpu = page.locator("#ct-body td[data-label=CPU]").all_inner_texts()
     check("dark: container CPU shows a dash until it is measured", sorted(cpu) == ["0%", "3.2%", "3.5%", "–"], str(cpu))
     link = page.locator("a[href^='http://192.0.2.10:11434']").first
@@ -1801,7 +1994,7 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 1000, theme="light")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")  # VMs are folded by default
     bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
     check("light: light background applied", bg in ("rgb(245, 248, 252)",), bg)
     page.screenshot(path=str(SHOTS / "overview-light.png"), full_page=True)
@@ -1812,7 +2005,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 390, 844, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
     overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     check("phone: no horizontal page overflow", overflow <= 0, f"overflow {overflow}px")
     gap = memory_gap(page, "vm_example_b")
@@ -1841,7 +2035,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, actions=actions)
     page.goto(metrics_url)
-    page.wait_for_selector("#vms-body .card")
+    page.wait_for_selector("#vms-body .card", state="attached")
+    open_folded(page, "vms")
     page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot").click()
     check("reboot asks for confirmation", page.is_visible("#confirm-modal") and "vm_example_b" in page.inner_text("#confirm-title"))
     page.keyboard.press("Escape")
@@ -1856,8 +2051,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#ct-body tbody tr")
-    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    wait_containers(page)
+    page.locator("#ct-body tbody tr:not(.group-row)", has_text="app_example_d").get_by_role("button", name="Logs").click()
     page.wait_for_selector("text=model loaded")
     check("logs show text", "model loaded" in page.inner_text("#logs-output"))
     page.click("#logs-pause")
@@ -1913,8 +2108,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url.replace("127.0.0.1", "dashboard.test"))
-    page.wait_for_selector("#ct-body tbody tr")
-    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    wait_containers(page)
+    page.locator("#ct-body tbody tr:not(.group-row)", has_text="app_example_d").get_by_role("button", name="Logs").click()
     page.wait_for_selector("text=model loaded")
     check("export over plain http: the page is not a secure page", page.evaluate("!window.isSecureContext"))
     page.click("#logs-export")
@@ -1927,8 +2122,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#ct-body tbody tr")
-    page.locator("#ct-body tbody tr", has_text="app_example_d").get_by_role("button", name="Logs").click()
+    wait_containers(page)
+    page.locator("#ct-body tbody tr:not(.group-row)", has_text="app_example_d").get_by_role("button", name="Logs").click()
     page.wait_for_selector("text=model loaded")
     page.tap("#logs-export")
     menu = page.locator("#logs-export-menu")
@@ -1942,7 +2137,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
     page.locator(".card.kpi.clickable", has_text="Host CPU").click()
     page.wait_for_selector("#history-modal:not([hidden]) .hchart")
     check("history: host card opens one pop-up with four charts", page.locator("#history-body .hchart").count() == 4, str(page.locator("#history-body .hchart").count()))
@@ -1975,7 +2171,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_c")
+    page.wait_for_selector("text=vm_example_c", state="attached")
+    open_folded(page, "vms")
     page.locator("#vms-body .card", has_text="vm_example_a").locator("button", has_text="Start").click()
     page.wait_for_timeout(400)
     check("history: a button inside a VM row keeps its own job", page.is_hidden("#history-modal"))
@@ -2000,7 +2197,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_c")
+    page.wait_for_selector("text=vm_example_c", state="attached")
+    open_folded(page, "vms")
     page.locator(".card.kpi.clickable", has_text="Host CPU").tap()
     page.wait_for_selector("#history-modal:not([hidden]) .hchart")
     first = page.locator("#history-body .hchart").nth(0).bounding_box()
@@ -2016,7 +2214,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_c")
+    page.wait_for_selector("text=vm_example_c", state="attached")
+    open_folded(page, "vms")
     page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
     page.wait_for_selector("#history-modal:not([hidden]) .hchart")
     page.screenshot(path=str(SHOTS / "history-light.png"))
@@ -2027,9 +2226,10 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#vms-body .card")
+    page.wait_for_selector("#vms-body .card", state="attached")
+    open_folded(page, "vms")
     page.fill("#filter", "app_example_d")
-    check("filter hides non-matching containers", page.locator("#ct-body tbody tr").count() == 1)
+    check("filter hides non-matching containers", page.locator("#ct-body tbody tr:not(.group-row)").count() == 1)
     check("filter hides non-matching VMs", "No matching VMs" in page.inner_text("#vms-body"))
     ctx.close()
 
@@ -2042,6 +2242,7 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/containers": hostile})
     page.goto(metrics_url)
+    wait_containers(page)
     page.wait_for_selector("text=<img src=x", timeout=5000)
     check("hostile name shown as literal text", "<b>boom</b>" in page.inner_text("#ct-body"))
     check("hostile name does not run script", page.evaluate("window.__xss === undefined"))
@@ -2052,7 +2253,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/disks": (403, "Proxmox refused access (HTTP 403). The token needs Sys.Audit on the node.")})
     page.goto(metrics_url)
-    page.wait_for_selector("text=vm_example_a")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
     check("disk error shows its own notice naming Sys.Audit", "Sys.Audit" in page.inner_text("#disks-notice"))
     check("VMs still load when disks fail", page.locator("#vms-body .card").count() == 4)
     ctx.close()
@@ -2061,7 +2263,8 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#vms-body .card")
+    page.wait_for_selector("#vms-body .card", state="attached")
+    open_folded(page, "vms")
     page.locator("#vms .collapse-btn").click()
     check("section collapses on Hide", not page.is_visible("#vms-body"))
     page.reload()
@@ -2098,11 +2301,11 @@ def overview_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(metrics_url)
-    page.wait_for_selector("#ct-body tbody tr")
+    wait_containers(page)
     install_routes(page, overrides={"/api/containers": (500, "container query failed")})
     page.evaluate("refreshAll()")
     page.wait_for_selector("#ct-notice .notice")
-    check("containers failure keeps the old rows", page.locator("#ct-body tbody tr").count() == 4)
+    check("containers failure keeps the old rows", page.locator("#ct-body tbody tr:not(.group-row)").count() == 4)
     check("containers failure marks rows old", page.locator("#ct-body tbody tr.old").count() == 4)
     check("containers failure says data is from an earlier time", "Showing data from" in page.inner_text("#ct-notice") and "No data yet" not in page.inner_text("#ct-notice"))
     check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
@@ -2174,7 +2377,8 @@ def overview_shots(browser, url):
         ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
         install_routes(page)
         page.goto(metrics_url)
-        page.wait_for_selector("text=vm_example_a")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        open_folded(page, "vms")
         page.locator("#certificates").screenshot(path=str(SHOTS / f"certificates-{theme}.png"))
         page.locator("#vms").screenshot(path=str(SHOTS / f"vms-age-{theme}.png"))
         page.locator("#vms .head").screenshot(path=str(SHOTS / f"section-age-{theme}.png"))
@@ -2316,6 +2520,7 @@ def main():
             "alerts": lambda: alert_history_checks(browser, url),
             "changes": lambda: changes_checks(browser, url),
             "container-width": lambda: container_width_checks(browser, url),
+            "infra": lambda: infra_layout_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
