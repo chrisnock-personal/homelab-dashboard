@@ -97,6 +97,15 @@ CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 SESSION_COOKIE = "homelab_session"
+
+# Every /api/ route needs a signed-in person unless it is listed here (issue #118). The list is short and is
+# exactly the routes that were open before: the sign-in itself, the pickers, and the home, family, bookmark,
+# smart home, Services and media cards. Their writes are still checked in each handler. A new route is protected
+# by default. tests/test_route_sign_in.py fails if a route becomes public without being listed there.
+PUBLIC_API = re.compile(
+    r"^/api/(session|setup|people|bookmarks|icons|chores|calendar|smarthome|pihole|nzbget|arr|plex"
+    r"|jellyfin|qbittorrent|calibre|music)(/|$)"
+)
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
 JOB_STATUS_FILE = BASE_DIR / "job-status.json"
@@ -925,12 +934,8 @@ def create_app(
         response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", **kwargs)
         return response
 
-    # Infrastructure and Settings need a signed-in person (issue #108). Enforced here, on the server,
-    # for every route listed; the page only shows the sign-in prompt. Writes that need an admin are checked
-    # in their handlers (require_admin). Home, family, bookmarks, smart home and Services stay open.
-    PROTECTED_PATHS = re.compile(
-        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test|linux-machines)(/|$)"
-    )
+    # Enforced here, on the server, for every /api/ route not in PUBLIC_API (issues #108 and #118).
+    # The page only shows the sign-in prompt. Writes that need an admin are checked in their handlers.
 
     # The read-only token opens exactly one read: GET /api/vms. A token shorter than 24 characters is refused at start.
     read_token = settings.read_token if len(settings.read_token) >= 24 else ""
@@ -944,7 +949,8 @@ def create_app(
 
     @app.middleware("http")
     async def require_sign_in(request: Request, call_next):
-        if PROTECTED_PATHS.match(request.url.path) and signed_in(request) is None and not read_token_ok(request):
+        path = request.url.path
+        if path.startswith("/api/") and not PUBLIC_API.match(path) and signed_in(request) is None and not read_token_ok(request):
             return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
         return await call_next(request)
     # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.

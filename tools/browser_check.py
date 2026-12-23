@@ -1572,7 +1572,7 @@ def signin_checks(browser, url):
     ctx.close()
 
 
-PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds")
+PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds", "/api/linux-machines")
 
 
 def gate_checks(browser, url):
@@ -1590,6 +1590,12 @@ def gate_checks(browser, url):
         page.click("#tab-family")
         page.wait_for_timeout(300)
         check(f"gate {label}: Family opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        page.click("#tab-services")
+        page.wait_for_timeout(300)
+        check(f"gate {label}: Services opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        check(f"gate {label}: Services hides the Linux card and shows no error while signed out",
+              page.locator("#linux").is_hidden() and page.locator("#linux-notice [role=alert]").count() == 0)
+        check(f"gate {label}: Services reads no Linux data while signed out", not any("/api/linux-machines" in url for url in asked), ", ".join(asked[:3]))
         page.click("#tab-metrics")
         page.wait_for_selector("#signin-dialog[open]")
         check(f"gate {label}: Infrastructure opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
