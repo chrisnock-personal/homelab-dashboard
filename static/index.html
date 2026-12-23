@@ -1070,8 +1070,18 @@ function sortPicker(id, cols, st, redraw) {
 const CHOSEN_KEY = "homelab_sections_chosen_v1";
 function chosenSections() { try { return JSON.parse(localStorage.getItem(CHOSEN_KEY) || "[]"); } catch (_) { return []; } }
 function markChosen(id) { const all = chosenSections(); if (!all.includes(id)) localStorage.setItem(CHOSEN_KEY, JSON.stringify([...all, id])); }
+// Sections that search or a jump opened for one result. They stay open while that result is marked or a filter is typed,
+// so a refresh does not fold them again. Opening them does not count as the viewer's choice.
+const forcedOpen = new Set();
+function openQuietly(sec) {
+  if (!sec.classList.contains("collapsed")) return;
+  sec.classList.remove("collapsed");
+  const btn = sec.querySelector(".collapse-btn");
+  if (btn) { btn.textContent = "Hide"; btn.setAttribute("aria-expanded", "true"); }
+}
 function setDefaultOpen(id, open) {
   if (chosenSections().includes(id)) return;
+  if (!open && (forcedOpen.has(id) || $("filter").value.trim() !== "")) return;
   const sec = $(id);
   if (!sec || sec.classList.contains("collapsed") === !open) return;
   sec.classList.toggle("collapsed", !open);
@@ -1433,7 +1443,8 @@ function renderStorage() {
   if (!entry || (!entry.data && !entry.error)) { clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
   if (!entry.data) { clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
   const items = entry.data.items || [];
-  $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} this token can see` : "Read-only, from Proxmox";
+  const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
+  $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
     return;
@@ -1471,7 +1482,7 @@ function renderVms() {
   if (!anyLxc) vmShow = "all";
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
-  $("vm-sub").textContent = `${running} of ${all.length} running`;
+  $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
   if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
   clear($("vms-body"), list.map(vm => {
     const isRunning = vm.status === "running";
@@ -1717,7 +1728,8 @@ async function loadCleanup() {
   $("cu-sub").textContent = "Reading the hosts…";
   try {
     const data = await getJson("/api/cleanup");
-    $("cu-sub").textContent = `Read ${fmtTime(Date.parse(data.generated_at))}. Old means ${data.old_days}+ days.`;
+    const candidates = data.hosts.filter(host => host.ok).reduce((n, host) => n + [...host.images, ...host.containers, ...host.volumes].filter(x => x.candidate).length, 0);
+    $("cu-sub").textContent = `${candidates} candidate${candidates === 1 ? "" : "s"} · Read ${fmtTime(Date.parse(data.generated_at))}. Old means ${data.old_days}+ days.`;
     const parts = [];
     if (data.prune_note) parts.push(h("p", { class: "sm" }, data.prune_note));
     parts.push(h("p", { class: "sm" }, data.keep.length ? `Keep list: ${data.keep.join(", ")}` : "Keep list is empty. Set CLEANUP_KEEP in .env to protect names."));
@@ -3660,7 +3672,7 @@ function goTo(hash, sectionId, key, redraw) {
   if (location.hash !== hash) history.pushState(null, "", hash);
   showView();
   const section = sectionId && $(sectionId);
-  if (section && section.classList.contains("collapsed")) section.querySelector(".collapse-btn").click();
+  if (section) { forcedOpen.add(section.id); openQuietly(section); }
   redraw();
   const el = document.querySelector(`[data-find="${CSS.escape(key)}"]`);
   if (el) {
@@ -3668,7 +3680,7 @@ function goTo(hash, sectionId, key, redraw) {
     el.scrollIntoView({ block: "center" });
     el.focus({ preventScroll: true });
   }
-  foundTimer = setTimeout(() => { foundKey = null; document.querySelectorAll(".found").forEach(x => x.classList.remove("found")); }, FOUND_MS);
+  foundTimer = setTimeout(() => { foundKey = null; forcedOpen.clear(); document.querySelectorAll(".found").forEach(x => x.classList.remove("found")); }, FOUND_MS);
 }
 function searchIndex() {
   const out = [];
