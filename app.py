@@ -69,6 +69,7 @@ import cleanup
 from container_cache import ContainerCache, change_inputs
 import config_fields
 import linux_machines
+import wake
 import config_store
 import diskforecast
 import history
@@ -753,6 +754,7 @@ def create_app(
     settings: Optional[Settings] = None,
     *,
     ssh_runner: Optional[Callable[..., str]] = None,
+    wake_sender: Optional[wake.Sender] = None,
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
     people_file: Path = PEOPLE_FILE,
@@ -1784,9 +1786,33 @@ def create_app(
     async def get_linux_machines():
         """Read-only. Standalone Linux machines over SSH (forced lab-report command): status, figures, age. Not available is null."""
         reader, problems = linux_now()
+        wakeable = sorted(wake_macs_now(reader)[0])
         if not reader.machines:
-            return {"machines": [], "problems": problems}
-        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems}
+            return {"machines": [], "problems": problems, "wakeable": wakeable}
+        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems, "wakeable": wakeable}
+
+    def wake_macs_now(reader: linux_machines.LinuxMachineReader) -> tuple[dict[str, bytes], list[str]]:
+        names = {name for name, _ in reader.machines}
+        return wake.parse_wake_macs(card_env().get("LINUX_WAKE_MACS", ""), names)
+
+    @app.post("/api/linux-machines/{name}/wake")
+    def wake_linux_machine(name: str, request: Request) -> dict[str, Any]:
+        """Admin only (#168). Sends one magic packet to the machine's MAC. 'sent' is not 'awake': the packet is not
+        checked. Logged with who pressed it (#22)."""
+        require_admin(request)
+        reader, _ = linux_now()
+        macs, _ = wake_macs_now(reader)
+        if name not in macs:
+            raise HTTPException(status_code=400, detail="No MAC address is set for this machine. Add one under Settings, Services.")
+
+        def run() -> dict[str, Any]:
+            try:
+                wake.send_wake(macs[name], wake_sender)
+            except OSError as exc:
+                raise HTTPException(status_code=502, detail=f"The wake packet could not be sent: {exc.strerror or 'network error'}.")
+            return {"ok": True, "name": name, "result": "sent"}
+
+        return logged(request, f"Linux machine {name}", "wake", run)
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()
