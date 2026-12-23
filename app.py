@@ -108,6 +108,8 @@ PUBLIC_API = re.compile(
     r"^/api/(session|setup|people|bookmarks|icons|chores|calendar|smarthome|pihole|nzbget|arr|plex"
     r"|jellyfin|qbittorrent|calibre|music)(/|$)"
 )
+# FastAPI's API reference pages list every route, so they need a signed-in person too (issue #128).
+API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
 JOB_STATUS_FILE = BASE_DIR / "job-status.json"
@@ -958,6 +960,8 @@ def create_app(
     async def require_sign_in(request: Request, call_next):
         path = request.url.path
         if path.startswith("/api/") and not PUBLIC_API.match(path) and signed_in(request) is None and not read_token_ok(request):
+            return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
+        if path in API_REFERENCE and signed_in(request) is None:
             return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
         return await call_next(request)
     # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.
