@@ -67,7 +67,7 @@ def serve_static():
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
-        "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
+        "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},

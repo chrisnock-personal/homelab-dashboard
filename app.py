@@ -108,6 +108,7 @@ GIB = 1024**3
 MB = 1024**2
 
 HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)"
+HINT_LXC = "To list LXC containers the token needs VM.Audit on /vms (the PVEAuditor role there)"
 HINT_DATASTORE = (
     "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README"
 )
@@ -1294,6 +1295,40 @@ def create_app(
     # VM ID -> (read time, used bytes, total bytes), from the last good reading over SSH.
     guest_mem_cache: dict[int, tuple[float, float, float]] = {}
 
+    def read_lxc(host: str = DEFAULT_PVE_HOST) -> tuple[list[dict], Optional[str]]:
+        """LXC containers of one host, read only, and why they could not be checked (or None).
+        Proxmox answers an empty list, not 403, to a token without VM.Audit, so an empty list is checked."""
+        try:
+            data = pve_call("GET", "/nodes/{node}/lxc", HINT_SYS_AUDIT, host=host) or []
+            if not data:
+                granted = pve_call("GET", "/access/permissions?path=/vms", HINT_LXC, host=host) or {}
+                if not (granted.get("/vms") or {}).get("VM.Audit"):
+                    return [], HINT_LXC
+        except HTTPException as exc:
+            return [], f"{exc.detail}. {HINT_LXC}"
+        rows = []
+        for ct in data:
+            if not isinstance(ct, dict) or "vmid" not in ct or ct.get("template"):
+                continue
+            vmid = int(ct["vmid"])
+            rows.append({
+                "vmid": vmid,
+                "type": "lxc",
+                "name": ct.get("name") or f"ct-{vmid}",
+                "status": ct.get("status") or "unknown",
+                "cpu": round((ct.get("cpu") or 0) * 100, 1),
+                "uptime": ct.get("uptime") or 0,
+                "mem_source": "lxc",
+                "mem_stale": False,
+                "mem_age": None,
+                "mem": round((ct.get("mem") or 0) / GIB, 2),
+                "maxmem": round((ct.get("maxmem") or 1) / GIB, 2),
+                "disk": round((ct.get("disk") or 0) / GIB, 2),
+                "maxdisk": round((ct.get("maxdisk") or 0) / GIB, 2),
+                "host": host,
+            })
+        return rows, None
+
     def list_main_vms():
         """Proxmox's figure for every VM. A VM linked in VM_MEMORY_HOSTS is read from inside over SSH
         (MemTotal - MemAvailable, the figure the VM itself reports). Each VM says which source it used
@@ -1326,6 +1361,7 @@ def create_app(
             vmid = vm["vmid"]
             row = {
                 "vmid": vmid,
+                "type": "vm",
                 "name": vm.get("name") or f"vm-{vmid}",
                 "status": vm.get("status") or "unknown",
                 "cpu": round((vm.get("cpu") or 0) * 100, 1),
@@ -1357,6 +1393,7 @@ def create_app(
         return out_rows
 
     last_host_errors: list[dict] = []
+    last_lxc_errors: list[dict] = []
     host_check = {"done": False}  # set once the VM list has tried every extra host
 
     @app.get("/api/vms")
@@ -1365,15 +1402,27 @@ def create_app(
         A host that cannot be read is left out and listed at /api/vms/host-errors."""
         rows = list_main_vms()
         extra, errors = list_extra_vms()
+        rows += extra
+        lxc_errors = []
+        unreachable = {e["host"] for e in errors}
+        for name in [DEFAULT_PVE_HOST] + [item.name for item in settings.extra_pve_hosts]:
+            if name in unreachable:
+                continue
+            containers, why = read_lxc(name)
+            rows += containers
+            if why:
+                lxc_errors.append({"host": name, "detail": why})
         last_host_errors[:] = errors
+        last_lxc_errors[:] = lxc_errors
         host_check["done"] = True
-        return rows + extra
+        order = {name: i for i, name in enumerate([DEFAULT_PVE_HOST] + [h.name for h in settings.extra_pve_hosts])}
+        return sorted(rows, key=lambda r: (order[r["host"]], r["vmid"]))
 
     @app.get("/api/vms/host-errors")
     def vm_host_errors():
         """The extra hosts from PVE_EXTRA_HOSTS, whether they have been checked yet, and the ones that failed."""
         return {"hosts": [item.name for item in settings.extra_pve_hosts], "checked": host_check["done"],
-                "errors": list(last_host_errors)}
+                "errors": list(last_host_errors), "lxc_errors": list(last_lxc_errors)}
 
     def list_extra_vms():
         """VMs from PVE_EXTRA_HOSTS, read from Proxmox only (no guest memory or backups yet).
@@ -1390,6 +1439,7 @@ def create_app(
                 vmid = vm["vmid"]
                 rows.append({
                     "vmid": vmid,
+                    "type": "vm",
                     "name": vm.get("name") or f"vm-{vmid}",
                     "status": vm.get("status") or "unknown",
                     "cpu": round((vm.get("cpu") or 0) * 100, 1),
@@ -1499,9 +1549,10 @@ def create_app(
                 read_for = time.monotonic() - backup_cache["at"]
                 return {"items": [_older(row, read_for) for row in backup_cache["items"]]}
             data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT) or []
+            containers, _ = read_lxc()  # vzdump backs these up too; a refused read is shown by the VM list
             try:
                 items = backup_reader.read(
-                    sorted(vm["vmid"] for vm in data), settings.backup_skip_vms,
+                    sorted([vm["vmid"] for vm in data] + [ct["vmid"] for ct in containers]), settings.backup_skip_vms,
                     settings.backup_warn_days, settings.backup_bad_days, time.time(),
                 )
             except (ValueError, KeyError, TypeError):
@@ -1567,11 +1618,12 @@ def create_app(
         return history.build_history("host", settings.pve_node, "online", window, avg, mx, history.host_live(status))
 
     @app.get("/api/history/vms/{vmid}")
-    def vm_history(vmid: int, window: Literal["hour", "day", "week"] = Query("hour", alias="range")):
+    def vm_history(vmid: int, window: Literal["hour", "day", "week"] = Query("hour", alias="range"),
+                   kind: Literal["vm", "lxc"] = Query("vm", alias="type")):
         """Read-only. One VM's CPU, memory, disk and network over the chosen window."""
         if vmid < 1:
             raise HTTPException(status_code=400, detail="VM ID must be a positive number")
-        base = f"/nodes/{{node}}/qemu/{vmid}"
+        base = f"/nodes/{{node}}/{'lxc' if kind == 'lxc' else 'qemu'}/{vmid}"
         avg = pve_call("GET", f"{base}/rrddata?timeframe={window}&cf=AVERAGE", HINT_SYS_AUDIT) or []
         mx = pve_call("GET", f"{base}/rrddata?timeframe={window}&cf=MAX", HINT_SYS_AUDIT) or []
         status = pve_call("GET", f"{base}/status/current", HINT_SYS_AUDIT) or {}

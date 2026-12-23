@@ -122,7 +122,7 @@ def test_host_status_names_extra_hosts_before_and_after_the_check(client_factory
     transport, _ = _transport({"pve.example.com": [], "192.0.2.30": None})
     client = client_factory(settings=_settings_with_lab_b(), transport=transport)
     before = client.get("/api/vms/host-errors").json()
-    assert before == {"hosts": ["lab-b"], "checked": False, "errors": []}
+    assert before == {"hosts": ["lab-b"], "checked": False, "errors": [], "lxc_errors": []}
     client.get("/api/vms")
     after = client.get("/api/vms/host-errors").json()
     assert after["hosts"] == ["lab-b"] and after["checked"] is True

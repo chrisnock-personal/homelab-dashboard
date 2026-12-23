@@ -476,7 +476,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </section>
 
   <section class="block" id="vms">
-    <div class="head"><div class="head-l"><h2>Virtual machines</h2></div><span class="sm" id="vm-sub"></span></div>
+    <div class="head"><div class="head-l"><h2>Virtual machines</h2><div class="seg" id="vm-kind" role="group" aria-label="Show" hidden><button type="button" data-kind="all" aria-pressed="true">All</button><button type="button" data-kind="vm" aria-pressed="false">VMs</button><button type="button" data-kind="lxc" aria-pressed="false">LXC</button><button type="button" data-kind="stopped" aria-pressed="false">Stopped</button></div></div><span class="sm" id="vm-sub"></span></div>
     <div id="vms-notice"></div>
     <div id="vms-body" class="grid"></div>
   </section>
@@ -699,7 +699,8 @@ async function getJson(url, opts = {}) {
 /* Every source is read and drawn on its own, so a slow one holds up only itself. */
 const SOURCES = {
   host: { url: "/api/host", draw: () => renderKpis() },
-  vms: { url: "/api/vms", draw: () => { renderKpis(); renderVms(); } },
+  vms: { url: "/api/vms", draw: () => { renderKpis(); renderVms(); refresh("lxcNotes"); } },
+  lxcNotes: { url: "/api/vms/host-errors", draw: () => renderVms() },
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
   forecast: { url: "/api/disks/forecast", wait: 120000, draw: () => { renderDisks(); renderStorage(); } },
@@ -1072,9 +1073,11 @@ function renderKpis() {
     kpi("Host memory", "—", "loading", null, "host");
     kpi("System disk", "—", "loading", null, "host");
   }
-  const running = vms.filter(v => v.status === "running").length;
-  const vmP = vms.length ? Math.round((running / vms.length) * 100) : 0;
-  kpi("VMs", `${running} / ${vms.length}`, "running", vmP, "vms", "g");
+  const machines = vms.filter(v => v.type !== "lxc"), lxc = vms.filter(v => v.type === "lxc");
+  const running = machines.filter(v => v.status === "running").length;
+  const vmP = machines.length ? Math.round((running / machines.length) * 100) : 0;
+  const lxcSub = lxc.length ? `running · LXC ${lxc.filter(v => v.status === "running").length} / ${lxc.length}` : "running";
+  kpi("VMs", `${running} / ${machines.length}`, lxcSub, vmP, "vms", "g");
   const ctRun = cts.filter(c => c.status === "running").length;
   const ctP = cts.length ? Math.round((ctRun / cts.length) * 100) : 0;
   kpi("Containers", `${ctRun} / ${cts.length}`, "running", ctP, "containers", "g");
@@ -1174,12 +1177,23 @@ function renderStorage() {
 function vmIsMainHost(vm) { return !vm.host || vm.host === "default"; }
 function vmHostLabel(vm) { return vmIsMainHost(vm) ? "" : ` · host ${vm.host}`; }
 
+function vmKind(vm) { return vm.type === "lxc" ? "LXC" : "VM"; }
+let vmShow = "all";
+for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener("click", () => {
+  vmShow = b.dataset.kind;
+  for (const o of document.querySelectorAll("#vm-kind button")) o.setAttribute("aria-pressed", String(o === b));
+  renderVms();
+});
 function renderVms() {
   const entry = store.vms;
-  clear($("vms-notice"), errorNotice(entry, "VM list"));
+  const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
+  clear($("vms-notice"), errorNotice(entry, "VM list"), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
   if (!all) { clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
-  const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status));
+  const anyLxc = all.some(v => v.type === "lxc");
+  $("vm-kind").hidden = !anyLxc;
+  if (!anyLxc) vmShow = "all";
+  const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = `${running} of ${all.length} running`;
   if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
@@ -1188,7 +1202,8 @@ function renderVms() {
     const memP = vm.maxmem > 0 ? Math.min(100, Math.round((vm.mem / vm.maxmem) * 100)) : 0;
     const fromVm = vm.mem_source === "guest";
     const ageMin = vm.mem_age ? Math.max(1, Math.round(vm.mem_age / 60)) : 0;
-    const memText = fromVm
+    const isLxc = vm.type === "lxc";
+    const memText = fromVm || isLxc
       ? `${vm.mem} / ${vm.maxmem} GB (${memP}%)`
       : `${vm.mem} / ${vm.maxmem} GB (includes cache)`;
     const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm" }, `old, read ${ageMin} min ago`) : null;
@@ -1199,10 +1214,11 @@ function renderVms() {
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
         onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
-      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `VM ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
+      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
-      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote, backupLine(vm),
-      h("div", { class: "btns" },
+      h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
+      isLxc && vm.maxdisk > 0 ? h("div", { class: "stat" }, h("span", {}, "Disk"), h("span", {}, `${vm.disk} / ${vm.maxdisk} GB`)) : null, backupLine(vm),
+      isLxc ? null : h("div", { class: "btns" },
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null));
@@ -1214,7 +1230,7 @@ const HISTORY_REFRESH_MS = 5000;
 const RANGE_WORDS = { hour: "1 hour", day: "24 hours", week: "7 days" };
 let historyTarget = null, historyWindow = "hour", historyPaused = false, historyTimer = null, historyData = null, historyOpener = null;
 function openHistory(kind, vm, opener) {
-  historyTarget = kind === "host" ? { kind: "host", title: "Host history" } : { kind: "vm", vmid: vm.vmid, title: `History: ${vm.name}` };
+  historyTarget = kind === "host" ? { kind: "host", title: "Host history" } : { kind: "vm", vmid: vm.vmid, lxc: vm.type === "lxc", title: `History: ${vm.name}` };
   historyOpener = opener || null;
   historyPaused = false;
   historyData = null;
@@ -1258,7 +1274,7 @@ function toggleHistoryPause() {
 }
 function historyUrl() {
   const q = `?range=${encodeURIComponent(historyWindow)}`;
-  return historyTarget.kind === "host" ? `/api/history/host${q}` : `/api/history/vms/${encodeURIComponent(historyTarget.vmid)}${q}`;
+  return historyTarget.kind === "host" ? `/api/history/host${q}` : `/api/history/vms/${encodeURIComponent(historyTarget.vmid)}${q}${historyTarget.lxc ? "&type=lxc" : ""}`;
 }
 async function fetchHistory() {
   if (!historyTarget) return;
