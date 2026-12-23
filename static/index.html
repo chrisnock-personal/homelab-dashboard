@@ -428,7 +428,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   table.tbl tr{padding:12px 14px;border-top:1px solid var(--border)}
   table.tbl tr:first-child{border-top:0}
   table.tbl td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-  table.tbl td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 7.5em}
+  table.tbl td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 7.5em;text-align:left}
   table.tbl td{text-align:right}
   table.tbl td.name-cell::before{content:none}
   table.tbl td.actions-cell{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;justify-content:flex-start}
@@ -518,7 +518,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -612,6 +612,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>NZBGet</h2></div></div>
     <div id="nzbget-notice"></div>
     <div id="nzbget-body"></div>
+  </section>
+
+  <section class="block service-card" id="speedtracker" hidden title="Read-only. The latest internet speed test from Speedtest Tracker.">
+    <div class="head"><div class="head-l"><h2>Speedtest Tracker</h2></div></div>
+    <div id="speedtracker-notice"></div>
+    <div id="speedtracker-body"></div>
   </section>
 
   <section class="block service-card" id="arr" hidden title="Read-only. Downloads, recent imports and missing items.">
@@ -843,6 +849,7 @@ const SOURCES = {
   pihole: { url: "/api/pihole", draw: () => { renderPihole(); renderServicesEmpty(); paintServiceStates(); } },
   linux: { url: "/api/linux-machines", draw: () => { renderLinux(); renderServicesEmpty(); paintServiceStates(); } },
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
+  speedtracker: { url: "/api/speedtest-tracker", draw: () => { renderSpeedtracker(); renderSpeed(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
@@ -866,10 +873,10 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "linux", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "linux", "nzbget", "speedtracker", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (PROTECTED_KEYS.has(key) && !session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108)
@@ -926,7 +933,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1205,7 +1212,10 @@ function renderSpeed() {
   if (home) speedSeen = readings.length > 0;
   if (smartHome && !smartHome.configured) speedSeen = false;
   const error = speedSeen && smartHome.error;
-  $("speed").hidden = $("jump-speed").hidden = !(readings.length || error);
+  // Once Speedtest Tracker is set up, its card shows the speed test instead of the one from Home Assistant.
+  const tracker = store.speedtracker && store.speedtracker.data;
+  const replaced = !!(tracker && tracker.configured);
+  $("speed").hidden = $("jump-speed").hidden = replaced || !(readings.length || error);
   clear($("speed-notice"), error ? h("div", { class: "notice err", role: "alert" }, h("b", {}, "The internet speed could not be read. "), error.message) : null);
   clear($("speed-body"), readings.length ? h("div", { class: "pihole-grid" },
     h("div", { class: "pihole-card" },
@@ -1301,6 +1311,39 @@ function renderNzbget() {
       h("div", { class: "pihole-head" }, h("b", {}, "NZBGet"), r.stale ? h("span", { class: "tag" }, "Old data") : null),
       h("div", { class: "pihole-figs" }, figures),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null)));
+}
+
+/* Speedtest Tracker: the newest internet speed test. A missing figure shows as not measured, never 0; a run that did not
+   finish is said so, and a result over two days old is marked old. The token never reaches the page. */
+function renderSpeedtracker() {
+  const entry = store.speedtracker, data = entry && entry.data;
+  const show = !!(data && data.configured) || !!(entry && entry.error);
+  $("speedtracker").hidden = $("jump-speedtracker").hidden = !show;
+  if (!show) return;
+  clear($("speedtracker-notice"), errorNotice(entry, "Speedtest Tracker"));
+  const r = data && data.row;
+  if (!r) { clear($("speedtracker-body"), null); return; }
+  let figures;
+  if (r.state === "none") {
+    figures = h("span", { class: "sm" }, "No result yet. The tracker has not finished a test.");
+  } else if (!r.ok && !r.stale) {
+    figures = h("span", { class: "sm bad" }, `Could not be read: ${r.error}.`);
+  } else if (r.state === "not-finished") {
+    figures = h("span", { class: "sm" }, `The last test did not finish (${r.status}). No speeds are shown.`);
+  } else {
+    figures = h("div", {},
+      h("div", {}, h("b", {}, r.download_mbps === null ? "Download not measured" : `${r.download_mbps} Mbps`), r.download_mbps === null ? "" : " download"),
+      h("div", {}, h("b", {}, r.upload_mbps === null ? "Upload not measured" : `${r.upload_mbps} Mbps`), r.upload_mbps === null ? "" : " upload"),
+      h("div", {}, r.ping_ms === null ? "Ping not measured" : `Ping ${r.ping_ms} ms`),
+      r.ran_at ? h("div", { class: "sm" }, `Test ran ${r.ran_at}`) : null);
+  }
+  const note = r.stale ? `${r.error}. Figures from ${fmtTime(r.at * 1000)}.` : (r.old ? `Last test is over two days old (${r.ran_at}).` : "");
+  clear($("speedtracker-body"), h("div", { class: "pihole-grid" },
+    h("div", { class: "pihole-card" + (r.stale || r.old ? " old" : "") },
+      h("div", { class: "pihole-head" }, h("b", {}, "Internet speed"), r.stale || r.old ? h("span", { class: "tag" }, r.stale ? "Old data" : "Old result") : null),
+      h("div", { class: "pihole-figs" }, figures),
+      note ? h("div", { class: "sm pihole-note" }, note) : null,
+      data.url ? h("a", { class: "sm", href: data.url, target: "_blank", rel: "noopener" }, "Open Speedtest Tracker") : null)));
 }
 
 function renderArr() {
@@ -2429,6 +2472,7 @@ const SERVICES = [
   { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
   { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
   { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
+  { id: "speedtracker", name: "Speedtest Tracker", drives: "the Speedtest Tracker card on the Services tab (latest download, upload and ping)", keys: ["SPEEDTEST_TRACKER_URL"], secret: "SPEEDTEST_TRACKER_TOKEN" },
   { id: "nzbget", name: "NZBGet", drives: "the NZBGet card on the Services tab (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
   { id: "jellyfin", name: "Jellyfin", drives: "the Jellyfin card on the Services tab (who is watching, library sizes)", keys: ["JELLYFIN_URL"], secret: "JELLYFIN_API_KEY" },
   { id: "qbittorrent", name: "qBittorrent", drives: "the qBittorrent card on the Services tab (speed and queue)", keys: ["QBITTORRENT_URL", "QBITTORRENT_USERNAME"], secret: "QBITTORRENT_PASSWORD" },

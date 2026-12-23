@@ -56,6 +56,7 @@ import ntfy
 from alert_history import AlertHistory, summary as alert_summary
 from changes import ChangeStore, ChangeWatcher, from_alerts as change_lines, summary as changes_summary
 import nzbget
+import speedtracker
 import arr
 import plex
 import media
@@ -755,6 +756,7 @@ def create_app(
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
     ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
+    speedtracker_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
     plex_transport: Optional[httpx.AsyncBaseTransport] = None,
     media_transports: Optional[dict[str, httpx.AsyncBaseTransport]] = None,
@@ -1703,6 +1705,19 @@ def create_app(
         if not reader.configured:
             return {"configured": False, "row": None}
         return {"configured": True, "row": await reader.read()}
+
+    def speedtracker_now() -> speedtracker.SpeedtestTrackerReader:
+        env = card_env()
+        config = (env.get("SPEEDTEST_TRACKER_URL", ""), env.get("SPEEDTEST_TRACKER_TOKEN", ""))
+        return reader_for("speedtracker", config, lambda: speedtracker.SpeedtestTrackerReader(*config, transport=speedtracker_transport))
+
+    @app.get("/api/speedtest-tracker")
+    async def get_speedtest_tracker():
+        """Read-only. The newest internet speed test from Speedtest Tracker. Old figures are marked stale."""
+        reader = speedtracker_now()
+        if not reader.configured:
+            return {"configured": False, "url": "", "row": None}
+        return {"configured": True, "url": reader.url, "row": await reader.read()}
 
     def arr_now() -> arr.ArrReader:
         env = card_env()
