@@ -753,6 +753,14 @@ def settings_checks(browser, web_url):
                 check(f"{name}: {group} has no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
                 check(f"{name}: only {group} is shown", page.locator("#settings-view [data-settings-page]:visible").count() == 1)
                 page.screenshot(path=str(SHOTS / f"settings{extra}{size}-{theme}.png"), full_page=True)
+            settings_page(page, "services")
+            address = page.get_by_label("Sonarr address")
+            address.fill("http://192.0.2.20:8989")
+            settings_page(page, "thresholds")
+            settings_page(page, "services")
+            check(f"{name}: a typed address survives a change of group", address.input_value() == "http://192.0.2.20:8989")
+            check(f"{name}: no reset button for a value that was not set here", page.get_by_role("button", name=re.compile("^Reset ")).count() == 0)
+            address.fill("")
             settings_page(page, "bookmarks")
             page.wait_for_selector(".srow")
             check(f"{name}: every link, service and machine has a row", page.locator(".srow:not(.person-row)").count() == 11 + 2 + 3)
@@ -1791,6 +1799,25 @@ def tokens_checks(browser, url):
     page.click("#confirm-ok")
     page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('removed')")
     check("tokens: remove sends a delete", any(m == "DELETE" for m, p, b in sent))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Owner", "role": "admin"}},
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": items},
+        "/api/people": {"items": []},
+    })
+    page.goto(url + "#settings")
+    settings_page(page, "proxmox")
+    page.get_by_role("button", name="Replace Proxmox token secret").click()
+    page.get_by_label("New Proxmox token secret").fill(token)
+    page.click("#person-button")
+    page.wait_for_selector("#signin-dialog[open]")
+    page.keyboard.press("Escape")
+    settings_page(page, "proxmox")
+    page.get_by_role("button", name="Replace Proxmox token secret").wait_for()
+    check("tokens: a typed, unsaved secret is forgotten on sign-out", page.get_by_label("New Proxmox token secret").count() == 0)
     ctx.close()
 
 
