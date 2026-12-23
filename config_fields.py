@@ -123,6 +123,19 @@ def check_linux_machines(text: str) -> str:
     return text.strip()
 
 
+def check_morning_mode(text: str) -> str:
+    value = (text or "").strip().lower()
+    if value not in ("", "off", "attention", "always"):
+        raise ValueError("Use off, attention or always")
+    return value or "off"
+
+
+def check_morning_time(text: str) -> str:
+    import morning
+    value = (text or "").strip()
+    if morning.parse_time(value) is None:
+        raise ValueError("Use the time as HH:MM, for example 07:30")
+    return value
 def check_wake_macs(text: str) -> str:
     """LINUX_WAKE_MACS: name=MAC, comma separated. Refuses the whole value if any entry has a bad form.
     Whether a name is a Linux machine is checked by the card when it reads the value."""
@@ -318,6 +331,8 @@ FIELDS: tuple[Field, ...] = (
     Field("CALIBRE_USERNAME", "Calibre user name", "Cards", "text", check_plain_text, "Empty if the server has no accounts"),
     Field("MUSICASSISTANT_URL", "Music Assistant address", "Cards", "text", check_card_url, "Changing it needs the Music Assistant token entered again"),
     Field("NTFY_URL", "ntfy address", "Cards", "text", check_card_url, "Changing it needs the ntfy token entered again, if one is set"),
+    Field("MORNING_SUMMARY", "Morning summary", "Cards", "text", check_morning_mode, "off, attention (only when something needs attention) or always. Sent by ntfy, once a day"),
+    Field("MORNING_SUMMARY_TIME", "Morning summary time", "Cards", "text", check_morning_time, "HH:MM, local time, for example 07:30"),
     Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
     Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
     Field("LINUX_MACHINES", "Linux machines", "Cards", "text", check_linux_machines, "name|user@address, comma separated. Each machine runs the lab-report command; see docs/linux-machines.md"),

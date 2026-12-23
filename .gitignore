@@ -37,3 +37,5 @@ service-history.db-shm
 internet-outages.db
 internet-outages.db-wal
 internet-outages.db-shm
+morning_summary.json
+morning_summary.tmp
