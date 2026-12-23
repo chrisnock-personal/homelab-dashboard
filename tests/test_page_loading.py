@@ -31,7 +31,7 @@ def loaded_by_refresh_all() -> set[str]:
 
 
 def test_every_data_section_has_a_source():
-    sections = set(re.findall(r'<section class="block" id="([\w-]+)"', PAGE))
+    sections = set(re.findall(r'<section class="block[^"]*" id="([\w-]+)"', PAGE))
     assert sections - NO_SOURCE == set(section_sources())
 
 
