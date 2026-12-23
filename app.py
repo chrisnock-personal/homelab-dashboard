@@ -64,6 +64,7 @@ import diskforecast
 import history
 import secrets_store
 import jobs
+from activity_log import ActionLog, ActivityError, day_epoch
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -92,6 +93,7 @@ BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
 PEOPLE_FILE = BASE_DIR / "people.json"
 CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
+ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
@@ -682,6 +684,7 @@ def create_app(
     people_file: Path = PEOPLE_FILE,
     chores_file: Path = CHORES_FILE,
     events_file: Path = EVENTS_FILE,
+    activity_file: Path = ACTIVITY_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
@@ -1078,10 +1081,14 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         # The address is saved first, so a failed save never leaves a new token with the old address.
+        entry = action_started(request, f"Setting {key}", "change")
         try:
             settings_db.set(key, normalized, source="settings", changed_by=person["name"])
         except config_store.ConfigStoreError:
-            raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
+            failure = HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
+            action_finished(entry, failure)
+            raise failure
+        action_finished(entry)
         reload_settings()
         if entered_secret is not None:
             store = secret_store_ready()
@@ -1098,10 +1105,14 @@ def create_app(
         """Reset to the .env value: the stored value is removed, the history keeps it."""
         person = require_admin(request)
         field = check_writable(key)
+        entry = action_started(request, f"Setting {key}", "reset")
         try:
             settings_db.reset(key, changed_by=person["name"], env_value=(base_env.get(key) or "").strip())
         except config_store.ConfigStoreError:
-            raise HTTPException(status_code=503, detail="The settings database could not be written. Nothing was changed.")
+            failure = HTTPException(status_code=503, detail="The settings database could not be written. Nothing was changed.")
+            action_finished(entry, failure)
+            raise failure
+        action_finished(entry)
         reload_settings()
         return {"ok": True, "item": setting_item(field, stored_rows())}
 
@@ -1705,10 +1716,54 @@ def create_app(
             )
         return {"items": items, "message": message}
 
+    activity = ActionLog(activity_file)
+
+    def action_started(request: Request, target: str, action: str) -> Optional[str]:
+        """Writes the start of an action before it is sent (#22). If it cannot be written, nothing is sent."""
+        person = signed_in(request)
+        try:
+            return activity.begin(person["name"] if person else None, target, action)
+        except ActivityError as exc:
+            raise HTTPException(status_code=503, detail=f"{exc} Nothing was done.")
+
+    def action_finished(entry: Optional[str], failure: Optional[BaseException] = None) -> None:
+        """Writes the result. The detail of a failure is the server's own message, never a token or a request."""
+        if entry is None:
+            return
+        if failure is None:
+            activity.finish(entry, True, "Done")
+            return
+        detail = getattr(failure, "detail", None) or getattr(failure, "message", None)
+        activity.finish(entry, False, f"Failed: {detail}" if detail else "Failed: unexpected error, see the server log")
+
+    def logged(request: Request, target: str, action: str, run: Callable[[], Any]) -> Any:
+        entry = action_started(request, target, action)
+        try:
+            result = run()
+        except Exception as exc:
+            action_finished(entry, exc)
+            raise
+        action_finished(entry)
+        return result
+
+    @app.get("/api/activity")
+    def list_activity(request: Request, who: Optional[str] = None, target: Optional[str] = None,
+                      day_from: Optional[str] = None, day_to: Optional[str] = None):
+        """The action log, newest first. Admins only: it shows who did what. Dates are YYYY-MM-DD, both days included."""
+        require_admin(request)
+        try:
+            lo, hi = day_epoch(day_from), day_epoch(day_to)
+        except ActivityError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"items": activity.entries(who=who, target=target, day_from=lo,
+                                          day_to=(hi + 86400) if hi is not None else None)}
+
     @app.post("/api/vms/{vmid}/{action}")
-    def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"], host: str = DEFAULT_PVE_HOST):
-        data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM, host=host)
-        return {"ok": True, "vmid": vmid, "action": action, "host": host, "task": data}
+    def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"], request: Request, host: str = DEFAULT_PVE_HOST):
+        def run() -> dict[str, Any]:
+            data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM, host=host)
+            return {"ok": True, "vmid": vmid, "action": action, "host": host, "task": data}
+        return logged(request, f"VM {vmid} on {host}", action, run)
 
     @app.get("/api/containers")
     def list_containers():
@@ -1775,14 +1830,16 @@ def create_app(
         }
 
     @app.post("/api/containers/{host_name}/{container_name}/{action}")
-    def control_container(host_name: str, container_name: str, action: Literal["start", "stop", "restart"]):
-        target = target_for(host_name)
-        validate_container_name(container_name)
-        try:
-            run_ssh(target, f"podman {action} {container_name}", 20, merge_stderr=True)
-        except SshError as exc:
-            raise HTTPException(status_code=504 if exc.timed_out else 500, detail=str(exc))
-        return {"ok": True, "host": host_name, "container": container_name, "action": action}
+    def control_container(host_name: str, container_name: str, action: Literal["start", "stop", "restart"], request: Request):
+        def run() -> dict[str, Any]:
+            target = target_for(host_name)
+            validate_container_name(container_name)
+            try:
+                run_ssh(target, f"podman {action} {container_name}", 20, merge_stderr=True)
+            except SshError as exc:
+                raise HTTPException(status_code=504 if exc.timed_out else 500, detail=str(exc))
+            return {"ok": True, "host": host_name, "container": container_name, "action": action}
+        return logged(request, f"Container {container_name} on {host_name}", action, run)
 
     @app.get("/api/containers/{host_name}/{container_name}/logs")
     def get_container_logs(
@@ -1922,31 +1979,42 @@ def create_app(
     async def add_person(request: Request):
         require_admin(request)
         body = await read_json(request, 4096)
-        return {"person": people.add(body.get("name"), body.get("colour"), body.get("pin"), body.get("admin", False))}
+        return logged(request, f"Person {body.get('name')}", "add",
+                      lambda: {"person": people.add(body.get("name"), body.get("colour"), body.get("pin"), body.get("admin", False))})
 
     @app.patch("/api/people/{person_id}")
     async def edit_person(person_id: str, request: Request):
         require_admin(request)
         body = await read_json(request, 4096)
         changes = {k: body[k] for k in ("name", "colour", "admin") if k in body}
-        return {"person": people.update(person_id, changes)}
+        current = people.get(person_id) or {}
+        return logged(request, f"Person {current.get('name', person_id)}", "edit",
+                      lambda: {"person": people.update(person_id, changes)})
 
     @app.post("/api/people/{person_id}/pin")
     async def reset_pin(person_id: str, request: Request):
         """An admin resets a forgotten PIN. The person is signed out everywhere, so they sign in with the new one."""
         require_admin(request)
         body = await read_json(request, 4096)
-        people.set_pin(person_id, body.get("pin"))
-        sessions.drop_person(person_id)
-        return {"ok": True}
+        current = people.get(person_id) or {}
+
+        def run() -> dict[str, Any]:
+            people.set_pin(person_id, body.get("pin"))
+            sessions.drop_person(person_id)
+            return {"ok": True}
+        return logged(request, f"Person {current.get('name', person_id)}", "reset PIN", run)
 
     @app.delete("/api/people/{person_id}")
     def remove_person(person_id: str, request: Request):
         """Removes the person and signs them out. Their past events and chores stay, marked with their name."""
         require_admin(request)
-        people.remove(person_id)
-        sessions.drop_person(person_id)
-        return {"ok": True}
+        current = people.get(person_id) or {}
+
+        def run() -> dict[str, Any]:
+            people.remove(person_id)
+            sessions.drop_person(person_id)
+            return {"ok": True}
+        return logged(request, f"Person {current.get('name', person_id)}", "remove", run)
 
     chores = ChoreStore(chores_file)
 
