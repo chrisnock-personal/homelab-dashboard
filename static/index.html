@@ -3864,6 +3864,8 @@ function smWhole() {
   return h("div", { class: "stack" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Whole house"))), ...boxes);
 }
 
+/* The state legend's open or closed state survives the Home tab being rebuilt (#163 review). */
+let legendOpen = false;
 function renderSmartHome() {
   const view = $("home-view");
   const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.smKey : null;
@@ -3888,7 +3890,8 @@ function renderSmartHome() {
     h("div", { class: "cols" },
       h("div", { class: "stack" },
         h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Rooms")), h("span", { class: "sm" }, "From Home Assistant")),
-        h("details", { class: "legend-help" }, h("summary", {}, "What do these words mean?"),
+        h("details", { class: "legend-help", open: legendOpen, ontoggle: e => { legendOpen = e.currentTarget.open; } },
+          h("summary", { "data-sm-key": "legend-help" }, "What do these words mean?"),
           h("div", { class: "legend-states" },
             h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
             h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),

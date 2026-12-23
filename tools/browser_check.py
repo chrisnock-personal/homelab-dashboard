@@ -2151,6 +2151,13 @@ def home_layout_checks(browser, url):
           info["sameRow"] and info["bedH"] < info["hallH"] - 20, str(info))
     check("layout desktop: the legend is one tap away, not four lines",
           page.evaluate("() => !document.querySelector('.legend-help').open && document.querySelector('.legend-help summary').textContent === 'What do these words mean?'"))
+    page.click('.legend-help summary')
+    page.wait_for_timeout(100)
+    page.evaluate("() => renderSmartHome()")
+    page.wait_for_timeout(100)
+    check("layout desktop: the legend stays open after the Home tab re-renders",
+          page.evaluate("() => document.querySelector('.legend-help').open") is True
+          and page.evaluate("() => document.activeElement && document.activeElement.dataset.smKey") == "legend-help")
     ctx.close()
 
     ctx, page, errors = new_page(browser, 390, 844, theme="dark")
