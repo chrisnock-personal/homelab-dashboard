@@ -283,13 +283,15 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
 .ha-link{display:block;text-align:center;font-weight:600}
 .room-empty{padding:6px 0;color:var(--muted);font-size:13px}
+@media (max-width:1400px){section.block{scroll-margin-top:172px}} /* five or six tabs put the tools on a second line */
 @media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr}}
 @media (max-width:720px){
   header.top{padding:10px 14px;gap:10px;position:static}
   section.block{scroll-margin-top:12px}
   .brand{flex:1}
   nav.tabs{order:3;width:100%}
-  nav.tabs a{flex:1;min-width:0;padding:9px 4px;font-size:.92em}
+  nav.tabs{flex-wrap:wrap}
+  nav.tabs a{flex:1 0 auto;padding:9px 8px;font-size:.92em}
   .cal-layout{grid-template-columns:1fr}
   .cal-day{min-height:4.5rem}
   .cal-chip{font-size:11px}
@@ -387,9 +389,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+  </nav>
+  <nav class="sections" aria-label="Service cards" data-view="services" hidden>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a>
   </nav>
   <div class="tools">
     <button type="button" id="person-button" class="person-button">Sign in</button>
@@ -429,6 +434,28 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div id="certs-body"></div>
   </section>
 
+  <section class="block" id="vms">
+    <div class="head"><div class="head-l"><h2>Virtual machines</h2></div><span class="sm" id="vm-sub"></span></div>
+    <div id="vms-notice"></div>
+    <div id="vms-body" class="grid"></div>
+  </section>
+
+  <section class="block" id="containers">
+    <div class="head"><div class="head-l"><h2>Containers</h2></div><span class="sm" id="ct-sub"></span></div>
+    <div id="ct-notice"></div>
+    <div id="ct-body"></div>
+  </section>
+
+  <section class="block" id="cleanup">
+    <div class="head"><div class="head-l"><h2>Clean-up candidates</h2></div><span class="sm" id="cu-sub">Not read yet</span></div>
+    <div class="sm">Read only. Nothing on the hosts is changed from here. Press Check to read the hosts; this connects to each one, so it is not repeated on the normal refresh.</div>
+    <div><button type="button" id="cu-check" class="primary">Check</button></div>
+    <div id="cu-body"></div>
+  </section>
+</main>
+
+<main id="services-view" data-view="services" hidden>
+  <div id="services-empty" class="blank">Loading…</div>
   <section class="block" id="pihole" hidden>
     <div class="head"><div class="head-l"><h2>Pi-hole</h2></div><span class="sm">Read-only. Figures are for today, from each Pi-hole.</span></div>
     <div id="pihole-notice"></div>
@@ -451,25 +478,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Plex</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
     <div id="plex-notice"></div>
     <div id="plex-body"></div>
-  </section>
-
-  <section class="block" id="vms">
-    <div class="head"><div class="head-l"><h2>Virtual machines</h2></div><span class="sm" id="vm-sub"></span></div>
-    <div id="vms-notice"></div>
-    <div id="vms-body" class="grid"></div>
-  </section>
-
-  <section class="block" id="containers">
-    <div class="head"><div class="head-l"><h2>Containers</h2></div><span class="sm" id="ct-sub"></span></div>
-    <div id="ct-notice"></div>
-    <div id="ct-body"></div>
-  </section>
-
-  <section class="block" id="cleanup">
-    <div class="head"><div class="head-l"><h2>Clean-up candidates</h2></div><span class="sm" id="cu-sub">Not read yet</span></div>
-    <div class="sm">Read only. Nothing on the hosts is changed from here. Press Check to read the hosts; this connects to each one, so it is not repeated on the normal refresh.</div>
-    <div><button type="button" id="cu-check" class="primary">Check</button></div>
-    <div id="cu-body"></div>
   </section>
 </main>
 
@@ -652,10 +660,10 @@ const SOURCES = {
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
-  pihole: { url: "/api/pihole", draw: () => { renderPihole(); paintServiceStates(); } },
-  nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); paintServiceStates(); } },
-  arr: { url: "/api/arr", draw: () => { renderArr(); paintServiceStates(); } },
-  plex: { url: "/api/plex", draw: () => { renderPlex(); paintServiceStates(); } },
+  pihole: { url: "/api/pihole", draw: () => { renderPihole(); renderServicesEmpty(); paintServiceStates(); } },
+  nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
+  arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
+  plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
@@ -874,6 +882,15 @@ function renderCerts() {
       h("tbody", {}, rows))) : null);
 }
 
+/* What the Services tab says when no card is on it. */
+function renderServicesEmpty() {
+  const box = $("services-empty"), shown = CARD_SOURCES.some(id => !$(id).hidden), waiting = CARD_SOURCES.some(id => !store[id]);
+  box.hidden = shown;
+  if (shown) return;
+  if (waiting) { clear(box, "Loading…"); return; }
+  clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr and Plex get a card here once they are set up. An admin does that in ",
+    h("a", { href: "#settings", onclick: () => { settingsPage = "services"; if (settings) renderSettings(); } }, "Settings"), "."));
+}
 function renderPihole() {
   const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];
   const show = rows.length > 0 || !!(entry && entry.error);
@@ -1826,6 +1843,11 @@ function configReplace(item) {
 /* What was typed and not saved yet, so that it survives the page being drawn again. */
 const configDrafts = {}, addressSecretDrafts = {};
 function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; }
+/* What one person typed and did not save is never shown to the next one. */
+function forgetTyped() {
+  for (const drafts of [secretDrafts, configDrafts, addressSecretDrafts]) for (const key of Object.keys(drafts)) delete drafts[key];
+  secretOpen.clear();
+}
 /* One Save for a card: every field that was changed, one after the other. */
 async function configSave(items) {
   const changed = items.filter(i => Object.hasOwn(configDrafts, i.key)), saved = [];
@@ -1911,11 +1933,11 @@ const PAGE_KEYS = {
   advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST"],
 };
 const SERVICES = [
-  { id: "plex", name: "Plex", drives: "the Plex card (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
-  { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
-  { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
-  { id: "nzbget", name: "NZBGet", drives: "the NZBGet card (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
-  { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
+  { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
+  { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
+  { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
+  { id: "nzbget", name: "NZBGet", drives: "the NZBGet card on the Services tab (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
+  { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
 ];
@@ -2178,6 +2200,7 @@ async function loadPeopleIfAdmin() {
   catch (_) { people = []; }
 }
 function afterSignIn() {
+  forgetTyped();
   paintPerson();
   loadSettings();
 }
@@ -2185,6 +2208,7 @@ function personButton() {
   if (!session.person) return openSignIn();
   getJson("/api/session", sendJson("DELETE", {})).catch(() => {}).finally(() => {
     session = { setup_needed: false, person: null };
+    forgetTyped();
     paintPerson();
     loadSettings();
     openSignIn();
@@ -2962,19 +2986,20 @@ function renderSmartHome() {
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
 }
 
-/* ---------- tabs: /#infrastructure (and the older /#metrics) and section links such as /#disks open Infrastructure, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
+/* ---------- tabs: /#infrastructure (and the older /#metrics) and section links such as /#disks open Infrastructure, /#services and card links such as /#nzbget open Services, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
 let currentView = null;
 function linkedSection() {
   const el = $(location.hash.slice(1));
-  return el && $("top").contains(el) ? el : null;
+  return el && ($("top").contains(el) || $("services-view").contains(el)) ? el : null;
 }
 function showView() {
-  const next = location.hash === "#metrics" || location.hash === "#infrastructure" || linkedSection() ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
+  const linked = linkedSection();
+  const next = linked ? linked.closest("main").dataset.view : location.hash === "#services" ? "services" : location.hash === "#metrics" || location.hash === "#infrastructure" ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
-  for (const name of ["metrics", "bookmarks", "home", "family", "settings"]) {
+  for (const name of ["metrics", "services", "bookmarks", "home", "family", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }

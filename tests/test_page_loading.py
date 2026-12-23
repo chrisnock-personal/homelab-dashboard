@@ -41,3 +41,11 @@ def test_every_section_source_is_loaded():
 def test_cards_do_not_hold_up_or_fail_the_page():
     assert not names("CARD_SOURCES") & names("MAIN_SOURCES")
     assert "CARD_SOURCES" not in body("function updateStatus() {", "\n}")
+
+
+def test_the_cards_are_on_the_services_tab():
+    services = body('<main id="services-view"', "</main>")
+    infrastructure = body('<main id="top"', "</main>")
+    for card in names("CARD_SOURCES"):
+        assert f'id="{card}"' in services and f'id="{card}"' not in infrastructure
+        assert f'href="#{card}"' in body('aria-label="Service cards"', "</nav>")
