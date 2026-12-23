@@ -74,6 +74,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/config/status": {"ok": True, "error": ""},
         "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
         "/api/pihole": {"hosts": []},  # the four cards, not set up
+        "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/nzbget": {"configured": False, "row": None},
         "/api/arr": {"configured": False, "rows": []},
         "/api/plex": {"configured": False, "row": None},
@@ -708,6 +709,43 @@ def services_grid_checks(browser, url):
               and page.locator("#plex .service-note").inner_text().startswith("Read-only."))
         sizes = page.evaluate("['plex','jellyfin'].map(id => document.getElementById(id).getBoundingClientRect().width)")
         check(f"{name}: cards are at least 300px wide when side by side", width < 900 or min(sizes) >= 299, str(sizes))
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def linux_checks(browser, url):
+    """Linux machines card (#113): states, not-available values, last-good age, the configuration notice, hide and show. Sample data only (192.0.2.x)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3, "security": 0, "lists_stale": False, "os": "debian 12"}
+    machines = [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "nas-01", "status": "warning", "reasons": ["disk /srv 94% full", "1 failed service"],
+         "figures": {**figs, "temp_c": None, "updates": None}, "at": now - 60, "stale": False, "error": None},
+        {"name": "old-box", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True,
+         "error": "not answering; last values"},
+    ]
+    problems = ["'bad one' is not name|user@address (letters, digits, dots, dashes)"]
+    payload = {"machines": machines, "problems": problems}
+    for name, width, height, theme in (("linux", 1280, 900, "dark"), ("linux-900", 900, 900, "light"), ("linux-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/linux-machines": payload})
+        page.goto(url + "#services")
+        page.wait_for_selector("#linux:visible")
+        check(f"{name}: the card and its jump link show", page.is_visible("#jump-linux") and page.locator("#linux .linux-card").count() == 3)
+        check(f"{name}: status words read Up, Warning with reasons, and Unreachable",
+              "Up" in page.inner_text("#linux-body") and "Warning: disk /srv 94% full, 1 failed service" in page.inner_text("#linux-body")
+              and page.locator("#linux .linux-state.unreachable", has_text="Unreachable").count() == 1)
+        check(f"{name}: a value that is missing reads Not available, never 0", page.locator("#linux .linux-na").count() >= 2)
+        check(f"{name}: an unreachable machine says how old its last values are",
+              "Last values from" in page.inner_text("#linux-body"))
+        check(f"{name}: a bad LINUX_MACHINES entry is named on the card", "is not name|user@address" in page.inner_text("#linux-notice"))
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.get_by_role("button", name="Hide Linux machines").click()
+        check(f"{name}: a hidden card keeps only its name and a show button", not page.is_visible("#linux-body")
+              and page.get_by_role("button", name="Show Linux machines").is_visible())
+        page.get_by_role("button", name="Show Linux machines").click()
+        check(f"{name}: showing the card brings its body back", page.is_visible("#linux-body"))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
@@ -2149,6 +2187,7 @@ def main():
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
+            "linux": lambda: linux_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),

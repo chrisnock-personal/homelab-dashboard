@@ -2,6 +2,7 @@
 the dashboard only sends `lab-report`, answers are cached for 30 s, and the last good figures are kept.
 Offline only: example addresses (192.0.2.x), placeholder names, fake SSH runners; no real machines."""
 import json
+import os
 import time
 
 import pytest
@@ -33,6 +34,12 @@ def dumps(**changes):
 
 
 # parse_machines
+
+def test_duplicate_name_is_refused_with_a_message():
+    machines, problems = lm.parse_machines("pi-01|labmon@192.0.2.21, pi-01|labmon@192.0.2.22")
+    assert machines == [("pi-01", "labmon@192.0.2.21")]
+    assert len(problems) == 1 and "listed twice" in problems[0]
+
 
 def test_machines_are_name_and_target_pairs():
     machines, problems = lm.parse_machines("pi-01|labmon@192.0.2.21, nas|labmon@nas.example.lan")
@@ -248,4 +255,35 @@ def test_linux_route_needs_sign_in(client_factory):
     sign_in_admin(c)  # the gate applies once an admin exists
     anon = TestClient(c.app, base_url=SITE)
     assert anon.get("/api/linux-machines").status_code == 401
-    assert c.get("/api/linux-machines").json() == {"machines": []}  # no machines: no SSH at all
+    assert c.get("/api/linux-machines").json() == {"machines": [], "problems": []}  # no machines: no SSH at all
+
+
+
+# The real SSH runner, with a fake `ssh` on the PATH (no network)
+
+def fake_ssh_on_path(tmp_path, monkeypatch, body):
+    script = tmp_path / "ssh"
+    script.write_text("#!/bin/sh\n" + body + "\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+
+def test_capped_runner_returns_a_normal_reply(tmp_path, monkeypatch):
+    import app as app_module
+    fake_ssh_on_path(tmp_path, monkeypatch, "echo '{\"v\":1}'")
+    assert json.loads(app_module._run_ssh_capped("labmon@192.0.2.21", "lab-report", 5, lm.MAX_REPLY)) == {"v": 1}
+
+
+def test_capped_runner_stops_at_the_cap(tmp_path, monkeypatch):
+    import app as app_module
+    fake_ssh_on_path(tmp_path, monkeypatch, "head -c 40000 /dev/zero | tr '\\0' 'x'")
+    with pytest.raises(lm.ReportError, match="too large"):
+        app_module._run_ssh_capped("labmon@192.0.2.21", "lab-report", 5, lm.MAX_REPLY)
+
+
+def test_capped_runner_times_out(tmp_path, monkeypatch):
+    import app as app_module
+    fake_ssh_on_path(tmp_path, monkeypatch, "sleep 5")
+    with pytest.raises(app_module.SshError) as info:
+        app_module._run_ssh_capped("labmon@192.0.2.21", "lab-report", 0.5, lm.MAX_REPLY)
+    assert info.value.timed_out is True

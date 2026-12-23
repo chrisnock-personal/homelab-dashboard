@@ -1062,10 +1062,12 @@ function linuxUptime(s) {
 }
 function renderLinux() {
   const entry = store.linux, rows = entry && entry.data ? entry.data.machines : [];
-  const show = rows.length > 0 || !!(entry && entry.error);
+  const problems = entry && entry.data && entry.data.problems ? entry.data.problems : [];
+  const show = rows.length > 0 || problems.length > 0 || !!(entry && entry.error);
   $("linux").hidden = $("jump-linux").hidden = !show;
   if (!show) return;
-  clear($("linux-notice"), errorNotice(entry, "Linux machines"));
+  clear($("linux-notice"), errorNotice(entry, "Linux machines"),
+    problems.length ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not used. "), problems.join(". ")) : null);
   const cards = rows.map(m => {
     const word = m.status === "up" ? "Up" : m.status === "warning" ? `Warning: ${m.reasons.join(", ")}` : "Unreachable";
     const f = m.figures;
@@ -2208,6 +2210,7 @@ const SERVICES = [
   { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
   { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
+  { id: "linux", name: "Linux machines", drives: "the Linux machines card on the Services tab (CPU, disk, updates per machine)", keys: ["LINUX_MACHINES"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
 ];

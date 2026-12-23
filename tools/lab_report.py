@@ -86,12 +86,13 @@ def parse_df(output):
 
 
 def disks():
+    """df exits 1 when one mount is unreadable but still prints the rest, so its output is used either way."""
     cmd = ["df", "-lPk"] + [x for name in DF_EXCLUDE for x in ("-x", name)]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=3, check=True).stdout
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    return parse_df(out)
+    return parse_df(out) or None
 
 
 def temperature():
@@ -112,7 +113,7 @@ def temperature():
 def failed_units():
     try:
         out = subprocess.run(["systemctl", "list-units", "--state=failed", "--plain", "--no-legend"],
-                             capture_output=True, text=True, timeout=3)
+                             capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 0:
@@ -132,23 +133,12 @@ def updates():
     return data if isinstance(data, dict) else None
 
 
-def reboot_required(os_id):
-    """True, False or None (not known). Fedora asks dnf; Pi OS has no marker file that is verified to exist."""
-    if os_id == "fedora":
-        try:
-            out = subprocess.run(["dnf", "needs-restarting", "-r"], capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        text = (out.stdout + out.stderr).lower()
-        if out.returncode == 0:
-            return False
-        if out.returncode == 1 and "reboot" in text:
-            return True
-        return None
-    present = os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required")
-    if os_id == "raspbian":
-        return True if present else None  # absence is not verified on Pi OS
-    return present
+def reboot_required(upd):
+    """True when the marker file says so; otherwise the collector's answer (dnf, run hourly, never during an SSH call); else None."""
+    if os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required"):
+        return True
+    value = (upd or {}).get("reboot_required")
+    return value if isinstance(value, bool) else None
 
 
 def report():
@@ -157,6 +147,7 @@ def report():
     second = cpu_sample()
     total, avail = meminfo()
     osr = os_release()
+    upd = updates()
     return {
         "v": 1,
         "os": osr,
@@ -167,8 +158,8 @@ def report():
         "disks": disks(),
         "temp_c": temperature(),
         "failed_units": failed_units(),
-        "updates": updates(),
-        "reboot_required": reboot_required(osr["id"]),
+        "updates": upd,
+        "reboot_required": reboot_required(upd),
     }
 
 

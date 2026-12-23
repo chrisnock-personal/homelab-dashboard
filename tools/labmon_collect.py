@@ -46,9 +46,35 @@ def parse_apt_simulation(output):
 
 
 def parse_dnf_list(output):
-    """Package lines of `dnf check-upgrade` (the header and notes are skipped)."""
-    skip = ("Last metadata", "Obsoleting", "Upgrading", "Security:")
-    return sum(1 for line in output.splitlines() if line.strip() and not line.startswith(skip))
+    """Package lines of `dnf check-upgrade`: the list ends where the Obsoleting section starts."""
+    skip = ("Last metadata", "Upgrading", "Security:")
+    count = 0
+    for line in output.splitlines():
+        if line.startswith("Obsoleting"):
+            break
+        if line.strip() and not line.startswith(skip):
+            count += 1
+    return count
+
+
+def reboot_status():
+    """True, False or None. Fedora: dnf needs-restarting (hourly here, so the SSH call stays fast).
+    Debian family: the marker file. Raspberry Pi OS (also ID=debian on 64-bit): absence is not verified, so None."""
+    if os.path.exists("/usr/bin/dnf") or os.path.exists("/usr/bin/dnf5"):
+        try:
+            out = subprocess.run(["dnf", "needs-restarting", "-r"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if out.returncode == 0:
+            return False
+        if out.returncode == 1:
+            return True
+        return None
+    if os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required"):
+        return True
+    if os.path.exists("/etc/rpi-issue"):
+        return None
+    return False
 
 
 def apt_status():
@@ -67,7 +93,7 @@ def apt_status():
 def dnf_status():
     def check(extra):
         try:
-            out = subprocess.run(["dnf", "-q", "check-upgrade", *extra], capture_output=True, text=True, timeout=300)
+            out = subprocess.run(["dnf", "-q", "check-upgrade", "--cacheonly", *extra], capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.SubprocessError):
             return None
         if out.returncode == 0:
@@ -76,7 +102,7 @@ def dnf_status():
             return parse_dnf_list(out.stdout)
         return None  # any other code: unknown, not zero
     count = check([])
-    security = check(["--security"])
+    security = check(["--security"])  # check() adds --cacheonly: it never reaches the network or refreshes lists
     return {"count": count, "security": security, "lists_at": newest_mtime(DNF_CACHE)}
 
 
@@ -88,6 +114,7 @@ def collect():
         status = dnf_status()
     if status is None:
         status = {"count": None, "security": None, "lists_at": None}
+    status["reboot_required"] = reboot_status()
     status["checked_at"] = int(time.time())
     return status
 

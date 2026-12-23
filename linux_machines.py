@@ -34,7 +34,7 @@ TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}@[A-Za-z0-9._:-]{1,253}$"
 
 def parse_machines(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     """LINUX_MACHINES: name|user@address, comma separated. Returns the valid machines and a plain message per bad entry."""
-    machines, problems = [], []
+    machines, problems, names = [], [], set()
     for part in (text or "").split(","):
         part = part.strip()
         if not part:
@@ -44,6 +44,10 @@ def parse_machines(text: str) -> tuple[list[tuple[str, str]], list[str]]:
         if not sep or not NAME_RE.match(name) or not TARGET_RE.match(target):
             problems.append(f"'{part}' is not name|user@address (letters, digits, dots, dashes)")
             continue
+        if name in names:
+            problems.append(f"'{name}' is listed twice; the second entry is not used")
+            continue
+        names.add(name)
         machines.append((name, target))
     return machines, problems
 

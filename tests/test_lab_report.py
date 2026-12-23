@@ -81,20 +81,31 @@ def test_temperature_none_when_no_sensor(monkeypatch):
     assert lab.temperature() is None
 
 
-def test_reboot_on_fedora_needs_restarting(monkeypatch):
-    class Done:
-        def __init__(self, rc, out=""):
-            self.returncode, self.stdout, self.stderr = rc, out, ""
-
-    monkeypatch.setattr(lab.subprocess, "run", lambda *a, **k: Done(1, "Reboot is required"))
-    assert lab.reboot_required("fedora") is True
-    monkeypatch.setattr(lab.subprocess, "run", lambda *a, **k: Done(0))
-    assert lab.reboot_required("fedora") is False
+def test_reboot_marker_file_wins(monkeypatch):
+    monkeypatch.setattr(lab.os.path, "exists", lambda p: p == "/run/reboot-required")
+    assert lab.reboot_required({"reboot_required": False}) is True
 
 
-def test_reboot_on_pi_os_absence_is_not_false(monkeypatch):
+def test_reboot_comes_from_the_collector_file(monkeypatch):
     monkeypatch.setattr(lab.os.path, "exists", lambda p: False)
-    assert lab.reboot_required("raspbian") is None
+    assert lab.reboot_required({"reboot_required": False}) is False
+    assert lab.reboot_required({"reboot_required": True}) is True
+
+
+def test_reboot_unknown_is_none_not_false(monkeypatch):
+    monkeypatch.setattr(lab.os.path, "exists", lambda p: False)
+    assert lab.reboot_required(None) is None
+    assert lab.reboot_required({"reboot_required": "yes"}) is None
+
+
+def test_df_output_is_used_even_when_one_mount_fails(monkeypatch):
+    class Done:
+        returncode = 1
+        stdout = ("Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                  "/dev/sda1 100000 40000 60000 40% /\n")
+        stderr = "df: /mnt/locked: Permission denied"
+    monkeypatch.setattr(lab.subprocess, "run", lambda *a, **k: Done())
+    assert lab.disks() == [{"mount": "/", "size_kb": 100000, "used_kb": 40000}]
 
 
 def test_report_is_one_json_object_with_version(monkeypatch):
@@ -110,6 +121,15 @@ def test_report_is_one_json_object_with_version(monkeypatch):
     assert data["v"] == 1
     assert data["cpu_pct"] is None and data["failed_units"] is None  # unknown stays unknown
     json.dumps(data)
+
+
+def test_dnf_list_stops_at_the_obsoleting_section():
+    out = ("Last metadata expiration check: 0:10:00 ago.\n"
+           "bash.x86_64    5.2.26-1.fc40    updates\n"
+           "\n"
+           "Obsoleting Packages\n"
+           "oldlib.x86_64  1.0-1.fc40    updates\n")
+    assert collect.parse_dnf_list(out) == 1
 
 
 def test_apt_simulation_counts_upgrades_and_security():

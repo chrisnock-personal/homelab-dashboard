@@ -11,5 +11,6 @@ ExecStart=/usr/local/bin/labmon-collect
 TimeoutStartSec=300
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/labmon
+# dnf (Fedora) keeps its metadata cache in the user's home; the hyphen lets the unit start without it.
+ReadWritePaths=/var/lib/labmon -/home/labmon/.cache
 PrivateTmp=yes
