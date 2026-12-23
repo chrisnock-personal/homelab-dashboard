@@ -53,7 +53,7 @@ def test_newest_result_becomes_mbps_and_ms():
     assert row["ran_at"] == "2026-12-23 06:00:00"
     assert row["old"] is False
     request = seen[0]
-    assert request.url.params["per.page"] == "1" and request.url.params["sort"] == "-created_at"
+    assert request.url.params["page[size]"] == "1" and request.url.params["sort"] == "-created_at"
     assert request.headers["Accept"] == "application/json"
 
 
