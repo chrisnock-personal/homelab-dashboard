@@ -30,7 +30,7 @@ PIN_RE = re.compile(r"^[0-9]{4}$")
 LOCK_AFTER = 5          # wrong PINs before a person is locked out for a while
 LOCK_FIRST = 60         # seconds, then doubles on each further wrong PIN
 LOCK_MAX = 900          # at most 15 minutes
-SESSION_DAYS = 180      # lifetime of a sign-in on a device, counted from sign-in (use does not extend it)
+SESSION_DAYS = 30       # lifetime of a "Stay logged in" sign-in, counted from sign-in (use does not extend it)
 SETUP_TRIES = 10        # wrong setup codes before the code stops working
 
 
@@ -206,18 +206,59 @@ class PeopleStore:
 # ---------- sessions and sign-in limits (kept in memory: a restart asks people to sign in again) ----------
 
 class Sessions:
-    def __init__(self) -> None:
-        self._by_hash: dict[str, tuple[str, float]] = {}
+    """Sign-ins on devices. "Stay logged in" sessions are saved (as hashes) in sessions.json,
+    so they survive a dashboard restart, for up to SESSION_DAYS. Other sessions live in memory
+    only, end with the browser session (the cookie has no lifetime) and end at a restart."""
+
+    BROWSER_HOURS = 12  # cap on a browser-only session on the server, even while the browser stays open
+
+    def __init__(self, path: Optional[Path] = None) -> None:
+        self._path = Path(path) if path else None
+        self._by_hash: dict[str, tuple[str, float, bool]] = {}  # hash -> (person, expires, kept)
         self._lock = threading.Lock()
+        self._load()
 
     @staticmethod
     def _key(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def create(self, person_id: str) -> str:
+    def _load(self) -> None:
+        if not self._path or not self._path.exists():
+            return
+        try:
+            data = json.loads(self._path.read_text())
+        except (OSError, ValueError):
+            return  # a damaged file: nobody stays signed in, and the next save rewrites it
+        now = time.time()
+        for key, item in (data.get("sessions") or {}).items():
+            try:
+                person, expires = str(item["person"]), float(item["expires"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if expires > now:
+                self._by_hash[key] = (person, expires, True)
+
+    def _save(self) -> None:
+        if not self._path:
+            return
+        kept = {k: {"person": p, "expires": e} for k, (p, e, keep) in self._by_hash.items() if keep}
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._path.with_name(self._path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"sessions": kept}, f)
+        os.replace(tmp, self._path)
+
+    def create(self, person_id: str, stay: bool = False) -> str:
         token = secrets.token_urlsafe(32)
+        if stay:
+            expires = time.time() + SESSION_DAYS * 86400
+        else:
+            expires = time.time() + self.BROWSER_HOURS * 3600
         with self._lock:
-            self._by_hash[self._key(token)] = (person_id, time.time() + SESSION_DAYS * 86400)
+            self._by_hash[self._key(token)] = (person_id, expires, stay)
+            if stay:
+                self._save()
         return token
 
     def lookup(self, token: Optional[str]) -> Optional[str]:
@@ -232,12 +273,17 @@ class Sessions:
     def drop(self, token: Optional[str]) -> None:
         if token:
             with self._lock:
-                self._by_hash.pop(self._key(token), None)
+                if self._by_hash.pop(self._key(token), (None, None, False))[2]:
+                    self._save()
 
     def drop_person(self, person_id: str) -> None:
         with self._lock:
-            for key in [k for k, (pid, _) in self._by_hash.items() if pid == person_id]:
+            gone = [k for k, (pid, _, _) in self._by_hash.items() if pid == person_id]
+            kept_gone = any(self._by_hash[k][2] for k in gone)
+            for key in gone:
                 del self._by_hash[key]
+            if kept_gone:
+                self._save()
 
 
 class SignInGuard:

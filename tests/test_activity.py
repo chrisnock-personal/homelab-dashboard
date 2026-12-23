@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from activity_log import ANONYMOUS, UNKNOWN, ActionLog, ActivityError, day_epoch
 from app import create_app
-from conftest import SITE, admin_client, make_pve_transport, pve_settings, healthy_routes
+from conftest import SITE, admin_client, sign_in_admin, make_pve_transport, pve_settings, healthy_routes
 from people import PeopleStore
 
 
@@ -129,11 +129,13 @@ def test_vm_actions_are_logged_with_who_and_the_result(tmp_path):
     app = make_app(tmp_path)
     admin = admin_client(tmp_path / "people.json", app)
     assert admin.post("/api/vms/111/start").status_code == 200
+    # A signed-out visitor cannot stop a VM at all (#108), so nothing is logged for them.
     anon = TestClient(app, base_url=SITE)
-    assert anon.post("/api/vms/101/stop").status_code == 200
+    assert anon.post("/api/vms/101/stop").status_code == 401
+    assert admin.post("/api/vms/101/stop").status_code == 200
     rows = admin.get("/api/activity").json()["items"]
     assert [(r["who"], r["target"], r["action"], r["result"]) for r in rows] == [
-        (ANONYMOUS, "VM 101 on default", "stop", "Done"),
+        ("Owner", "VM 101 on default", "stop", "Done"),
         ("Owner", "VM 111 on default", "start", "Done"),
     ]
 
@@ -152,7 +154,7 @@ def test_an_action_prunes_entries_older_than_90_days(tmp_path):
     old = ActionLog(path, clock=Clock(1.0))  # a start in 1970
     old.finish(old.begin("Old Person", "VM 1 on default", "start"), True, "Done")
     app = make_app(tmp_path, activity_file=path)
-    assert TestClient(app, base_url=SITE).post("/api/vms/111/start").status_code == 200
+    assert sign_in_admin(TestClient(app, base_url=SITE)).post("/api/vms/111/start").status_code == 200
     assert "Old Person" not in path.read_text(encoding="utf-8")
     assert "VM 111" in path.read_text(encoding="utf-8")
 
@@ -162,7 +164,7 @@ def test_an_action_is_not_sent_when_its_start_cannot_be_written(tmp_path):
     blocker.write_text("x")
     record: list = []
     app = make_app(tmp_path, transport=make_pve_transport(healthy_routes(), record=record), activity_file=blocker / "activity.jsonl")
-    r = TestClient(app, base_url=SITE).post("/api/vms/111/start")
+    r = sign_in_admin(TestClient(app, base_url=SITE)).post("/api/vms/111/start")
     assert r.status_code == 503 and "Nothing was done" in r.json()["detail"]
     assert not [call for call in record if call[0] == "POST"]
 

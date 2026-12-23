@@ -2,7 +2,7 @@
 
 A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
 
-**Warning: the PIN is not a security boundary.** Sign-in only separates admins (who change Settings and People) from members. Anyone who can reach the port can still stop VMs and containers and use the Smart home controls. Run it only on a trusted network, and never expose it to the internet.
+**Warning: the 4-digit PIN is not strong protection.** It stops casual access on a shared screen. Infrastructure (host, VMs, containers, disks, backups, certificates, jobs, activity, history and config) and Settings need a signed-in person. Someone who can reach the port and guess a PIN can still get in, so run it only on a trusted network, and never expose it to the internet. Tick **Stay logged in** (off by default) to keep a device signed in for 30 days (saved on the server in `sessions.json`, beside `people.json`, mode 600, tokens stored as hashes); without it the sign-in ends when the browser closes, and the server ends it after 12 hours regardless. An admin's PIN reset ends that person's saved sessions.
 
 ![Dark overview with sample data](docs/screenshots/overview-dark.png)
 
@@ -190,6 +190,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
+| `DASHBOARD_READ_TOKEN` | Optional. A read-only token for lab scripts that read the VM list. Send it as `Authorization: Bearer <token>` on `GET /api/vms` only; it opens nothing else and cannot change anything. Use 24 characters or more, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. Scripts that used to read `/api/vms` without a sign-in need it now. |
 | `CLEANUP_OLD_DAYS` | Optional. Days before an unused image, a stopped container or a shut-off VM is flagged (default 30). |
 | `CLEANUP_KEEP` | Optional. Comma-separated names to protect, written as the tables show them: an image as `docker.io/example/app` or `docker.io/example/app:1`, or a container, volume or VM name. Kept items are never flagged. |
 | `CLEANUP_THROWAWAY` | Optional. Comma-separated VM names meant to be destroyed after a run. A shut-off one is flagged as still here. |

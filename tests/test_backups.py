@@ -5,7 +5,7 @@ import pytest
 import app as app_module
 import backups
 from app import create_app, load_settings
-from conftest import NODE, SITE, fake_ssh, healthy_routes, pve_settings
+from conftest import NODE, SITE, sign_in_admin, fake_ssh, healthy_routes, pve_settings
 from fastapi.testclient import TestClient
 
 DAY = 86400
@@ -210,7 +210,7 @@ def api(monkeypatch, tasks, denied="", asked=None, clock=None):
         data = tasks if path == f"/api2/json/nodes/{NODE}/tasks" else job_log(good=[101]) if path.endswith("/log") else routes.get(path)
         return httpx.Response(200, json={"data": data})
 
-    return TestClient(create_app(settings=pve_settings(), pve_transport=httpx.MockTransport(handler), ssh_runner=fake_ssh({})), base_url=SITE)
+    return sign_in_admin(TestClient(create_app(settings=pve_settings(), pve_transport=httpx.MockTransport(handler), ssh_runner=fake_ssh({})), base_url=SITE))
 
 
 def test_api_answers_and_keeps_ages_moving(monkeypatch):

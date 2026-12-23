@@ -119,6 +119,14 @@ def admin_client(people_file, app):
     return client
 
 
+def sign_in_admin(client, pin=ADMIN_PIN):
+    """Signs a client in as an admin through the app's own people store, with no file of its own (so the default people file is never written)."""
+    person = client.app.state.people.add("Owner", "#336699", pin, True)
+    response = client.post("/api/session", json={"id": person["id"], "pin": pin})
+    assert response.status_code == 200, response.text
+    return client
+
+
 @pytest.fixture
 def people_file(tmp_path):
     return tmp_path / "people.json"

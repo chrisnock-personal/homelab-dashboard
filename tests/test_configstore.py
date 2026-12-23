@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import config_store
 from config_store import ConfigStore, ConfigStoreError, PUBLIC_ERROR, apply_store
 from app import create_app, load_settings
-from conftest import fake_ssh, healthy_routes, make_pve_transport, pve_settings
+from conftest import fake_ssh, healthy_routes, make_pve_transport, pve_settings, sign_in_admin
 
 ENV = {
     "PVE_HOST": "https://pve.example.com:8006",
@@ -121,7 +121,7 @@ def test_config_status_endpoint_reports_ok_and_error(tmp_path):
                          bookmarks_file=tmp_path / "b.json", people_file=tmp_path / "p.json",
                          chores_file=tmp_path / "c.json", events_file=tmp_path / "e.json",
                          smarthome_file=tmp_path / "s.json")
-        return TestClient(app, base_url="http://192.0.2.80")
+        return sign_in_admin(TestClient(app, base_url="http://192.0.2.80"))
 
     assert client("").get("/api/config/status").json() == {"ok": True, "error": ""}
     body = client(PUBLIC_ERROR).get("/api/config/status").json()

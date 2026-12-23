@@ -81,7 +81,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/qbittorrent": {"configured": False, "row": None},
         "/api/calibre": {"configured": False, "row": None},
         "/api/music": {"configured": False, "row": None},
-        "/api/session": {"setup_needed": False, "person": None},
+        "/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "role": "admin"}},  # signed in by default; short name keeps the header one line at 900px; sign-in checks override this
         "/api/people/public": {"items": [{"id": "p1", "name": "Sam", "colour": "#cc6633"}, {"id": "p2", "name": "Mia", "colour": "#3366cc"}]},
     }
     replies.update(overrides)
@@ -1224,7 +1224,8 @@ def section_age_checks(browser, url):
     def about(text, seconds):
         """The test's own work also takes a moment, so a few seconds more are fine."""
         found = re.fullmatch(r"updated (\d+) s ago", text)
-        return bool(found) and seconds <= int(found[1]) <= seconds + 4
+        # Reads now begin once /api/session answers, a fraction of a second after the page loads, so the whole-second age can read one less.
+        return bool(found) and seconds - 1 <= int(found[1]) <= seconds + 4
 
     def start(clock="2026-01-02T03:04:05Z", held=(), **kw):
         """held: paths that get no answer until the test lets them go."""
@@ -1394,7 +1395,7 @@ def family_checks(browser, url):
     """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
     chores, calendar = family_sample()
-    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar})
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": {"setup_needed": False, "person": None}})
     page.goto(url)
     page.wait_for_selector("#tab-family")
     page.click("#tab-family")
@@ -1457,6 +1458,74 @@ def signin_checks(browser, url):
     check("sign-in: wrong PIN says so and clears the dots", dialog.locator(".pin-dots .dot.on").count() == 0)
     unexpected = [e for e in errors if "status of 401" not in e]  # the wrong-PIN answer is expected
     check("sign-in: no console errors besides the expected wrong-PIN answer", not unexpected, "; ".join(unexpected[:3]))
+    ctx.close()
+
+
+PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds")
+
+
+def gate_checks(browser, url):
+    """Signed out: Home and the other open tabs show no keypad and read no protected source; Infrastructure, Settings and Backups show the gate."""
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": None}})
+        asked = []
+        page.on("request", lambda req: asked.append(req.url) if any(part in req.url for part in PROTECTED_CALLS) else None)
+        page.goto(url + "#home")
+        page.wait_for_selector("#home-view", state="attached")
+        page.wait_for_timeout(600)
+        check(f"gate {label}: Home opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        check(f"gate {label}: Home reads no protected source while signed out", not asked, ", ".join(asked[:3]))
+        page.click("#tab-family")
+        page.wait_for_timeout(300)
+        check(f"gate {label}: Family opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        page.click("#tab-metrics")
+        page.wait_for_selector("#signin-dialog[open]")
+        check(f"gate {label}: Infrastructure opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
+        check(f"gate {label}: Infrastructure reads no protected source while signed out", not asked, ", ".join(asked[:3]))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#signin-gate:not([hidden])")
+        check(f"gate {label}: declined keypad leaves the gate in place of the page", page.locator("#top").is_hidden() and page.get_by_role("button", name="Sign in", exact=True).count() >= 1)
+        check(f"gate {label}: gate fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.evaluate("location.hash = '#home'")
+        page.wait_for_timeout(300)
+        page.click("#tab-metrics")
+        page.wait_for_selector("#signin-dialog[open]")
+        check(f"gate {label}: a second visit to Infrastructure asks again", page.locator("#signin-dialog[open]").count() == 1)
+        page.keyboard.press("Escape")
+        page.click("#tab-settings")
+        page.wait_for_selector("#signin-dialog[open]")
+        check(f"gate {label}: Settings opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#signin-gate:not([hidden])")
+        page.click("#tab-backups")
+        page.wait_for_timeout(300)
+        check(f"gate {label}: Backups shows the gate without the keypad", page.locator("#signin-dialog[open]").count() == 0 and page.locator("#signin-gate").is_visible())
+        if label == "desktop":
+            page.click("#tab-metrics")
+            page.wait_for_selector("#signin-dialog[open]")
+            page.route("**/api/session", lambda route, req: route.fulfill(json={"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}) if req.method == "POST" else route.continue_())
+            page.get_by_role("button", name="Sign in as Sam").click()
+            page.keyboard.type("1234")
+            page.wait_for_selector("#signin-dialog[open]", state="detached")
+            page.wait_for_timeout(300)
+            check(f"gate {label}: after sign-in the Infrastructure page returns", page.locator("#signin-gate").is_hidden() and page.locator("#top").is_visible())
+        # The mock has no route for Calendar or the Settings reads made after sign-in, so their 404s are expected here.
+        unexpected = [e for e in errors if "status of 401" not in e and "status of 404" not in e]
+        check(f"gate {label}: no console errors", not unexpected, "; ".join(unexpected[:3]))
+
+        ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 900, theme="dark")
+    install_routes(page, overrides={"/api/session": {"setup_needed": True, "person": None}})
+    asked = []
+    page.on("request", lambda req: asked.append(req.url) if any(part in req.url for part in PROTECTED_CALLS) else None)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("#top:not([hidden])")
+    page.wait_for_timeout(400)
+    check("gate first run: no sign-in is asked", page.locator("#signin-dialog[open]").count() == 0 and page.locator("#signin-gate").is_hidden())
+    check("gate first run: setup is offered", page.get_by_text("Set up the first admin").count() >= 1)
+    check("gate first run: no protected source is read before setup", not asked, ", ".join(asked[:3]))
     ctx.close()
 
 
@@ -2006,7 +2075,7 @@ def main():
             "search": lambda: search_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: services_checks(browser, url),
-            "signin": lambda: signin_checks(browser, url),
+            "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
