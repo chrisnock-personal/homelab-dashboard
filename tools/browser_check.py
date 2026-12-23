@@ -573,7 +573,11 @@ def backups_checks(browser, url):
     listed = [job("Health checks", "automation", "not_checked", "Not checked", items=[{"name": "Image clean-up", "schedule": "Sunday 04:00", "note": ""}]),
               job("Proxy config backup", "backup", "not_checked", "Not checked"),
               job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00",
-                  retention="Keep 1 weekly", next_run=1798333200, last_run={"age": 90000, "words": "failed"})]
+                  retention="Keep 1 weekly", next_run=1798333200, last_run={"age": 90000, "words": "failed"}),
+              job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
+              job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200, items=[
+                  {"name": name, "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200}
+                  for name in ("Old logs", "Temporary files")])]
     for name, width, height, theme in (("backups", 1280, 900, "dark"), ("backups-light", 1280, 900, "light"), ("backups-phone", 390, 844, "dark")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
@@ -583,12 +587,23 @@ def backups_checks(browser, url):
         check(f"{name}: the failed job comes first, with schedule, retention, last and next run",
               all(t in first for t in ("VM backups", "Failed: 1 of 6 VMs", "sun 01:00", "Keep 1 weekly", "25 h ago, failed")) and "Not read" not in first)
         check(f"{name}: a job without a source says Not checked, never OK", "Not checked" in page.locator(".job", has_text="Proxy config").inner_text()
-              and page.locator(".job.ok").count() == 0)
+              and "green" not in page.locator(".job", has_text="Proxy config").get_attribute("class"))
+        looks = page.evaluate("""() => {
+            const probe = document.body.appendChild(document.createElement('i'));
+            probe.style.color = 'var(--good)';
+            const good = getComputedStyle(probe).color;
+            probe.remove();
+            return [...document.querySelectorAll('.job')].map(j => [j.querySelector('h3').textContent,
+              getComputedStyle(j).borderTopColor === good, getComputedStyle(j.querySelector('.svc-state')).backgroundColor === good]);
+        }""")
+        check(f"{name}: only the jobs that ran OK have a green edge and badge",
+              sorted(n for n, edge, badge in looks if edge and badge) == ["Photo library backup", "Weekly tidy-up"]
+              and not any(edge or badge for n, edge, badge in looks if n not in ("Photo library backup", "Weekly tidy-up")), str(looks))
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
-        page.get_by_role("button", name="Automations (1)").click()
-        check(f"{name}: a filter chip shows only its jobs", page.locator(".job").count() == 1 and "Image clean-up" in page.text_content(".job"))
+        page.get_by_role("button", name="Automations (2)").click()
+        check(f"{name}: a filter chip shows only its jobs", page.locator(".job").count() == 2 and "Image clean-up" in page.text_content("#backups-view"))
         page.get_by_role("button", name="Missed (0)").click()
         check(f"{name}: Missed says it is not detected", "not detected" in page.inner_text("#backups-view .empty"))
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
@@ -597,7 +612,10 @@ def backups_checks(browser, url):
                job("Checks", "automation", "missed", "Missed: 1 of 2", result="", items=[
                    {"name": "Image clean-up", "schedule": "Sunday 04:00", "note": "", "state": "missed", "words": "Missed", "result": "done", "age": 900000},
                    {"name": "Health check", "schedule": "Daily 04:10", "note": "", "state": "ok", "words": "OK", "result": "fine", "age": 3600}]),
-               job("Podman update", "automation", "off", "Turned off by owner", result="")]
+               job("Podman update", "automation", "off", "Turned off by owner", result=""),
+               job("Mixed checks", "automation", "ok", "OK: 1 of 2", result="", age=600, items=[
+                   {"name": "Disk check", "schedule": "Daily 04:20", "note": "", "state": "ok", "words": "OK", "result": "fine", "age": 600},
+                   {"name": "Old sync", "schedule": "Daily 04:30", "note": "", "state": "off", "words": "Off", "result": "", "age": None}])]
     for name, problem in (("job-results", None), ("job-results-old", "The job status file is old: last written 5 hours ago")):
         ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": watched,
@@ -611,6 +629,8 @@ def backups_checks(browser, url):
         page.wait_for_selector(".job")
         shown = page.inner_text("#backups-view")
         check(f"{name}: the file's words are plain text, with each item's result", "no space <b>left</b>" in shown and "Missed · done" in shown and "OK · fine" in shown)
+        check(f"{name}: a group with an item that is off is not green",
+              "green" not in page.locator(".job", has_text="Mixed checks").get_attribute("class"))
         check(f"{name}: a switched-off job has a neutral badge and is not under Needs attention",
               "Turned off by owner" in page.inner_text(".job.off .svc-state") and "Podman" not in strip)
         check(f"{name}: the page says when the file is old", ("Those jobs show Not checked" in shown) == bool(problem))
