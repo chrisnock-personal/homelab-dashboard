@@ -880,6 +880,47 @@ def container_refresh_loop_checks(browser, url):
     ctx.close()
 
 
+def phone_layout_checks(browser, url):
+    """Issues #134 and #135 at 390 px: the Infrastructure Jump to row wraps and the host cards sit in one column;
+    the Down alerts history keeps each label in one column with its value to the right, and every Settings
+    sub-tab shows. Sample data only."""
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("nav.sections a", state="attached")
+    links = page.locator("nav.sections[data-view=metrics] a:visible")
+    rights = [links.nth(i).bounding_box()["x"] + links.nth(i).bounding_box()["width"] for i in range(links.count())]
+    check("phone-135: every Jump to link is on screen", links.count() > 0 and all(r <= 390 for r in rights), f"rightmost {round(max(rights)) if rights else 0}px")
+    check("phone-135: the Jump to row does not scroll sideways", page.evaluate("document.querySelector('nav.sections[data-view=metrics]').scrollWidth <= document.querySelector('nav.sections[data-view=metrics]').clientWidth + 1"))
+    cards = page.locator(".kpis > .card")
+    lefts = {round(cards.nth(i).bounding_box()["x"]) for i in range(cards.count())}
+    check("phone-135: the host cards are in one column (no card left alone in a row)", cards.count() >= 2 and len(lefts) == 1, f"{cards.count()} cards, {len(lefts)} columns")
+    check("phone-135: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("phone-135: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    site = RealApp()
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Plex", "down", False, "ntfy refused the message (HTTP 500), so the alert was not delivered to the phone")
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Pi-hole", "recovered", True)
+    ctx, page, errors = signed_in_page(site, browser, 390, 844, theme="dark")
+    page.goto(site.url + "#settings")
+    page.locator("nav.set-nav button[data-page=alerts]").click()
+    page.wait_for_selector(".alert-history tbody tr", state="visible")
+    subs = page.locator("nav.set-nav button")
+    sub_rights = [subs.nth(i).bounding_box()["x"] + subs.nth(i).bounding_box()["width"] for i in range(subs.count())]
+    check("phone-134: every Settings sub-tab is on screen (none cut off)", subs.count() > 0 and all(r <= 390 for r in sub_rights), f"rightmost {round(max(sub_rights)) if sub_rights else 0}px")
+    rows = page.locator(".alert-history tbody tr")
+    check("phone-134: each history cell is a label-left, value-right pair", rows.count() == 2 and page.evaluate(
+        "[...document.querySelectorAll('.alert-history tbody td[data-label]')].length > 0 && [...document.querySelectorAll('.alert-history tbody td[data-label]')].every(td => getComputedStyle(td).textAlign === 'right' && getComputedStyle(td).display === 'flex' && getComputedStyle(td, '::before').textAlign === 'left')"))
+    note = page.locator(".alert-history td[data-label=Note]", has_text="ntfy refused")
+    box = note.bounding_box()
+    check("phone-134: the Note value stays on screen", box is not None and box["x"] + box["width"] <= 390 and "ntfy refused" in note.inner_text(), f"right edge {round(box['x'] + box['width']) if box else 0}px")
+    check("phone-134: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    other = [e for e in errors if "503 (Service Unavailable)" not in e]
+    check("phone-134: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
+    ctx.close()
+
+
 def speedtracker_checks(browser, url):
     """Issue #147: the Speedtest Tracker card on the Services tab. Sample data and example addresses only.
     A missing figure shows as not measured, never 0; a failed run and an old result are said so; the Home Assistant
@@ -2783,6 +2824,7 @@ def main():
             "container-width": lambda: container_width_checks(browser, url),
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
+            "phone-layout": lambda: phone_layout_checks(browser, url),
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),

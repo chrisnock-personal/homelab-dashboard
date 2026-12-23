@@ -136,7 +136,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
 .svc-state.bad{color:var(--bad);border-color:var(--bad)}
-@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row{grid-template-columns:minmax(0,1fr) auto}.set-layout .cfg-row>b{grid-column:1;grid-row:1}.set-layout .cfg-state{grid-column:2}.set-layout .cfg-field{grid-column:1/-1;grid-row:auto}.set-layout .cfg-state button{min-height:44px}.set-layout .card-acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-layout .card-acts button{min-height:44px}.set-layout .card-acts:has(button:nth-child(3):last-child) .primary{grid-column:1/-1}.set-layout .card-acts button:only-child,.set-layout .card-acts:not(:has(button:nth-child(3):last-child)) button:last-child:nth-child(odd){grid-column:1/-1}}
+@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;flex-wrap:wrap;overflow:visible;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row{grid-template-columns:minmax(0,1fr) auto}.set-layout .cfg-row>b{grid-column:1;grid-row:1}.set-layout .cfg-state{grid-column:2}.set-layout .cfg-field{grid-column:1/-1;grid-row:auto}.set-layout .cfg-state button{min-height:44px}.set-layout .card-acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-layout .card-acts button{min-height:44px}.set-layout .card-acts:has(button:nth-child(3):last-child) .primary{grid-column:1/-1}.set-layout .card-acts button:only-child,.set-layout .card-acts:not(:has(button:nth-child(3):last-child)) button:last-child:nth-child(odd){grid-column:1/-1}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 .pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
@@ -400,7 +400,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .cal-layout{grid-template-columns:1fr}
   .cal-day{min-height:4.5rem}
   .cal-chip{font-size:11px}
-  nav.sections{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;margin:0}
+  nav.sections{flex-wrap:wrap;white-space:normal;margin:0}
   main{padding:16px 12px 40px;gap:22px}
   .tools{margin-left:0;width:100%;order:4}
   .tools input[type=search]{flex:1 1 150px;width:auto;min-width:150px}
@@ -413,7 +413,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
   .acts button,.acts a{min-height:34px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
-  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis{grid-template-columns:minmax(0,1fr)}
   .kpi:last-child:nth-child(odd){grid-column:1/-1}
   .kpi .big{font-size:24px}
   .glance{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -428,7 +428,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   table.tbl tr{padding:12px 14px;border-top:1px solid var(--border)}
   table.tbl tr:first-child{border-top:0}
   table.tbl td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-  table.tbl td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 auto}
+  table.tbl td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 7.5em;text-align:left}
+  table.tbl td{text-align:right}
   table.tbl td.name-cell::before{content:none}
   table.tbl td.actions-cell{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;justify-content:flex-start}
   table.tbl td.actions-cell::before{content:none}
