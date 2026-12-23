@@ -182,7 +182,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Infrastructure tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -515,6 +515,37 @@ def signed_in_page(site, browser, *args, **kw):
     return ctx, page, errors
 
 
+def services_checks(browser, url):
+    """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#services")
+    page.wait_for_selector("#services-empty h2")
+    check("services: with nothing set up the tab says so and points to Settings",
+          "No services are set up" in page.inner_text("#services-empty") and page.locator("#services-empty a", has_text="Settings").is_visible())
+    check("services: the tab is marked and no card shows", page.get_attribute("#tab-services", "aria-current") == "page"
+          and not any(page.is_visible(f"#{c}") for c in ("pihole", "nzbget", "arr", "plex")))
+    ctx.close()
+    row = {"error": None, "stale": False, "at": 1797984000, "streams": 1, "viewers": 1, "paused": 0, "libraries": [{"name": "Films", "items": 3}]}
+    for name, width, height in (("services", 1280, 900), ("services-phone", 390, 844)):
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/plex": {"configured": True, "row": row}})
+        page.goto(url + "#plex")
+        page.wait_for_selector("#plex:visible")
+        check(f"{name}: an old card link opens the Services tab", page.is_visible("#services-view") and not page.is_visible("#top")
+              and page.get_attribute("#tab-services", "aria-current") == "page")
+        check(f"{name}: only the set up card shows, with its jump link and Refresh", page.is_visible("#jump-plex") and not page.is_visible("#jump-nzbget")
+              and not page.is_visible("#nzbget") and not page.is_visible("#services-empty") and page.get_by_role("button", name="Refresh Plex").is_visible())
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        page.click("#tab-metrics")
+        page.wait_for_selector("#vms-body .card")
+        check(f"{name}: Infrastructure has no service cards", page.is_visible("#vms") and not page.is_visible("#plex"))
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def settings_page(page, name):
     """Show one group of the Settings tab."""
     page.click(f'#settings-view [data-page="{name}"]')
@@ -751,7 +782,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Family", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -762,7 +793,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Smart home", "Family", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -1807,6 +1838,7 @@ def main():
             "smarthome": lambda: smarthome_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
+            "services": lambda: services_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
