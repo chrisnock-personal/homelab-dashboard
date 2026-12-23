@@ -429,7 +429,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -522,6 +522,30 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Plex</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
     <div id="plex-notice"></div>
     <div id="plex-body"></div>
+  </section>
+
+  <section class="block" id="jellyfin" hidden>
+    <div class="head"><div class="head-l"><h2>Jellyfin</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
+    <div id="jellyfin-notice"></div>
+    <div id="jellyfin-body"></div>
+  </section>
+
+  <section class="block" id="qbittorrent" hidden>
+    <div class="head"><div class="head-l"><h2>qBittorrent</h2></div><span class="sm">Read-only. Speed and queue right now.</span></div>
+    <div id="qbittorrent-notice"></div>
+    <div id="qbittorrent-body"></div>
+  </section>
+
+  <section class="block" id="calibre" hidden>
+    <div class="head"><div class="head-l"><h2>Calibre</h2></div><span class="sm">Read-only. Library size and recent additions.</span></div>
+    <div id="calibre-notice"></div>
+    <div id="calibre-body"></div>
+  </section>
+
+  <section class="block" id="music" hidden>
+    <div class="head"><div class="head-l"><h2>Music Assistant</h2></div><span class="sm">Read-only. What is playing and connected players.</span></div>
+    <div id="music-notice"></div>
+    <div id="music-body"></div>
   </section>
 
   <section class="block" id="speed" hidden>
@@ -718,6 +742,10 @@ const SOURCES = {
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
+  jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
+  qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
+  calibre: { url: "/api/calibre", draw: () => { renderMedia("calibre"); renderServicesEmpty(); paintServiceStates(); } },
+  music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
   backups: { url: "/api/backups", wait: 120000, draw: () => { if (store.vms) renderVms(); } },
@@ -735,7 +763,7 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "arr", "plex"];
+const CARD_SOURCES = ["pihole", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
@@ -782,7 +810,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", nzbget: "nzbget", arr: "arr", plex: "plex", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", nzbget: "nzbget", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -955,7 +983,7 @@ function renderServicesEmpty() {
   box.hidden = shown;
   if (shown) return;
   if (waiting) { clear(box, "Loading…"); return; }
-  clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr and Plex get a card here once they are set up. An admin does that in ",
+  clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant get a card here once they are set up. An admin does that in ",
     h("a", { href: "#settings", onclick: () => { settingsPage = "services"; if (settings) renderSettings(); } }, "Settings"), "."));
 }
 /* The speed-test readings come with the smart home, so the card is drawn from that read. */
@@ -1066,6 +1094,44 @@ function renderPlex() {
     h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
       h("div", { class: "pihole-head" }, h("b", {}, "Plex server"), r.stale ? h("span", { class: "tag" }, "Old data") : null),
       h("div", { class: "pihole-figs" }, figures),
+      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null)));
+}
+
+/* Jellyfin, qBittorrent, Calibre and Music Assistant share one card shape. */
+const MEDIA_CARDS = {
+  jellyfin: { name: "Jellyfin", lines: (r) => r.streams === null ? null : [
+    h("div", {}, h("b", {}, `${r.streams}`), " stream(s) now", r.paused ? `, ${r.paused} paused` : ""),
+    r.watching.length ? h("div", {}, `Watching: ${r.watching.join(", ")}`) : null,
+    r.libraries.map(l => h("div", {}, `${l.name}: ${l.items} items`))] },
+  qbittorrent: { name: "qBittorrent", lines: (r) => r.down_mbps === null ? null : [
+    h("div", {}, h("b", {}, `${r.down_mbps} MB/s`), " down, ", h("b", {}, `${r.up_mbps} MB/s`), " up"),
+    h("div", {}, `${r.downloading} downloading, ${r.waiting} waiting or stalled`),
+    r.eta_s === null ? null : h("div", {}, `Time left: about ${formatDuration(r.eta_s)}`),
+    r.connection && r.connection !== "connected" ? h("div", {}, `Connection: ${r.connection}`) : null] },
+  calibre: { name: "Calibre", lines: (r) => r.books === null ? null : [
+    h("div", {}, h("b", {}, `${r.books}`), " books"),
+    r.recent.length ? h("div", {}, "Recently added:") : null,
+    r.recent.map(b => h("div", {}, b.authors ? `${b.title}, ${b.authors}` : b.title))] },
+  music: { name: "Music Assistant", lines: (r) => r.players === null ? null : [
+    h("div", {}, h("b", {}, `${r.players}`), " player(s) connected"),
+    r.playing.length ? r.playing.map(p => h("div", {}, h("b", {}, p.player), ": ",
+      [p.title, p.artist].filter(Boolean).join(", ") || "Playing", p.queued === null ? "" : ` (${p.queued} in the queue)`))
+      : h("div", {}, "Nothing playing")] },
+};
+function renderMedia(id) {
+  const card = MEDIA_CARDS[id], entry = store[id], data = entry && entry.data;
+  const show = !!(data && data.configured) || !!(entry && entry.error);
+  $(id).hidden = $(`jump-${id}`).hidden = !show;
+  if (!show) return;
+  clear($(`${id}-notice`), errorNotice(entry, card.name));
+  const r = data && data.row;
+  if (!r) { clear($(`${id}-body`), null); return; }
+  const lines = card.lines(r);
+  const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  clear($(`${id}-body`), h("div", { class: "pihole-grid" },
+    h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
+      h("div", { class: "pihole-head" }, h("b", {}, card.name), r.stale ? h("span", { class: "tag" }, "Old data") : null),
+      h("div", { class: "pihole-figs" }, lines ? h("div", {}, lines) : h("span", { class: "sm" }, r.error || "No figures yet.")),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null)));
 }
 
@@ -2047,6 +2113,10 @@ const SERVICES = [
   { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
   { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
   { id: "nzbget", name: "NZBGet", drives: "the NZBGet card on the Services tab (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
+  { id: "jellyfin", name: "Jellyfin", drives: "the Jellyfin card on the Services tab (who is watching, library sizes)", keys: ["JELLYFIN_URL"], secret: "JELLYFIN_API_KEY" },
+  { id: "qbittorrent", name: "qBittorrent", drives: "the qBittorrent card on the Services tab (speed and queue)", keys: ["QBITTORRENT_URL", "QBITTORRENT_USERNAME"], secret: "QBITTORRENT_PASSWORD" },
+  { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
+  { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },

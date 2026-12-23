@@ -77,6 +77,10 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/nzbget": {"configured": False, "row": None},
         "/api/arr": {"configured": False, "rows": []},
         "/api/plex": {"configured": False, "row": None},
+        "/api/jellyfin": {"configured": False, "row": None},
+        "/api/qbittorrent": {"configured": False, "row": None},
+        "/api/calibre": {"configured": False, "row": None},
+        "/api/music": {"configured": False, "row": None},
         "/api/session": {"setup_needed": False, "person": None},
         "/api/people/public": {"items": [{"id": "p1", "name": "Sam", "colour": "#cc6633"}, {"id": "p2", "name": "Mia", "colour": "#3366cc"}]},
     }

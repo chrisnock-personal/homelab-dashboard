@@ -27,16 +27,23 @@ SECRET_KEYS = {
     "PVE_TOKEN_SECRET": ("Proxmox token secret", "Only the secret. Needs PVEAuditor; add VM.PowerMgmt only if VM actions stay on"),
     "HA_TOKEN": ("Home Assistant token", "A long-lived access token from your Home Assistant profile"),
     "PLEX_TOKEN": ("Plex token", "The X-Plex-Token from Plex's web app. Never shown again after saving"),
+    "JELLYFIN_API_KEY": ("Jellyfin API key", "Dashboard > API Keys in Jellyfin. It has admin rights"),
+    "QBITTORRENT_PASSWORD": ("qBittorrent password", "The Web UI password. This login has full control of qBittorrent"),
+    "CALIBRE_PASSWORD": ("Calibre password", "Only if the Content server asks for one. Use a read-only user"),
+    "MUSICASSISTANT_TOKEN": ("Music Assistant token", "A long-lived token, best from a limited user. It lasts a year"),
     "NZBGET_PASSWORD": ("NZBGet password", "The password of the NZBGet user above"),
     "SONARR_API_KEY": ("Sonarr API key", "Settings > General > Security in Sonarr"),
     "RADARR_API_KEY": ("Radarr API key", "Settings > General > Security in Radarr"),
     "NTFY_TOKEN": ("ntfy access token", "Only for a protected ntfy topic. Leave unset for a public one"),
 }
 # Card secrets: set on the Settings tab. Changing the address beside one needs the secret entered again.
-CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "NTFY_TOKEN")
+CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "NTFY_TOKEN",
+                    "JELLYFIN_API_KEY", "QBITTORRENT_PASSWORD", "CALIBRE_PASSWORD", "MUSICASSISTANT_TOKEN")
 CARD_URL_SECRETS = {
     "PLEX_URL": "PLEX_TOKEN", "NZBGET_URL": "NZBGET_PASSWORD", "SONARR_URL": "SONARR_API_KEY",
     "RADARR_URL": "RADARR_API_KEY", "NTFY_URL": "NTFY_TOKEN",
+    "JELLYFIN_URL": "JELLYFIN_API_KEY", "QBITTORRENT_URL": "QBITTORRENT_PASSWORD",
+    "CALIBRE_URL": "CALIBRE_PASSWORD", "MUSICASSISTANT_URL": "MUSICASSISTANT_TOKEN",
 }
 # Per-host Proxmox tokens (PVE_EXTRA_HOSTS) use the key PVE_TOKEN_SECRET:<host name>.
 HOST_KEY_PREFIX = "PVE_TOKEN_SECRET:"

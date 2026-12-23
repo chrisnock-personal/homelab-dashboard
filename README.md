@@ -1,6 +1,6 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr and Plex, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
 
 **Warning: the PIN is not a security boundary.** Sign-in only separates admins (who change Settings and People) from members. Anyone who can reach the port can still stop VMs and containers and use the Smart home controls. Run it only on a trusted network, and never expose it to the internet.
 
@@ -9,7 +9,7 @@ A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage
 Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [dark](docs/screenshots/phone-dark.png), [light](docs/screenshots/phone-light.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
 
 ## What it shows
-The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section. `/#services` opens **Services**, with the Pi-hole, NZBGet, Sonarr/Radarr, Plex and Internet speed cards that are set up (the speed card shows the `internet[]` readings from `smarthome.json`); card links such as `/#nzbget` open it at that card. `/#settings` opens Settings.
+The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section. `/#services` opens **Services**, with the Pi-hole, NZBGet, Sonarr/Radarr, Plex, Jellyfin, qBittorrent, Calibre, Music Assistant and Internet speed cards that are set up (the speed card shows the `internet[]` readings from `smarthome.json`); card links such as `/#nzbget` open it at that card. `/#settings` opens Settings.
 
 - **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
 - **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
@@ -173,6 +173,10 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `RADARR_API_KEY` | Optional. Radarr's API key, same rules as `SONARR_API_KEY`. |
 | `PLEX_URL` | Optional. Address of the Plex Media Server for the Plex card, for example `https://192.0.2.63:32400`. Read-only: streams, viewers and library sizes. |
 | `PLEX_TOKEN` | Optional. A Plex token from the server owner's account. Kept on the server, sent only in a header, never shown on the page. A token from the owner's account can see wide account data. |
+| `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. The Jellyfin card: streams, who is watching, library counts. The API key has admin rights in Jellyfin. |
+| `QBITTORRENT_URL`, `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD` | Optional. The qBittorrent card: speed and queue. The card is hidden until all three are set. This login has full control; the dashboard only reads. |
+| `CALIBRE_URL`, `CALIBRE_USERNAME`, `CALIBRE_PASSWORD` | Optional. The Calibre card: library size and recent additions, from the calibre Content server (not Calibre-Web). Leave user and password empty if accounts are off. |
+| `MUSICASSISTANT_URL`, `MUSICASSISTANT_TOKEN` | Optional. The Music Assistant card: what is playing and connected players. Long-lived tokens expire after a year. |
 | `PODMAN_HOSTS` | Comma-separated `name:user@address` pairs, for example `container-host-a:deploy@192.0.2.10` |
 | `VM_MEMORY_HOSTS` | Optional. Comma-separated `vmid:host-name` pairs, where the host name is one of the `PODMAN_HOSTS` names, for example `111:container-host-a`. Those VMs' memory is read over SSH from inside (see **Memory** above). The link is explicit and never matched by name. |
 | `BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS` | Optional. Days after which a VM's last good backup turns amber (default 2) and red (default 7). |
