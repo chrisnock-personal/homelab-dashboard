@@ -1575,11 +1575,31 @@ def create_app(
                 f"PIHOLE_TOKEN_{name.upper().replace('-', '_')}": token for name, token in zip(names, tokens)}),
             transport=pihole_transport, ca_file=env.get("PIHOLE_CA_FILE", "").strip()))
 
+    def live_states() -> Optional[dict[str, str]]:
+        """The checker's state for each current bookmark and service, by name and by address (None if the bookmarks file is damaged)."""
+        try:
+            view = load_bookmarks(bookmarks_file)
+        except BookmarksError:
+            return None
+        states: dict[str, str] = {}
+        for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
+            key = status_key(item)
+            if not key:
+                continue
+            state = checker.status(key)
+            for label in (item["name"], key):
+                if states.get(label) != "online":  # online wins when two items share a name
+                    states[label] = state
+        return states
+
     @app.get("/api/alerts/history")
     async def get_alert_history():
         """Read-only. Down and recovered alerts for the last 30 days, newest first, with the failed sends and why."""
-        entries = alert_log.entries()
-        return {"keep_days": 30, "entries": entries, "summary": alert_summary(entries)}
+        try:
+            entries = alert_log.entries()
+        except (OSError, UnicodeError):
+            raise HTTPException(status_code=503, detail="The alert history file cannot be read. Check that it exists and that the dashboard's user can read it.")
+        return {"keep_days": 30, "entries": entries, "summary": alert_summary(entries, live_states())}
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):

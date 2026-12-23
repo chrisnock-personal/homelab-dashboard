@@ -135,7 +135,7 @@ def test_a_refused_alert_is_kept_in_the_history_and_shown_to_a_signed_in_person(
     assert body["entries"][0]["sent"] is False
     assert body["entries"][0]["reason"] == "ntfy refused the message (HTTP 500)"
     assert body["summary"]["failed"] == 1
-    assert body["summary"]["still_down"] == ["https://192.0.2.80:8443"]
+    assert body["summary"]["still_down"] == []  # no bookmark for this address, so nothing checks it any more
 
 
 def test_the_history_uses_the_bookmark_name_when_there_is_one(tmp_path, people_file, ntfy_env):
@@ -156,3 +156,88 @@ def test_no_history_is_written_when_no_ntfy_is_set_up(tmp_path, people_file, mon
     app = create_app(pve_settings(), alert_history_file=file, people_file=people_file, bookmarks_file=tmp_path / "bookmarks.json")
     asyncio.run(app.state.send_alert("https://192.0.2.80:8443", "down"))
     assert not file.exists()
+
+
+ADDRESS = "https://192.0.2.80:8443"
+
+
+class States:
+    """What the status checker reports per address; unlisted addresses are not checked yet."""
+
+    def __init__(self, states):
+        self.states = states
+
+    def status(self, key):
+        return self.states.get(key, "unchecked")
+
+
+def write_bookmarks(path, name):
+    path.write_text(json.dumps({"groups": [{"name": "Media", "links": [
+        {"name": name, "url": ADDRESS, "check": True}]}], "services": []}), encoding="utf-8")
+
+
+def strip_for(tmp_path, people_file, states, name="Plex"):
+    """A dashboard instance started now, with the bookmarks and checker it is given."""
+    bookmarks = tmp_path / "bookmarks.json"
+    write_bookmarks(bookmarks, name)
+    app = create_app(pve_settings(), alert_history_file=tmp_path / "alert_history.jsonl", people_file=people_file,
+                     ntfy_transport=httpx.MockTransport(lambda r: httpx.Response(200)), bookmarks_file=bookmarks,
+                     status_checker=states)
+    client = sign_in_admin(TestClient(app, base_url=SITE))
+    return app, client, client.get("/api/alerts/history").json()["summary"]["still_down"]
+
+
+def record_down(tmp_path, people_file, ntfy_env):
+    app = create_app(pve_settings(), alert_history_file=tmp_path / "alert_history.jsonl", people_file=people_file,
+                     ntfy_transport=httpx.MockTransport(lambda r: httpx.Response(200)),
+                     bookmarks_file=tmp_path / "bookmarks.json")
+    write_bookmarks(tmp_path / "bookmarks.json", "Plex")
+    asyncio.run(app.state.send_alert(ADDRESS, "down"))
+
+
+def test_strip_clears_after_a_restart_when_the_service_is_back_online(tmp_path, people_file, ntfy_env):
+    from bookmarks import StatusChecker
+    record_down(tmp_path, people_file, ntfy_env)
+    checker = StatusChecker(lambda: {ADDRESS}, probe=lambda key: asyncio.sleep(0, result=True))
+    asyncio.run(checker.check())  # the new instance's first round: the service answers
+    _, _, still = strip_for(tmp_path, people_file, checker)
+    assert still == []
+
+
+def test_strip_keeps_a_service_that_is_still_down_after_a_restart(tmp_path, people_file, ntfy_env):
+    record_down(tmp_path, people_file, ntfy_env)
+    _, _, still = strip_for(tmp_path, people_file, States({ADDRESS: "down"}))
+    assert still == ["Plex"]
+
+
+def test_strip_keeps_a_service_that_has_not_been_checked_yet(tmp_path, people_file, ntfy_env):
+    record_down(tmp_path, people_file, ntfy_env)
+    _, _, still = strip_for(tmp_path, people_file, States({}))
+    assert still == ["Plex"]
+
+
+def test_strip_clears_when_the_bookmark_is_removed(tmp_path, people_file, ntfy_env):
+    record_down(tmp_path, people_file, ntfy_env)
+    bookmarks = tmp_path / "bookmarks.json"
+    bookmarks.write_text(json.dumps({"groups": [], "services": []}), encoding="utf-8")
+    app = create_app(pve_settings(), alert_history_file=tmp_path / "alert_history.jsonl", people_file=people_file,
+                     ntfy_transport=httpx.MockTransport(lambda r: httpx.Response(200)), bookmarks_file=bookmarks,
+                     status_checker=States({ADDRESS: "down"}))
+    client = sign_in_admin(TestClient(app, base_url=SITE))
+    assert client.get("/api/alerts/history").json()["summary"]["still_down"] == []
+
+
+def test_strip_clears_when_the_bookmark_is_renamed(tmp_path, people_file, ntfy_env):
+    record_down(tmp_path, people_file, ntfy_env)
+    _, _, still = strip_for(tmp_path, people_file, States({ADDRESS: "down"}), name="Jellyfin")
+    assert still == []
+
+
+def test_an_unreadable_history_file_gives_a_readable_error(tmp_path, people_file, ntfy_env):
+    (tmp_path / "alert_history.jsonl").mkdir()  # reading a directory fails like an unreadable file
+    app = create_app(pve_settings(), alert_history_file=tmp_path / "alert_history.jsonl", people_file=people_file,
+                     bookmarks_file=tmp_path / "bookmarks.json")
+    client = sign_in_admin(TestClient(app, base_url=SITE))
+    r = client.get("/api/alerts/history")
+    assert r.status_code == 503
+    assert "cannot be read" in r.json()["detail"]

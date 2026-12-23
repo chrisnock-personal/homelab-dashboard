@@ -81,15 +81,23 @@ class AlertHistory:
         return recent
 
 
-def summary(entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """Counts for the page. "still down" = the newest event for a service is a down alert that was sent."""
+def summary(entries: list[dict[str, Any]], states: Optional[dict[str, str]] = None) -> dict[str, Any]:
+    """Counts for the page. "still down" = the newest event for a service is a down alert that was sent.
+
+    states: the live state ("online", "down" or "unchecked") of each current bookmark or service, by name
+    and by address. When given, a service is listed only while it is one of them and not "online", so a
+    recovery seen after a restart, or a bookmark removed or renamed since, clears the strip. "unchecked"
+    stays listed until the first check has run."""
     latest: dict[str, dict[str, Any]] = {}
     for entry in sorted(entries, key=lambda r: r["time"]):
         latest[entry["service"]] = entry
+    down = {name: e["time"] for name, e in latest.items() if e["event"] == "down"}
+    if states is not None:
+        down = {name: since for name, since in down.items() if name in states and states[name] != "online"}
     return {
         "sent_down": sum(1 for e in entries if e["event"] == "down" and e["sent"]),
         "recovered": sum(1 for e in entries if e["event"] == "recovered" and e["sent"]),
         "failed": sum(1 for e in entries if not e["sent"]),
-        "still_down": sorted(name for name, e in latest.items() if e["event"] == "down"),
-        "still_down_since": {name: e["time"] for name, e in latest.items() if e["event"] == "down"},
+        "still_down": sorted(down),
+        "still_down_since": down,
     }
