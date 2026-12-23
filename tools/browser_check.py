@@ -818,6 +818,67 @@ def container_width_checks(browser, url):
         ctx.close()
 
 
+def container_cache_checks(browser, url):
+    """Issue #139: the last good list shows at once with its read time while a refresh runs; a stopped rollback copy
+    (name ends -prev or -old) is shown as stopped and is not counted as needing attention. Sample data only."""
+    def ct(name, status):
+        return {"id": name, "name": name, "image": "registry.example.test/" + name, "status": status, "ports": [], "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
+    def reply(refreshing):
+        host = {"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "failures": 0,
+                "read_at": time.time() - 600, "fresh": not refreshing,
+                "containers": [ct("web", "running"), ct("app-prev", "exited"), ct("db", "exited")]}
+        return {**S.HOSTS, "hosts": [host], "refreshing": refreshing}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": reply(True)})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+    page.wait_for_selector("#ct-notice .notice", state="attached")
+    notice = page.locator("#ct-notice").inner_text()
+    check("containers while refreshing: the last list shows at once with a checking note", "Checking now" in notice and "as last read at" in notice, notice[:80])
+    rows = page.locator("#ct-body tbody tr:not(.group-row)")
+    names = rows.all_inner_texts() if rows.count() else []
+    check("containers while refreshing: the stopped copy is shown as a stopped row", any("app-prev" in n and "exited" in n for n in names), "; ".join(n[:40] for n in names))
+    summary = page.locator("#ct-sub").inner_text()
+    check("containers: a stopped rollback copy is not counted as needing attention", "1 needs attention" in summary, summary)
+    check("containers while refreshing: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": reply(False)})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+    page.wait_for_timeout(500)
+    check("containers when the refresh is done: the checking note is gone", "Checking now" not in page.locator("#ct-notice").inner_text())
+    ctx.close()
+
+
+def container_refresh_loop_checks(browser, url):
+    """Issue #139 review: a page that opens with a refresh running must stop asking for containers once the refresh
+    ends. A stateful stand-in for the server: the first read says refreshing, every later read says it is done.
+    Sample data only."""
+    def ct(name, status):
+        return {"id": name, "name": name, "image": "registry.example.test/" + name, "status": status, "ports": [], "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
+    reads = {"n": 0}
+    def stateful(route):
+        reads["n"] += 1
+        host = {"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "failures": 0,
+                "read_at": time.time() - 600, "fresh": reads["n"] > 1,
+                "containers": [ct("web", "running")]}
+        route.fulfill(json={**S.HOSTS, "hosts": [host], "refreshing": reads["n"] == 1})
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": {"hosts": []}})
+    page.route("**/api/containers*", stateful)
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-notice').innerText.includes('Checking now')", timeout=10000)
+    page.wait_for_function("!document.querySelector('#ct-notice').innerText.includes('Checking now')", timeout=10000)
+    check("containers refresh loop: 'Checking now' goes away after the refresh ends", True, f"reads so far {reads['n']}")
+    settled = reads["n"]
+    page.wait_for_timeout(6000)
+    check("containers refresh loop: the page stops asking for containers once the refresh has ended", reads["n"] == settled and settled <= 3, f"reads at settle {settled}, after 6 s {reads['n']}")
+    check("containers refresh loop: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
 def folded_card_checks(browser, url):
     """Folded sections as cards (#141): state pill, a Show control that says what it opens, whole-card click, keyboard, Refresh on its own, phone width."""
     pools = len(S.STORAGE["items"])
@@ -2670,6 +2731,8 @@ def main():
             "alerts": lambda: alert_history_checks(browser, url),
             "changes": lambda: changes_checks(browser, url),
             "container-width": lambda: container_width_checks(browser, url),
+            "container-cache": lambda: container_cache_checks(browser, url),
+            "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),

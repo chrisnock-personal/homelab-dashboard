@@ -904,12 +904,17 @@ function keep(key, body, error, at) {
   }
   store[key] = { data: key === "containers" ? true : body, error: null, at };
   if (key !== "containers") return;
+  // The server answers with its last good list at once and says when that list was read (#139).
   for (const r of body.hosts || []) {
-    const prev = store.hosts[r.host] || { containers: [], at: null };
-    if (r.ok) store.hosts[r.host] = { ok: true, error: null, host_ip: r.host_ip, containers: r.containers || [], at };
-    else store.hosts[r.host] = { ok: false, error: r.error || "unknown error", host_ip: r.host_ip, containers: prev.containers, at: prev.at };
+    store.hosts[r.host] = { ok: !!r.ok, error: r.ok ? null : (r.error || "unknown error"), host_ip: r.host_ip,
+      containers: r.containers || [], at: r.read_at ? r.read_at * 1000 : null, stale: !r.fresh };
   }
+  store.containersRefreshing = !!body.refreshing;
+  // One follow-up read at a time: a newer answer replaces the pending one, and none is queued once the server is done (#150).
+  clearTimeout(containersFollowUp);
+  containersFollowUp = body.refreshing ? setTimeout(() => { containersFollowUp = null; refresh("containers"); }, 2000) : null;
 }
+let containersFollowUp = null;
 function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
@@ -1843,8 +1848,12 @@ function groupedByHost(rows, sort) {
 }
 function renderContainers() {
   const entry = store.containers;
-  clear($("ct-notice"), entry && entry.error ? errorNotice(entry, "Container list") : null);
   const hostNames = Object.keys(store.hosts);
+  const lastRead = hostNames.filter(n => store.hosts[n].ok && store.hosts[n].at).map(n => store.hosts[n].at);
+  const checking = store.containersRefreshing && lastRead.length
+    ? h("div", { class: "notice", role: "status" }, h("b", {}, "Checking now. "), `Showing containers as last read at ${fmtTime(Math.min(...lastRead))}.`)
+    : null;
+  clear($("ct-notice"), entry && entry.error ? errorNotice(entry, "Container list") : null, checking);
   const hostBanners = hostNames.filter(n => !store.hosts[n].ok).map(n => {
     const r = store.hosts[n];
     return h("div", { class: "notice warn", role: "alert" }, h("b", {}, `${n} could not be read. `), `${r.error}. ${r.at ? `Showing containers from ${fmtTime(r.at)} (old).` : "No data yet."}`);
@@ -1854,7 +1863,9 @@ function renderContainers() {
   const all = hostNames.flatMap(n => (store.hosts[n].containers || []).map(c => ({ ...c, _old: listFailed || !store.hosts[n].ok })));
   const running = all.filter(c => c.status === "running").length;
   const restarting = all.filter(c => c.status === "restarting").length;
-  const attention = all.length - running - restarting;
+  // A stopped rollback copy (name ends -prev or -old) is shown as stopped, not as a problem (#139).
+  const isProblem = c => c.status !== "running" && c.status !== "restarting" && !/-(prev|old)$/i.test(c.name);
+  const attention = all.filter(isProblem).length;
   $("ct-sub").textContent = !hostNames.length ? "No container hosts configured"
     : `${running} running · ${restarting} restarting · ${attention ? needsAttention(attention) : "nothing needs attention"}`;
   setDefaultOpen("containers", attention + restarting > 0 || listFailed || hostNames.some(n => !store.hosts[n].ok)); // a host that cannot be read is a problem too

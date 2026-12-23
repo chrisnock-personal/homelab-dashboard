@@ -63,7 +63,7 @@ def read(client_factory, *answers):
 
     client, seen = client_factory(ssh=ssh), []
     for _ in answers:
-        hosts = client.get("/api/containers").json()["hosts"]
+        hosts = client.get("/api/containers?fresh=1").json()["hosts"]
         assert len(hosts) == len(HOSTS)
         box = next(h for h in hosts if h["host"] == "container-host-a")["containers"][0]
         assert "_key" not in box
