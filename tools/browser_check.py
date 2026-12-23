@@ -818,6 +818,68 @@ def container_width_checks(browser, url):
         ctx.close()
 
 
+def folded_card_checks(browser, url):
+    """Folded sections as cards (#141): state pill, a Show control that says what it opens, whole-card click, keyboard, Refresh on its own, phone width."""
+    pools = len(S.STORAGE["items"])
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#storage .fold-pill", state="attached")
+    page.wait_for_function("document.querySelector('#storage .collapse-btn').textContent.includes('Show')")
+    folded = lambda sid: "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or "")
+    pill = page.locator("#storage .fold-pill").inner_text()
+    btn = page.locator("#storage .collapse-btn").inner_text()
+    check("folded card: storage is a card with its state pill", folded("storage") and pill == "All good", pill)
+    check("folded card: the Show control says what it opens", re.fullmatch(rf"Show {pools} pools? ›", btn) is not None, btn)
+    check("folded card: no horizontal page overflow at desktop", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    page.evaluate("document.querySelector('#storage').scrollIntoView({block: 'center'})")
+    title = page.locator("#storage h2").bounding_box()
+    page.mouse.click(title["x"] + title["width"] / 2, title["y"] + title["height"] / 2)  # the whole card is the button, so a click on the title opens it
+    check("folded card: a click on the title opens the section", not folded("storage") and page.locator("#storage .collapse-btn").inner_text() == "Hide")
+    page.locator("#storage .collapse-btn").click()  # Hide folds it again
+    page.wait_for_function("document.querySelector('#storage').classList.contains('collapsed')")
+    page.locator("#storage .collapse-btn").focus()
+    page.keyboard.press("Enter")
+    check("folded card: Enter on the focused Show button opens it", not folded("storage"))
+    page.locator("#storage .collapse-btn").click()
+    page.locator("#storage .collapse-btn").focus()
+    page.keyboard.press("Space")
+    check("folded card: Space on the focused Show button opens it", not folded("storage"))
+    page.locator("#storage .collapse-btn").click()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    ring = page.evaluate("getComputedStyle(document.querySelector('#storage')).outlineStyle")
+    check("folded card: a keyboard-focused card shows a visible focus ring", ring == "solid", ring)
+    page.evaluate("document.querySelector('#storage').scrollIntoView({block: 'center'})")
+    refresh = page.locator("#storage .refresh-one")
+    refresh.click()
+    check("folded card: Refresh works on its own and does not open the card", folded("storage") and refresh.count() == 1)
+    check("folded card: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/storage": {"items": [dict(i, used_pct=92) if n == 0 else i for n, i in enumerate(S.STORAGE["items"])]}})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#storage .fold-pill') && document.querySelector('#storage .fold-pill').textContent.includes('nearly full')")
+    folded = lambda sid: "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or "")
+    pill = page.locator("#storage .fold-pill").inner_text()
+    check("problem state: an open card shows a warning pill and a Hide control", not folded("storage") and re.fullmatch(r"\d+ nearly full", pill) is not None and page.locator("#storage .collapse-btn").inner_text() == "Hide", pill)
+    check("problem state: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#storage .collapse-btn').textContent.includes('Show')")
+    box = page.locator("#storage").bounding_box()
+    btn_box = page.locator("#storage .collapse-btn").bounding_box()
+    check("folded card phone: the card is full width", box is not None and box["width"] >= 390 - 40, str(box))
+    check("folded card phone: the Show control sits inside the card", btn_box is not None and box is not None and btn_box["x"] >= box["x"] and btn_box["x"] + btn_box["width"] <= box["x"] + box["width"])
+    check("folded card phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("folded card phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def infra_layout_checks(browser, url):
     """Issues #124 and #125: Containers and Certificates fold with a summary, only problems are rows, Show all groups by host,
     sorting by header (desktop) or Sort by (phone), search opens the full list. Sample data only."""
@@ -2553,6 +2615,7 @@ def main():
             "changes": lambda: changes_checks(browser, url),
             "container-width": lambda: container_width_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
+            "folded": lambda: folded_card_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),

@@ -233,6 +233,18 @@ button.ct-more{display:inline-block;margin:6px 0}
 #toast.ok{border-color:rgba(79,195,141,.6)}
 
 .block.collapsed > :not(.head){display:none}
+/* Folded sections as cards (#141): the whole card opens the section through its Show button; Refresh keeps working on its own. */
+section.block.collapsed{position:relative;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:14px 16px;cursor:pointer}
+section.block.collapsed:hover{background:var(--surface2)}
+section.block.collapsed .collapse-btn{position:static;color:var(--accent);border:1px solid var(--accent);border-radius:8px;padding:6px 12px;font-size:13px;background:transparent;white-space:nowrap}
+section.block.collapsed .collapse-btn::after{content:"";position:absolute;inset:0;border-radius:14px}
+section.block.collapsed .collapse-btn:focus-visible{outline:none}
+section.block.collapsed:has(.collapse-btn:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+section.block.collapsed .head-tools > :not(.collapse-btn){position:relative;z-index:1}
+.fold-pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;white-space:nowrap;background:var(--surface2);color:var(--text2)}
+.fold-pill.fold-good{background:var(--goodbg);color:var(--good)}
+.fold-pill.fold-warn{background:var(--warnbg);color:var(--warn)}
+.fold-pill.fold-bad{background:var(--badbg);color:var(--bad)}
 .collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
 /* Services grid (#111): cards side by side, one column on a phone. */
 .services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
@@ -1096,6 +1108,21 @@ function openQuietly(sec) {
   const btn = sec.querySelector(".collapse-btn");
   if (btn) { btn.textContent = "Hide"; btn.setAttribute("aria-expanded", "true"); }
 }
+/* The Show control says what it opens, e.g. "Show all 25 pages ›" (#141). */
+function foldLabel(sec) { return sec.dataset.foldAction ? `${sec.dataset.foldAction} ›` : "Show"; }
+/* A folded section shows a state pill and what its Show control opens. level: good, warn, bad or "". */
+function setFoldState(id, level, pill, action) {
+  const sec = $(id), head = sec && sec.querySelector(".head-l");
+  if (!head) return;
+  let tag = head.querySelector(".fold-pill");
+  if (!tag) { tag = h("span", { class: "fold-pill" }); head.append(tag); }
+  tag.className = `fold-pill${level ? ` fold-${level}` : ""}`;
+  tag.textContent = pill || "";
+  tag.hidden = !pill;
+  sec.dataset.foldAction = action || "";
+  const btn = sec.querySelector(".collapse-btn");
+  if (btn && sec.classList.contains("collapsed")) btn.textContent = foldLabel(sec);
+}
 function setDefaultOpen(id, open) {
   if (chosenSections().includes(id)) return;
   if (!open && (forcedOpen.has(id) || $("filter").value.trim() !== "")) return;
@@ -1103,7 +1130,7 @@ function setDefaultOpen(id, open) {
   if (!sec || sec.classList.contains("collapsed") === !open) return;
   sec.classList.toggle("collapsed", !open);
   const btn = sec.querySelector(".collapse-btn");
-  if (btn) { btn.textContent = open ? "Hide" : "Show"; btn.setAttribute("aria-expanded", String(open)); }
+  if (btn) { btn.textContent = open ? "Hide" : foldLabel(sec); btn.setAttribute("aria-expanded", String(open)); }
 }
 const CERT_COLS = [
   { key: "page", label: "Page", words: ["A to Z", "Z to A"], first: "asc", value: c => String(c.names && c.names[0] || "").toLowerCase() },
@@ -1120,6 +1147,7 @@ function renderCerts() {
   const problems = items.filter(c => c.state === "bad" || c.state === "warn").length;
   $("certs-sub").textContent = items.length ? `${items.length} page${items.length === 1 ? "" : "s"} · ${problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "all good for now"}` : "";
   setDefaultOpen("certificates", problems > 0 || !!entry.error);
+  setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "");
   const sort = sortState("certs", CERT_COLS, true);
   const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
     h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono" }, c.address))),
@@ -1463,6 +1491,7 @@ function renderStorage() {
   const items = entry.data.items || [];
   const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
   setDefaultOpen("storage", nearlyFull > 0 || !items.length); // a pool at 85% or more needs a look
+  setFoldState("storage", nearlyFull ? "warn" : "good", nearlyFull ? `${nearlyFull} nearly full` : "All good", items.length ? `Show ${items.length} pool${items.length === 1 ? "" : "s"}` : "");
   $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
@@ -1503,6 +1532,7 @@ function renderVms() {
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
+  setFoldState("vms", entry.error ? "bad" : notes.length ? "warn" : "good", entry.error ? "Could not be read" : notes.length ? `${notes.length} not checked` : "All good", all.length ? `Show ${all.length} machine${all.length === 1 ? "" : "s"}` : "");
   if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
   clear($("vms-body"), list.map(vm => {
     const isRunning = vm.status === "running";
@@ -1809,6 +1839,8 @@ function renderContainers() {
   $("ct-sub").textContent = !hostNames.length ? "No container hosts configured"
     : `${running} running · ${restarting} restarting · ${attention ? `${attention} need attention` : "nothing needs attention"}`;
   setDefaultOpen("containers", attention + restarting > 0 || listFailed || hostNames.some(n => !store.hosts[n].ok)); // a host that cannot be read is a problem too
+  const hostProblem = listFailed || hostNames.some(n => !store.hosts[n].ok);
+  setFoldState("containers", hostProblem ? "bad" : attention + restarting ? "warn" : "good", hostProblem ? "Problem" : attention + restarting ? `${attention + restarting} need attention` : "All good", all.length ? `Show ${all.length} container${all.length === 1 ? "" : "s"}` : "");
   const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
   const searching = $("filter").value.trim() !== "";
   const jumpingToHealthy = !!foundKey && list.some(c => ctKey(c) === foundKey && c.status === "running");
@@ -3613,7 +3645,7 @@ function initSections() {
       markChosen(sec.id);
       const nowCollapsed = !sec.classList.contains("collapsed");
       sec.classList.toggle("collapsed", nowCollapsed);
-      btn.textContent = nowCollapsed ? "Show" : "Hide";
+      btn.textContent = nowCollapsed ? foldLabel(sec) : "Hide";
       btn.setAttribute("aria-expanded", String(!nowCollapsed));
       localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll("section.block.collapsed[id]")].map(x => x.id)));
     });
@@ -3622,7 +3654,7 @@ function initSections() {
     again.addEventListener("click", () => refreshSection(SECTION_SOURCE[sec.id], again));
     // A section without a source of its own (clean-up has its Check button) gets Hide only.
     head.append(h("div", { class: "head-tools" }, SECTION_SOURCE[sec.id] ? [age, again] : null, btn));
-    if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = "Show"; btn.setAttribute("aria-expanded", "false"); }
+    if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = foldLabel(sec); btn.setAttribute("aria-expanded", "false"); }
   });
   document.querySelectorAll("section.service-card[id]").forEach(initServiceCard);
 }
