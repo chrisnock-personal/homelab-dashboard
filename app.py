@@ -69,6 +69,7 @@ import cleanup
 from container_cache import ContainerCache, change_inputs
 import config_fields
 import linux_machines
+import morning
 import config_store
 import diskforecast
 import history
@@ -105,6 +106,7 @@ CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
+MORNING_FILE = BASE_DIR / "morning_summary.json"  # last day sent and the log; not committed
 SERVICE_HISTORY_FILE = BASE_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
 INTERNET_OUTAGES_FILE = BASE_DIR / "internet-outages.db"  # times of outages only, for the Services card (#167)
 CHANGES_FILE = BASE_DIR / "changes.json"
@@ -772,6 +774,9 @@ def create_app(
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
     ntfy_transport: Optional[httpx.AsyncBaseTransport] = None,
+    morning_file: Path = MORNING_FILE,
+    morning_clock: Optional[Callable[[], datetime]] = None,
+    morning_tick_s: float = 60.0,
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
     speedtracker_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -940,6 +945,7 @@ def create_app(
         tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
         tasks.append(asyncio.create_task(history_sampler()))
         tasks.append(asyncio.create_task(internet_sampler()))
+        tasks.append(asyncio.create_task(morning_job()))
         yield
         for task in tasks:
             task.cancel()
@@ -1690,6 +1696,60 @@ def create_app(
         out = changes_summary(events, since_t, now)
         out["items"] = out["items"][:100]
         return out
+
+    morning_state = morning.SummaryState(morning_file)
+    clock = morning_clock or datetime.now
+
+    def morning_now() -> morning.Settings:
+        env = card_env()
+        mode = (env.get("MORNING_SUMMARY", "off") or "off").strip().lower()
+        at = morning.parse_time(env.get("MORNING_SUMMARY_TIME", "")) or morning.parse_time("07:30")
+        return morning.Settings(mode=mode if mode in morning.MODES else "off", at=at)
+
+    async def morning_items() -> list[str]:
+        """The server's own attention list (#166): certificates, storage over the warning level, and services that are down.
+        Names and numbers only. A source that cannot be read adds nothing; the others still count."""
+        items: list[str] = []
+        try:
+            for row in certs.rows(settings.cert_warn_days, settings.cert_bad_days):
+                if row["state"] in ("warn", "bad") and row["days_left"] is not None:
+                    items.append("Certificate has expired" if row["days_left"] < 0 else f"Certificate ends in {row['days_left']} days")
+        except Exception:
+            log.warning("morning summary: certificates could not be read")
+        try:
+            data = await run_in_threadpool(pve_call, "GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
+            for store in [n for n in (normalize_storage(s) for s in data if isinstance(s, dict)) if n]:
+                if store.get("used_pct") is not None and store["storage"] not in settings.storage_silent and store["used_pct"] >= settings.storage_warn_pct:
+                    items.append(f'Disk "{store["storage"]}" at {round(store["used_pct"])}%')
+        except Exception:
+            log.warning("morning summary: storage could not be read")
+        try:
+            view = load_bookmarks(bookmarks_file)
+            for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
+                key = status_key(item)
+                if key and checker.status(key) == "down" and f"{item['name']} is not answering" not in items:
+                    items.append(f"{item['name']} is not answering")
+        except Exception:
+            log.warning("morning summary: services could not be read")
+        return items
+
+    async def morning_job() -> None:
+        """Checks once a minute, sends at most one message a day, and never stops the app if a send fails."""
+        while True:
+            await asyncio.sleep(morning_tick_s)
+            try:
+                notifier = alerts_now()
+                await morning.run_once(clock(), time.time(), morning_now(), morning_items,
+                                       lambda title, body: notifier.deliver(title, body, priority="default", tags="sunrise"),
+                                       morning_state)
+            except Exception:
+                log.exception("morning summary check failed; the app goes on")
+
+    @app.get("/api/morning-summary")
+    def get_morning_summary() -> dict[str, Any]:
+        """Read-only. The morning summary setting and the last messages (names and numbers only)."""
+        current = morning_now()
+        return {"mode": current.mode, "time": current.at.strftime("%H:%M"), "log": morning_state.load()["log"]}
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):

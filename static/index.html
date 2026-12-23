@@ -2777,7 +2777,7 @@ const SERVICES = [
   { id: "linux", name: "Linux machines", drives: "the Linux machines section on the Infrastructure tab, next to the VMs (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
-  { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
+  { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC", "MORNING_SUMMARY", "MORNING_SUMMARY_TIME"], secret: "NTFY_TOKEN" },
 ];
 let settingsPage = null, ntfyState = null;
 

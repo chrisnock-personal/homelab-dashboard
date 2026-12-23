@@ -2181,6 +2181,57 @@ def internet_outage_checks(browser, url):
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
+def morning_settings_checks(browser, url):
+    """#166: Settings, Services, ntfy card: the morning summary mode and time are saved, and a bad value is refused in the card.
+    Real server with its settings in a temp folder. No ntfy message is sent (the test app has no ntfy topic)."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "services")
+    card = page.locator('[data-card="ntfy"]')
+    card.wait_for()
+    mode = card.get_by_label("Morning summary", exact=True)
+    at = card.get_by_label("Morning summary time", exact=True)
+    check("morning settings: both fields start empty, so the summary is off",
+          mode.input_value() == "" and at.input_value() == "")
+    mode.fill("sometimes")
+    at.fill("07:30")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    card.locator("[role=alert]").wait_for()
+    alert = card.locator("[role=alert]").inner_text()
+    stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+    value = next(i["value"] for i in stored["items"] if i["key"] == "MORNING_SUMMARY")
+    check("morning settings: a mode that is not off, attention or always is refused, and nothing is saved",
+          "off, attention or always" in alert and value == "", alert[:200])
+    mode.fill("attention")
+    at.fill("7.30")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    card.locator("[role=alert]").wait_for()
+    check("morning settings: a time that is not HH:MM is refused in the card", "HH:MM" in card.locator("[role=alert]").inner_text())
+    at.fill("07:45")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    saved = ""
+    for _ in range(50):
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        saved = next(i["value"] for i in stored["items"] if i["key"] == "MORNING_SUMMARY_TIME")
+        if saved:
+            break
+        time.sleep(0.1)
+    check("morning settings: a valid mode and time are saved", saved == "07:45" and next(i["value"] for i in stored["items"] if i["key"] == "MORNING_SUMMARY") == "attention", saved)
+    page.reload()
+    settings_page(page, "services")
+    card = page.locator('[data-card="ntfy"]')
+    card.wait_for()
+    check("morning settings: the saved values are shown back after a reload",
+          card.get_by_label("Morning summary", exact=True).input_value() == "attention" and card.get_by_label("Morning summary time", exact=True).input_value() == "07:45")
+    # Exactly two 400s are expected: the two refused saves above. The 503s are the test app's missing Proxmox.
+    unexpected = [e for e in errors if "503" not in e and "status of 400" not in e]
+    refused = sum("status of 400" in e for e in errors)
+    check("morning settings: no console errors except the expected 503s and the two refused saves (400)", not unexpected and refused == 2, "; ".join(errors)[:200])
+    ctx.close()
+    site.stop()
+
+
 def internet_settings_checks(browser, url):
     """#167 review: Settings, Services, Internet check addresses: enter, save, shown back after a reload, invalid refused.
     Real server with its settings in a temp folder. Sample addresses only (example.net, 192.0.2.53)."""
@@ -3604,6 +3655,7 @@ def main():
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "internet-outages": lambda: internet_outage_checks(browser, url),
             "internet-settings": lambda: internet_settings_checks(browser, url),
+            "morning-settings": lambda: morning_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),
             "backup-restore": lambda: backup_restore_checks(browser, url),
