@@ -113,6 +113,8 @@ cp smarthome.example.json smarthome.json
 | `items[]` | `id` (lowercase letters, digits and `-`, unique), `name`, `room`, and `entity`. Optional `modes` (air con modes to offer, default off, heat, cool; `[]` means no mode buttons, only a heating target), `power` (`true` on a media player such as a TV: one on/off switch instead of play and volume), `min`, `max` and `step` for a heating target when Home Assistant does not report them. |
 | `people[]`, `alarm`, `weather`, `internet[]`, `whole_house[]` | Readings shown, never controlled: `entity`, optional `name`, `unit`, `group` (a card in the whole-house column) and `words` (for example `{"on": "Online"}`). `alarm` is shown only, with no button. An `internet` reading in `ms` of a minute or more is what a speed test stores when it gets no ping reply, so it shows as "not measured". |
 
+**Climate dials.** Heating and air conditioning show as a dial with the state in words (Off, Idle, Heating, Cooling), a dot for the set point and minus and plus buttons. A unit that is not responding says so and has no set-point buttons. Switches read On or Off.
+
 What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume, or switch on and off with `"power": true`. Sensors, the alarm, people and weather are shown only.
 
 **Switching a TV on.** Home Assistant can usually switch a TV off, but needs Wake on LAN to switch it on. Until that is set up the tab shows a plain "Off" for a TV that is off. In Home Assistant, add `wake_on_lan:` to `configuration.yaml`, then an automation with the TV's own "turn on" trigger (for example `webostv.turn_on` or `samsungtv.turn_on`) that calls `wake_on_lan.send_magic_packet` with the TV's MAC address. The TV's own network standby setting must be on too.
@@ -217,6 +219,8 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
 
 **Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups. Each service shows what it drives, whether its token is set, and what the last read of its card said. There is no separate tokens page: each token is with its service, see **Tokens** below.
+
+**Suggested addresses:** when the Plex, Sonarr, Radarr or Speedtest Tracker address is empty, Settings can show a matching address from your bookmarks. The button only fills in the field, so nothing is saved until you press Save, and an address you already set is never replaced.
 
 - Changes to `HA_URL` and `ALLOWED_HOSTS` need a restart of the service to take effect; the tab says so next to them.
 - If `config.db` cannot be read or written, the tab shows the error and the settings cannot be changed until it is fixed.
