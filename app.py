@@ -1527,8 +1527,35 @@ def create_app(
             except HTTPException:
                 pass  # shown as old data
         unread = {"state": "not_checked", "words": "Not checked", "age": None}
-        return {"configured": True, "error": None, "jobs": [
-            {**job, **(jobs.proxmox_status(vm_rows) if job["source"] == jobs.PROXMOX else unread)} for job in listed]}
+        live = {}
+        if any(job["source"] == jobs.PROXMOX for job in listed):
+            live = {**jobs.proxmox_status(vm_rows), **proxmox_runs(vm_rows is not None)}
+        out = []
+        for job in listed:
+            if job["source"] != jobs.PROXMOX:
+                out.append({**job, **unread})
+                continue
+            # A schedule Proxmox refuses to give is said to be unread; the hand-written one is not passed off as it.
+            schedule = live["schedule"]
+            if schedule is None:
+                schedule = f"Not read (listed: {job['schedule']})" if job["schedule"] else "Not read"
+            out.append({**job, **live, "schedule": schedule})
+        return {"configured": True, "error": None, "jobs": out}
+
+    def proxmox_runs(tasks_allowed: bool) -> dict[str, Any]:
+        """Schedule, retention, next and last run of the VM backups. Read-only; what is refused is left out."""
+        try:
+            plan = jobs.proxmox_plan(pve_call("GET", "/cluster/backup", HINT_SYS_AUDIT))
+        except HTTPException:
+            plan = jobs.proxmox_plan(None)
+        last = None
+        if tasks_allowed:  # without the permission Proxmox leaves tasks out instead of refusing
+            try:
+                last = jobs.proxmox_last_run(backups.valid_tasks(
+                    pve_call("GET", "/nodes/{node}/tasks?typefilter=vzdump&source=all&limit=20", HINT_SYS_AUDIT)), time.time())
+            except (HTTPException, ValueError):
+                pass
+        return {**plan, "last_run": last}
 
     @app.get("/api/history/host")
     def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range")):

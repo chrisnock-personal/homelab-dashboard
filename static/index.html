@@ -3051,14 +3051,17 @@ async function loadJobs() {
   renderJobs();
 }
 function jobCard(job) {
-  const last = job.age === null ? (job.source ? "Not read" : "Not checked") : shortAge(job.age * 1000 + Date.now() - jobsReadAt);
+  const ago = (seconds) => shortAge(seconds * 1000 + Date.now() - jobsReadAt);
+  const last = !job.source ? "Not checked" : job.last_run ? `${ago(job.last_run.age)}, ${job.last_run.words}` : "Not read";
+  const next = job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
   const field = (name, value) => h("div", {}, h("dt", {}, name), h("dd", {}, value || "Not listed"));
   return h("article", { class: `job ${job.state}` },
     h("div", { class: "svc-head" }, h("h3", {}, job.name), h("span", { class: "svc-state" }, job.words)),
     h("span", { class: "sm" }, [job.what, job.runs_on && `Runs on: ${job.runs_on}.`].filter(Boolean).join(" ")),
     job.items.length
       ? h("dl", {}, job.items.map(item => field(item.name, [item.schedule, item.note || "Not checked"].filter(Boolean).join(" · "))))
-      : h("dl", {}, field("Schedule", job.schedule), field("Last good or failed run", last), field("Result", job.state === "not_checked" ? "Not checked" : job.words), field("Destination", job.destination)),
+      : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.state === "not_checked" ? "Not checked" : job.words),
+          job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
     job.note ? h("span", { class: "sm" }, job.note) : null);
 }
 function renderJobs() {
@@ -3080,13 +3083,13 @@ function renderJobs() {
     clear(view, head,
       h("div", { class: "job-counts" },
         box("Failed last run", count(j => j.state === "failed"), "Of the results that are read"),
-        // No schedule is read yet, so a missed run cannot be told: a dash, not a zero.
-        box("Missed", count(j => j.state === "missed") || "—", "No schedules are read yet"),
+        // Missed runs are not worked out yet: a dash, not a zero.
+        box("Missed", count(j => j.state === "missed") || "—", "Not detected yet"),
         box("Ran OK, last 24 h", count(j => j.state === "ok" && j.age !== null && j.age < 86400), `of ${jobs.length} listed`),
         box("Not checked", count(j => j.state === "not_checked"), "No result read")),
       h("div", { class: "job-chips", role: "group", "aria-label": "Show" }, JOB_FILTERS.map(([id, label, test]) =>
         h("button", { type: "button", "data-key": `jobs:${id}`, "aria-pressed": String(id === jobsFilter), onclick: () => { jobsFilter = id; renderJobs(); } }, `${label} (${count(test)})`))),
-      shown.length ? shown.map(jobCard) : h("div", { class: "empty" }, jobsFilter === "missed" ? "Missed runs are not detected yet: no schedules are read." : "Nothing here."));
+      shown.length ? shown.map(jobCard) : h("div", { class: "empty" }, jobsFilter === "missed" ? "Missed runs are not detected yet." : "Nothing here."));
   }
   if (focused) view.querySelector(`[data-key="${focused}"]`)?.focus();
 }
