@@ -24,3 +24,5 @@ secrets.db
 secrets.db-journal
 secrets.db-wal
 secrets.db-shm
+activity.jsonl
+activity.tmp
