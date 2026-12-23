@@ -1953,7 +1953,7 @@ def main():
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
-            "backups": lambda: backups_checks(browser, url),
+            "jobs": lambda: backups_checks(browser, url),
             "services": lambda: services_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),

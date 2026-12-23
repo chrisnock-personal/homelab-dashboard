@@ -447,7 +447,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <button type="button" id="search-close">Close</button>
   </div>
   <div id="search-results" role="listbox" aria-label="Results"></div>
-  <div class="sm" id="search-note" role="status"></div>
+  <div class="sm" id="search-note" aria-live="polite"></div>
 </dialog>
 
 <main id="top" data-view="metrics" hidden>
@@ -3223,7 +3223,7 @@ function goTo(hash, sectionId, key, redraw) {
 function searchIndex() {
   const out = [];
   const add = (group, name, detail, right, extra, go) => out.push({ group, name: String(name), detail, right, text: [name, detail, ...extra].join(" \n ").toLowerCase(), go });
-  const showVm = (v) => goTo("#vms", "vms", vmKey(v), () => { $("filter").value = ""; renderVms(); renderContainers(); });
+  const showVm = (v) => goTo("#vms", "vms", vmKey(v), () => { $("filter").value = ""; document.querySelector('#vm-kind button[data-kind="all"]').click(); renderContainers(); });
   for (const v of (store.vms && store.vms.data) || []) {
     const lxc = v.type === "lxc";
     add(lxc ? "Containers" : "VMs", v.name, `${lxc ? "LXC" : "VM"} ${v.vmid}${vmHostLabel(v)}`, v.status, [v.host || ""], () => showVm(v));
