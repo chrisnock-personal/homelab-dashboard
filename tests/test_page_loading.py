@@ -3,8 +3,9 @@ import re
 from pathlib import Path
 
 PAGE = (Path(__file__).resolve().parent.parent / "static" / "index.html").read_text(encoding="utf-8")
-# Sections that do not read through SOURCES: the warning strip, and clean-up, which reads when asked.
-NO_SOURCE = {"attention-block", "cleanup"}
+# Sections that do not read through SOURCES: the warning strip, clean-up (reads when asked) and the
+# internet speed card, which is drawn from the smart home read.
+NO_SOURCE = {"attention-block", "cleanup", "speed"}
 
 
 def body(start: str, end: str) -> str:

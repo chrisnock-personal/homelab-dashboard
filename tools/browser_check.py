@@ -943,11 +943,11 @@ def smarthome_checks(browser, url):
     install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
     page.goto(home_url)
     page.wait_for_selector('[data-room="Lounge"]')
-    check("five summary cards", page.locator(".glance .box").count() == 5)
+    check("four summary cards", page.locator(".glance .box").count() == 4)
     glance = page.inner_text(".glance")
     check("needs a look counts what does not answer and names the room",
           "3 things" in glance and "TV (Lounge)" in glance and "Lights (Hallway)" in glance, glance[:200])
-    check("who is home, the alarm and the weather", "Alex" in glance and "Off" in glance and "5.7°" in glance and "Partly cloudy" in glance and "99.2 Mbit/s" in glance, glance[:240])
+    check("who is home, the alarm and the weather", "Alex" in glance and "Off" in glance and "5.7°" in glance and "Partly cloudy" in glance and "Mbit/s" not in glance, glance[:240])
     check("every room is shown", page.locator("[data-room]").count() == 6)
     check("room temperature", "15°" in page.inner_text('[data-room="Lounge"] h3') and "°C" not in page.inner_text('[data-room="Lounge"] h3'))
     check("room humidity is shown", "Humidity" in page.inner_text('[data-room="Lounge"]') and "48%" in page.inner_text('[data-room="Lounge"]'))
@@ -984,9 +984,13 @@ def smarthome_checks(browser, url):
     install_routes(page, overrides={"/api/smarthome": {"configured": True, "home": no_ping, "error": None}})
     page.goto(home_url)
     page.wait_for_selector('[data-room="Lounge"]')
-    net_card = page.locator(".glance .box").nth(4).inner_text()
+    page.click("#tab-services")
+    page.wait_for_selector("#speed:visible")
+    net_card = page.inner_text("#speed-body")
     check("a ping nobody answered says not measured",
-          "99.2 Mbit/s" in net_card and net_card.strip().endswith("Upload 69 Mbit/s, Ping not measured"), net_card)
+          "Download 99.2 Mbit/s" in net_card and "Upload 69 Mbit/s" in net_card and "Ping not measured" in net_card, net_card)
+    check("the speed card has its jump link and no empty message",
+          page.is_visible("#jump-speed") and not page.is_visible("#services-empty"))
     check("no ping: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 

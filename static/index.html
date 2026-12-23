@@ -271,7 +271,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .drop span.grow{flex:1}.drop button{flex:none}
 
 /* ---------- smart home ---------- */
-.glance{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.glance{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .box{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px;min-width:0}
 .glance .k{font-size:12.5px;color:var(--text2)}
 .glance .v{font-family:Sora,Inter,system-ui,sans-serif;font-size:22px;font-weight:600;margin:2px 0;overflow-wrap:anywhere}
@@ -429,7 +429,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -522,6 +522,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Plex</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
     <div id="plex-notice"></div>
     <div id="plex-body"></div>
+  </section>
+
+  <section class="block" id="speed" hidden>
+    <div class="head"><div class="head-l"><h2>Internet speed</h2></div><span class="sm">Read-only. The last speed test, from Home Assistant.</span></div>
+    <div id="speed-notice"></div>
+    <div id="speed-body"></div>
   </section>
 </main>
 
@@ -944,12 +950,27 @@ function renderCerts() {
 
 /* What the Services tab says when no card is on it. */
 function renderServicesEmpty() {
-  const box = $("services-empty"), shown = CARD_SOURCES.some(id => !$(id).hidden), waiting = CARD_SOURCES.some(id => !store[id]);
+  const box = $("services-empty"), shown = CARD_SOURCES.some(id => !$(id).hidden) || !$("speed").hidden;
+  const waiting = CARD_SOURCES.some(id => !store[id]) || !smartHome;
   box.hidden = shown;
   if (shown) return;
   if (waiting) { clear(box, "Loading…"); return; }
   clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr and Plex get a card here once they are set up. An admin does that in ",
     h("a", { href: "#settings", onclick: () => { settingsPage = "services"; if (settings) renderSettings(); } }, "Settings"), "."));
+}
+/* The speed-test readings come with the smart home, so the card is drawn from that read. */
+let speedSeen = false;
+function renderSpeed() {
+  const home = smartHome && smartHome.home, readings = home ? home.internet : [];
+  if (home) speedSeen = readings.length > 0;
+  if (smartHome && !smartHome.configured) speedSeen = false;
+  const error = speedSeen && smartHome.error;
+  $("speed").hidden = $("jump-speed").hidden = !(readings.length || error);
+  clear($("speed-notice"), error ? h("div", { class: "notice err", role: "alert" }, h("b", {}, "The internet speed could not be read. "), error.message) : null);
+  clear($("speed-body"), readings.length ? h("div", { class: "pihole-grid" },
+    h("div", { class: "pihole-card" },
+      h("div", { class: "pihole-figs" }, readings.map(r => h("div", {}, `${r.name} `, h("b", { class: r.responding === false ? "bad" : "" }, smValue(r))))))) : null);
+  renderServicesEmpty();
 }
 function renderPihole() {
   const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];
@@ -2851,13 +2872,14 @@ async function loadSmartHome(force = false) {
     $("tab-home").hidden = !body.configured;
     const changed = JSON.stringify(body) !== JSON.stringify(smartHome);
     smartHome = body;
-    if (force || changed) renderSmartHome();
+    if (force || changed) { renderSmartHome(); renderSpeed(); }
   } catch (err) {
     // Keep the tab if it was there; the page says why nothing works.
     smartHome = smartHome && smartHome.configured
       ? { configured: true, home: null, error: { kind: "server", message: err.message } }
       : { configured: false };
     renderSmartHome();
+    renderSpeed();
   }
 }
 
@@ -2992,7 +3014,6 @@ function smGlance() {
   const inHome = home.people.filter(p => p.state === "home").map(p => p.name);
   const known = home.people.filter(p => p.known);
   const everyoneOut = home.people.length && known.length === home.people.length && !inHome.length;
-  const speed = home.internet;
   return h("div", { class: "glance" },
     h("div", { class: "box" }, h("div", { class: "k" }, "Needs a look"),
       h("div", { class: `v${bad.length ? " on" : " ok"}` }, bad.length ? `${bad.length} thing${bad.length === 1 ? "" : "s"}` : "All well"),
@@ -3005,10 +3026,7 @@ function smGlance() {
       h("div", { class: "s" }, home.alarm ? "Shown only, no button" : "No alarm in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, "Outside"),
       h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${fmtNum(outside.temperature)}°` : outside ? smValue(outside) : "Not set"),
-      h("div", { class: "s" }, outside ? [smValue(outside), outside.humidity !== undefined && outside.humidity !== null ? `humidity ${outside.humidity}%` : ""].filter(Boolean).join(", ") : "No weather in smarthome.json")),
-    h("div", { class: "box" }, h("div", { class: "k" }, "Internet"),
-      h("div", { class: "v" }, speed.length ? smValue(speed[0]) : "Not set"),
-      h("div", { class: "s" }, speed.slice(1).map(x => `${x.name} ${smValue(x)}`).join(", "))));
+      h("div", { class: "s" }, outside ? [smValue(outside), outside.humidity !== undefined && outside.humidity !== null ? `humidity ${outside.humidity}%` : ""].filter(Boolean).join(", ") : "No weather in smarthome.json")));
 }
 
 function smRooms() {
@@ -3094,6 +3112,7 @@ function showView() {
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
   if (next === "home") { renderSmartHome(); loadSmartHome(); }
   if (next === "backups") { renderJobs(); loadJobs(); }
+  if (next === "services") loadSmartHome();
   if (next === "settings") { renderSettings(); loadSettings(); }
   if (next === "family") { renderFamily(); if (familyPart === "calendar") loadCalendar(calMonth); else loadFamily(familyWeek); }
   // The browser could not scroll to a section that was still hidden, so do it now.
@@ -3106,7 +3125,7 @@ function settleOnSection(firstLoad) {
   let moved = false;
   for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "hashchange"]) addEventListener(type, () => { moved = true; }, { once: true, passive: true });
   const key = SECTION_SOURCE[start.id]; // a linked card is hidden until its own read is back
-  const ready = CARD_SOURCES.includes(key) ? Promise.all([firstLoad, refresh(key)]) : firstLoad;
+  const ready = CARD_SOURCES.includes(key) ? Promise.all([firstLoad, refresh(key)]) : start.id === "speed" ? Promise.all([firstLoad, loadSmartHome()]) : firstLoad;
   ready.then(() => { if (!moved) start.scrollIntoView(); });
 }
 
@@ -3421,7 +3440,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { ti
 function refreshStatus() {
   if (document.hidden) return;
   if (currentView === "bookmarks") loadBookmarks();
-  if (currentView === "home") loadSmartHome();
+  if (currentView === "home" || currentView === "services") loadSmartHome();
   if (currentView === "backups") loadJobs();
 }
 setInterval(refreshStatus, STATUS_REFRESH_MS);
