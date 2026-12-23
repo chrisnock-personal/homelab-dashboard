@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hmac
 import ipaddress
 import json
 import logging
@@ -160,6 +161,7 @@ class Settings:
     cert_changed_notice: str = "all"  # all, unexpected or off
     cert_silent: frozenset[str] = frozenset()
     allowed_hosts: frozenset[str] = frozenset()
+    read_token: str = ""  # read-only token for lab scripts: GET /api/vms only (#108). Never returned by any API.
     ha_url: str = ""
     ha_token: str = ""
     cleanup_days: int = 30
@@ -404,6 +406,7 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
         allowed_hosts=frozenset(
             name.strip().lower().rstrip(".") for name in env.get("ALLOWED_HOSTS", "").split(",") if name.strip()
         ),
+        read_token=env.get("DASHBOARD_READ_TOKEN", "").strip(),
         ha_url=env.get("HA_URL", "").strip().rstrip("/"),
         ha_token=env.get("HA_TOKEN", "").strip(),
         cleanup_days=parse_cleanup_days(env.get("CLEANUP_OLD_DAYS", "").strip()),
@@ -831,7 +834,6 @@ def create_app(
                 await task
 
     app = FastAPI(title="Homelab Control API", version="2.2.0", lifespan=lifespan)
-    app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
 
     @app.exception_handler(StoreError)
     async def store_error(_: Request, exc: StoreError):
@@ -842,7 +844,8 @@ def create_app(
         return JSONResponse({"detail": exc.message}, status_code=exc.status)
 
     people = PeopleStore(people_file)
-    sessions = Sessions()
+    app.state.people = people  # tests sign in through this store (tests/conftest.py sign_in_admin)
+    sessions = Sessions(Path(people_file).with_name("sessions.json"))
     guard = SignInGuard()
     try:
         needs_setup = not people.has_admin()
@@ -879,9 +882,36 @@ def create_app(
         """True only while the one-time code is still usable and no admin exists (an admin may be added while running)."""
         return setup is not None and setup.code is not None and not people.has_admin()
 
-    def set_session(response: JSONResponse, token: str) -> JSONResponse:
-        response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True, samesite="strict", path="/")
+    def set_session(response: JSONResponse, token: str, stay: bool = False) -> JSONResponse:
+        """"Stay logged in" keeps the cookie past the browser session (and the sign-in past a restart); otherwise the cookie ends with the browser."""
+        kwargs = {"max_age": SESSION_DAYS * 86400} if stay else {}
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", **kwargs)
         return response
+
+    # Infrastructure and Settings need a signed-in person (issue #108). Enforced here, on the server,
+    # for every route listed; the page only shows the sign-in prompt. Writes that need an admin are checked
+    # in their handlers (require_admin). Home, family, bookmarks, smart home and Services stay open.
+    PROTECTED_PATHS = re.compile(
+        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test)(/|$)"
+    )
+
+    # The read-only token opens exactly one read: GET /api/vms. A token shorter than 24 characters is refused at start.
+    read_token = settings.read_token if len(settings.read_token) >= 24 else ""
+    if settings.read_token and not read_token:
+        log.error("DASHBOARD_READ_TOKEN is too short (24 characters or more) and is not used")
+
+    def read_token_ok(request: Request) -> bool:
+        header = request.headers.get("authorization", "")
+        return bool(read_token) and request.method == "GET" and request.url.path == "/api/vms" \
+            and header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip().encode(), read_token.encode())
+
+    @app.middleware("http")
+    async def require_sign_in(request: Request, call_next):
+        if PROTECTED_PATHS.match(request.url.path) and signed_in(request) is None and not read_token_ok(request):
+            return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
+        return await call_next(request)
+    # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.
+    app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
 
     def pve_verify() -> Any:
         """Read on every call, so a corrected certificate file needs no restart."""
@@ -1949,7 +1979,8 @@ def create_app(
         person = await run_in_threadpool(people.get, person_id)
         if person is None:
             raise PeopleError(401, "Wrong PIN.")
-        return set_session(JSONResponse({"person": person}), sessions.create(person_id))
+        stay = body.get("stay") is True
+        return set_session(JSONResponse({"person": person}), sessions.create(person_id, stay=stay), stay=stay)
 
     @app.delete("/api/session")
     def sign_out(request: Request):
@@ -1969,7 +2000,8 @@ def create_app(
             raise PeopleError(403, "The setup code is wrong or used up. Copy it again from the server log, or restart the server for a new one.")
         person = await run_in_threadpool(people.add, body.get("name"), body.get("colour"), body.get("pin"), True)
         setup.used()
-        return set_session(JSONResponse({"person": person}), sessions.create(person["id"]))
+        stay = body.get("stay") is True
+        return set_session(JSONResponse({"person": person}), sessions.create(person["id"], stay=stay), stay=stay)
 
     @app.get("/api/people")
     def list_people(request: Request):

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 import certificates as ct
 from app import create_app, load_settings
 from bookmarks import BookmarksError
-from conftest import SITE, pve_settings
+from conftest import SITE, pve_settings, sign_in_admin
 
 DAY = 86400
 
@@ -378,6 +378,7 @@ def test_the_app_checks_proxmox_and_https_bookmarks(maker, tmp_path, monkeypatch
     checker = bm.StatusChecker(lambda: [], no_probe)
     app = create_app(pve_settings(pve_host="https://192.0.2.1:8006"), status_checker=checker, bookmarks_file=tmp_path / "bookmarks.json", people_file=tmp_path / "people.json")
     with TestClient(app, base_url=SITE) as client:
+        sign_in_admin(client)
         for _ in range(100):
             items = client.get("/api/certificates").json()["items"]
             if len(items) == 2 and all(i["state"] != "pending" for i in items):

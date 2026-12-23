@@ -2,7 +2,7 @@
 from fastapi.testclient import TestClient
 
 from app import create_app
-from conftest import NODE, SITE, healthy_routes, make_pve_transport, pve_settings
+from conftest import NODE, SITE, sign_in_admin, healthy_routes, make_pve_transport, pve_settings
 
 LXC = f"/api2/json/nodes/{NODE}/lxc"
 PERMS = "/api2/json/access/permissions"
@@ -19,7 +19,7 @@ def client(tmp_path, routes, **kwargs):
                      bookmarks_file=tmp_path / "b.json", people_file=tmp_path / "p.json",
                      chores_file=tmp_path / "c.json", events_file=tmp_path / "e.json",
                      smarthome_file=tmp_path / "s.json", secrets_file=str(tmp_path / "secrets.db"))
-    return TestClient(app, base_url=SITE)
+    return sign_in_admin(TestClient(app, base_url=SITE))
 
 
 def routes(lxc, perms=None):

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 import jobs
 from app import create_app
-from conftest import NODE, SITE, healthy_routes, make_pve_transport, pve_settings
+from conftest import NODE, SITE, sign_in_admin, healthy_routes, make_pve_transport, pve_settings
 
 
 def row(state="ok", age=1000, failed_age=None):
@@ -56,7 +56,7 @@ def client_for(tmp_path, routes, path, **kwargs):
     app = create_app(pve_settings(), pve_transport=make_pve_transport(routes, **kwargs),
                      people_file=tmp_path / "people.json", jobs_file=path,
                      job_status_file=tmp_path / "job-status.json")
-    return TestClient(app, base_url=SITE)
+    return sign_in_admin(TestClient(app, base_url=SITE))
 
 
 VM_JOB = {"name": "VM backups", "source": jobs.PROXMOX, "schedule": "Weekly"}

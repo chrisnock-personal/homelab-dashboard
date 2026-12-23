@@ -774,7 +774,10 @@ function refresh(key) {
   const timer = setTimeout(() => run.stop.abort(), wait);
   run.done = (async () => {
     let body = null, error = null;
-    try { body = await getJson(SOURCES[key].url, { signal: run.stop.signal }); } catch (err) { error = err.message; }
+    try { body = await getJson(SOURCES[key].url, { signal: run.stop.signal }); } catch (err) {
+      error = err.message;
+      if (err.status === 401 && err.fromApp) askToSignIn(); // Infrastructure and Settings need a signed-in person (#108)
+    }
     if (error === null && body === null) error = "The reply could not be read";
     clearTimeout(timer);
     if (inFlight[key] !== run) return inFlight[key] && inFlight[key].done; // a newer read took over
@@ -2379,7 +2382,16 @@ async function loadPeopleIfAdmin() {
   try { people = (await getJson("/api/people")).items; }
   catch (_) { people = []; }
 }
+/* One prompt at a time. Declined or closed, it waits for a manual "Sign in" tap; a successful sign-in reads the sources again. */
+let signInPrompted = false;
+function askToSignIn() {
+  if (signInPrompted || session.person) return;
+  signInPrompted = true;
+  openSignIn();
+}
 function afterSignIn() {
+  signInPrompted = false;
+  refreshAll(); // the sources that were refused for want of a sign-in
   forgetTyped();
   paintPerson();
   loadSettings();
@@ -2398,6 +2410,7 @@ function personButton() {
 function openSignIn() {
   const dialog = $("signin-dialog");
   let who = null, pin = "";
+  const stayBox = h("input", { type: "checkbox", id: "signin-stay" });
   const problem = h("div", { class: "notice err", role: "alert", hidden: true });
   let people_cache = [];
   const close = () => { if (dialog.open) dialog.close(); };
@@ -2406,7 +2419,7 @@ function openSignIn() {
   const fail = (msg) => { pin = ""; clear(problem, msg); problem.hidden = false; render(); };
   const submit = async () => {
     try {
-      const reply = await getJson("/api/session", sendJson("POST", { id: who.id, pin }));
+      const reply = await getJson("/api/session", sendJson("POST", { id: who.id, pin, stay: stayBox.checked }));
       session = { setup_needed: false, person: reply.person };
       close();
       afterSignIn();
@@ -2432,6 +2445,7 @@ function openSignIn() {
     clear(dialog, h("form", { method: "dialog", onsubmit: e => e.preventDefault() },
       h("h2", { id: "signin-title" }, `Enter PIN for ${who.name}`),
       problem, dots(),
+      h("label", { class: "check" }, stayBox, "Stay logged in on this device"),
       h("div", { class: "keypad" }, keys.map(k => k === "blank" ? h("span", { class: "blank" }) : h("button", { type: "button",
         "aria-label": k === "back" ? "Delete last digit" : `Digit ${k}`, onclick: () => press(k === "back" ? "back" : k) }, k === "back" ? "⌫" : k))),
       h("p", {}, h("button", { type: "button", onclick: () => { who = null; pin = ""; render(); } }, "Back"))));
