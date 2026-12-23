@@ -13,6 +13,7 @@ from conftest import SITE, sign_in_admin
 EXPECTED_PUBLIC = {
     "session", "setup", "people", "bookmarks", "icons", "chores", "calendar", "smarthome",
     "pihole", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music",
+    "service-history",
 }
 
 

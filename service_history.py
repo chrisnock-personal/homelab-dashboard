@@ -1,0 +1,105 @@
+"""A small rolling history of a few service numbers, for the dashed trend lines on the Services tab (#144).
+
+Only numbers are stored: no secrets, titles or file names. Each series keeps at most one point every
+SAMPLE_SECONDS (a speed test is kept at the time it ran), and every point is removed after KEEP_DAYS.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+SAMPLE_SECONDS = 300
+KEEP_DAYS = 30
+DAY = 86400
+
+# series name -> (label, how far back the card's chart looks)
+SERIES: dict[str, tuple[str, int]] = {
+    "nzbget_mbps": ("NZBGet download speed", DAY),
+    "speed_down_mbps": ("Download speed test", 7 * DAY),
+    "calibre_books": ("Books in the Calibre library", 30 * DAY),
+    "arr_imports_sonarr": ("Sonarr imports in the last 7 days", 7 * DAY),
+    "arr_imports_radarr": ("Radarr imports in the last 7 days", 7 * DAY),
+}
+
+
+class ServiceHistory:
+    def __init__(self, path: Path):
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db.execute("CREATE TABLE IF NOT EXISTS samples (series TEXT NOT NULL, at INTEGER NOT NULL, "
+                         "value REAL NOT NULL, PRIMARY KEY (series, at))")
+        self._db.commit()
+
+    def record(self, series: str, value: Any, at: Optional[float] = None, now: float = 0.0) -> bool:
+        """Keep one number. Without `at` it is taken now, and only if the last point is older than a sample. Returns True if kept."""
+        if series not in SERIES or value is None or isinstance(value, bool):
+            return False
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(number):
+            return False
+        with self._lock:
+            if at is None:
+                stamp = int(now)
+                last = self._db.execute("SELECT MAX(at) FROM samples WHERE series = ?", (series,)).fetchone()[0]
+                if last is not None and stamp - last < SAMPLE_SECONDS - 30:
+                    return False
+            else:
+                stamp = int(at)
+            cursor = self._db.execute("INSERT OR IGNORE INTO samples (series, at, value) VALUES (?, ?, ?)", (series, stamp, number))
+            self._db.commit()
+            return cursor.rowcount == 1
+
+    def prune(self, now: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM samples WHERE at < ?", (int(now - KEEP_DAYS * DAY),))
+            self._db.commit()
+
+    def points(self, series: str, now: float) -> list[list[float]]:
+        """The points of one series inside its window, oldest first: [[unix time, value], ...]."""
+        _, window = SERIES[series]
+        with self._lock:
+            rows = self._db.execute("SELECT at, value FROM samples WHERE series = ? AND at >= ? ORDER BY at",
+                                    (series, int(now - window))).fetchall()
+        return [[at, value] for at, value in rows]
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+
+def speed_test_time(ran_at: Any) -> Optional[float]:
+    """The time a speed test ran, from the tracker's "YYYY-MM-DD HH:MM:SS" text. None if it is not that form."""
+    try:
+        return datetime.strptime(str(ran_at), "%Y-%m-%d %H:%M:%S").timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def record_readings(history: ServiceHistory, now: float, *, nzbget: Optional[dict] = None,
+                    speedtracker: Optional[dict] = None, arr_rows: Optional[list] = None,
+                    calibre: Optional[dict] = None) -> None:
+    """Keep the numbers from one round of reads. Only good, current figures are kept: stale or failed reads are not."""
+    def good(row: Optional[dict]) -> bool:
+        return bool(row) and row.get("ok") is True and not row.get("stale")
+
+    if good(nzbget):
+        history.record("nzbget_mbps", nzbget.get("download_mbps"), now=now)
+    speed = (speedtracker or {}).get("row")
+    if good(speed) and speed.get("state", "ok") == "ok":
+        at = speed_test_time(speed.get("ran_at"))
+        if at is not None:
+            history.record("speed_down_mbps", speed.get("download_mbps"), at=at)
+    for row in arr_rows or []:
+        name = str(row.get("name", "")).lower()
+        if good(row) and f"arr_imports_{name}" in SERIES:
+            history.record(f"arr_imports_{name}", row.get("imported_recent"), now=now)
+    if good(calibre):
+        history.record("calibre_books", calibre.get("books"), now=now)

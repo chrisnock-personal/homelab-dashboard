@@ -61,6 +61,7 @@ import speedtracker
 import arr
 import plex
 import media
+import service_history
 import causes
 import cleanup
 from container_cache import ContainerCache, change_inputs
@@ -102,6 +103,7 @@ CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
+SERVICE_HISTORY_FILE = BASE_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
 CHANGES_FILE = BASE_DIR / "changes.json"
 CHANGES_INTERVAL = 120.0  # seconds between change checks
 SESSION_COOKIE = "homelab_session"
@@ -112,7 +114,7 @@ SESSION_COOKIE = "homelab_session"
 # by default. tests/test_route_sign_in.py fails if a route becomes public without being listed there.
 PUBLIC_API = re.compile(
     r"^/api/(session|setup|people|bookmarks|icons|chores|calendar|smarthome|pihole|nzbget|arr|plex"
-    r"|jellyfin|qbittorrent|calibre|music)(/|$)"
+    r"|jellyfin|qbittorrent|calibre|music|service-history)(/|$)"
 )
 # FastAPI's API reference pages list every route, so they need a signed-in person too (issue #128).
 API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
@@ -755,6 +757,7 @@ def create_app(
     events_file: Path = EVENTS_FILE,
     activity_file: Path = ACTIVITY_FILE,
     alert_history_file: Path = ALERT_HISTORY_FILE,
+    service_history_file: Path = SERVICE_HISTORY_FILE,
     changes_file: Path = CHANGES_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
@@ -874,6 +877,7 @@ def create_app(
         return reader_for("ntfy", config, lambda: ntfy.from_env(env, ntfy_transport))
 
     alert_log = AlertHistory(alert_history_file)
+    trend_log = service_history.ServiceHistory(service_history_file)
 
     async def send_alert(address: str, state: str) -> None:
         alerts = alerts_now()
@@ -928,6 +932,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
+        tasks.append(asyncio.create_task(history_sampler()))
         yield
         for task in tasks:
             task.cancel()
@@ -1766,14 +1771,16 @@ def create_app(
             return {"configured": False, "row": None}
         return {"configured": True, "row": await reader.read()}
 
-    def media_route(service: str) -> None:
+    def media_now(service: str) -> Any:
         kind, url_key, secret_key, user_key = media.SERVICES[service]
+        env = card_env()
+        config = (env.get(url_key, ""), env.get(secret_key, ""), env.get(user_key, "") if user_key else "")
+        return reader_for(service, config, lambda: kind(*config, transport=(media_transports or {}).get(service)))
 
+    def media_route(service: str) -> None:
         async def get_media():
             """Read-only figures from one media service. Old figures are marked stale."""
-            env = card_env()
-            config = (env.get(url_key, ""), env.get(secret_key, ""), env.get(user_key, "") if user_key else "")
-            reader = reader_for(service, config, lambda: kind(*config, transport=(media_transports or {}).get(service)))
+            reader = media_now(service)
             if not reader.configured:
                 return {"configured": False, "row": None}
             return {"configured": True, "row": await reader.read()}
@@ -1782,6 +1789,35 @@ def create_app(
 
     for service in media.SERVICES:
         media_route(service)
+
+    async def history_sampler() -> None:
+        """Every few minutes, keep the numbers the trend lines show. A failed read is skipped, never stored."""
+        while True:
+            try:
+                now = time.time()
+                nz = nzbget_now()
+                sp = speedtracker_now()
+                ar = arr_now()
+                cal = media_now("calibre")
+                nzbget_row = await nz.read() if nz.configured else None
+                speed = {"row": await sp.read()} if sp.configured else None
+                arr_rows = await ar.read_all() if ar.configured else []
+                calibre_row = await cal.read() if cal.configured else None
+                await run_in_threadpool(service_history.record_readings, trend_log, now, nzbget=nzbget_row,
+                                        speedtracker=speed, arr_rows=arr_rows, calibre=calibre_row)
+                await run_in_threadpool(trend_log.prune, now)
+            except Exception:
+                log.warning("service history sample failed; trying again")
+            await asyncio.sleep(service_history.SAMPLE_SECONDS)
+
+    @app.get("/api/service-history")
+    async def get_service_history():
+        """Read-only. Kept numbers for the Services trend lines. No secrets, titles or file names are stored."""
+        now = time.time()
+        series = {name: {"label": label, "points": await run_in_threadpool(trend_log.points, name, now)}
+                  for name, (label, _) in service_history.SERIES.items()}
+        return {"keep_days": service_history.KEEP_DAYS, "sample_minutes": service_history.SAMPLE_SECONDS // 60,
+                "series": series}
 
     @app.get("/api/certificates")
     async def list_certificates():

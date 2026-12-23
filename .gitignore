@@ -31,3 +31,6 @@ sessions.json.tmp
 
 changes.json
 changes.json.tmp
+service-history.db
+service-history.db-wal
+service-history.db-shm
