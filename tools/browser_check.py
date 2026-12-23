@@ -543,6 +543,29 @@ def backups_checks(browser, url):
         check(f"{name}: Missed says it is not detected", "not detected" in page.inner_text("#backups-view .empty"))
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
+    watched = [job("Proxy config backup", "backup", "failed", "Failed", age=600, result="no space <b>left</b>"),
+               job("Checks", "automation", "missed", "Missed: 1 of 2", result="", items=[
+                   {"name": "Image clean-up", "schedule": "Sunday 04:00", "note": "", "state": "missed", "words": "Missed", "result": "done", "age": 900000},
+                   {"name": "Health check", "schedule": "Daily 04:10", "note": "", "state": "ok", "words": "OK", "result": "fine", "age": 3600}]),
+               job("Podman update", "automation", "off", "Turned off by owner", result="")]
+    for name, problem in (("job-results", None), ("job-results-old", "The job status file is old: last written 5 hours ago")):
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": watched,
+                                                      "status_read": not problem, "status_problem": problem}})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#attention-block .attn:has-text('Proxy config backup failed')")
+        strip = page.inner_text("#attention-block")
+        check(f"{name}: failed and missed jobs are under Needs attention", "Checks / Image clean-up missed its run" in strip and "Health check" not in strip)
+        check(f"{name}: a status file that is not updated is said so", ("Backup job results not updated" in strip) == bool(problem))
+        page.goto(url + "#backups")
+        page.wait_for_selector(".job")
+        shown = page.inner_text("#backups-view")
+        check(f"{name}: the file's words are plain text, with each item's result", "no space <b>left</b>" in shown and "Missed · done" in shown and "OK · fine" in shown)
+        check(f"{name}: a switched-off job has a neutral badge and is not under Needs attention",
+              "Turned off by owner" in page.inner_text(".job.off .svc-state") and "Podman" not in strip)
+        check(f"{name}: the page says when the file is old", ("Those jobs show Not checked" in shown) == bool(problem))
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page)
     page.goto(url + "#backups")

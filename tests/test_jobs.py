@@ -54,7 +54,8 @@ def test_plan_from_proxmox():
 
 def client_for(tmp_path, routes, path, **kwargs):
     app = create_app(pve_settings(), pve_transport=make_pve_transport(routes, **kwargs),
-                     people_file=tmp_path / "people.json", jobs_file=path)
+                     people_file=tmp_path / "people.json", jobs_file=path,
+                     job_status_file=tmp_path / "job-status.json")
     return TestClient(app, base_url=SITE)
 
 
@@ -77,3 +78,77 @@ def test_api_says_not_read_when_refused(tmp_path):
     got = client.get("/api/jobs").json()["jobs"][0]
     assert got["state"] == "not_checked" and got["schedule"] == "Not read (listed: Weekly)"
     assert got["last_run"] is None and got["retention"] is None
+
+
+NOW = 1_798_000_000
+
+
+def entry(hours_ago=1, ok=True, limit=26, words="done"):
+    return {"last_run": NOW - hours_ago * 3600, "ok": ok, "words": words, "max_age_hours": limit}
+
+
+@pytest.mark.parametrize("given,state", [
+    (entry(), "ok"), (entry(30), "missed"), (entry(ok=False), "failed"), ({"ok": False}, "failed"),
+    (None, "not_checked"), ([], "not_checked"), ({}, "not_checked"), (entry(ok="yes"), "not_checked"),
+    (entry(ok=1), "not_checked"), (entry(-2), "not_checked"), ({**entry(), "last_run": "now"}, "not_checked"),
+    ({**entry(), "max_age_hours": float("inf")}, "not_checked"), ({**entry(), "last_run": float("nan")}, "not_checked")])
+def test_one_status_entry(given, state):
+    assert jobs.entry_status(given, NOW)["state"] == state
+
+
+def test_status_words_are_cut_and_cleaned():
+    assert jobs.entry_status(entry(words="a\x00\nb" + "c" * 1000), NOW)["result"] == "ab" + "c" * (jobs.MAX_TEXT - 4)
+    assert jobs.entry_status(entry(words={"x": 1}), NOW)["result"] == ""
+
+
+def test_a_group_takes_its_worst_item():
+    job = {"name": "Checks", "items": [{"name": "a"}, {"name": "b"}]}
+    both = lambda a, b: jobs.with_status(job, {"Checks/a": a, "Checks/b": b}, NOW)
+    assert both(entry(), entry(2))["words"] == "OK: 2 of 2" and both(entry(), entry(2))["age"] == 7200
+    assert both(entry(), None)["state"] == "not_checked"
+    assert both(entry(30), None)["state"] == "missed"
+    assert both(entry(30), entry(ok=False))["words"] == "Failed: 1 of 2"
+
+
+@pytest.mark.parametrize("content", [
+    "not json", "[]", '{"jobs": {}}', '{"generated": "now", "jobs": {}}', f'{{"generated": {NOW}, "jobs": []}}',
+    f'{{"generated": {NOW - 4 * 3600}, "jobs": {{}}}}', f'{{"generated": {NOW + 3600}, "jobs": {{}}}}',
+    "[" * 50_000, " " * (jobs.MAX_FILE_BYTES + 1)])
+def test_a_bad_or_old_status_file_is_not_used(tmp_path, content):
+    path = tmp_path / "job-status.json"
+    path.write_text(content)
+    entries, problem = jobs.load_status(path, NOW)
+    assert entries is None and problem
+
+
+def test_no_status_file_or_a_folder(tmp_path):
+    assert jobs.load_status(tmp_path / "job-status.json", NOW) == (None, None)
+    assert jobs.load_status(tmp_path, NOW)[1]
+
+
+def test_api_uses_the_status_file(tmp_path):
+    client = client_for(tmp_path, healthy_routes(), write(tmp_path, {"name": "Proxy"}, {"name": "Absent"}))
+    got = client.get("/api/jobs").json()
+    assert got["status_read"] is False and got["status_problem"] is None and got["jobs"][0]["state"] == "not_checked"
+    now = time.time()
+    (tmp_path / "job-status.json").write_text(json.dumps({"generated": now, "jobs": {
+        "Proxy": {"last_run": now - 60, "ok": False, "words": "no space", "max_age_hours": 26}}}))
+    got = client.get("/api/jobs").json()
+    assert got["status_read"] is True
+    assert (got["jobs"][0]["state"], got["jobs"][0]["result"]) == ("failed", "no space")
+    assert got["jobs"][1]["state"] == "not_checked"
+
+
+def test_off_and_waiting():
+    off = {"ok": None, "state": "off", "words": "Turned off by owner"}
+    got = jobs.entry_status(off, NOW)
+    assert (got["state"], got["words"]) == ("off", "Turned off by owner")
+    assert jobs.entry_status({"ok": None, "state": "waiting"}, NOW)["words"] == "Waiting"
+    for bad in ({"ok": None}, {"ok": None, "state": "fine"}, {"ok": None, "state": []}, {"state": "off"}):
+        assert jobs.entry_status(bad, NOW)["state"] == "not_checked"
+    assert jobs.entry_status({**entry(), "state": "off"}, NOW)["state"] == "ok"
+    job = {"name": "Checks", "items": [{"name": "a"}, {"name": "b"}]}
+    assert jobs.with_status(job, {"Checks/a": entry(), "Checks/b": off}, NOW)["words"] == "OK: 1 of 2"
+    waiting = {"ok": None, "state": "waiting", "words": "First run due 27 Dec"}
+    got = jobs.with_status(job, {"Checks/a": entry(), "Checks/b": waiting}, NOW)
+    assert (got["state"], got["words"]) == ("waiting", "First run due 27 Dec")
