@@ -573,7 +573,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a>
+    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#internet" id="jump-internet" hidden>Internet outages</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -716,6 +716,11 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Internet speed</h2></div></div>
     <div id="speed-notice"></div>
     <div id="speed-body"></div>
+  </section>
+  <section class="block service-card" id="internet" hidden title="Read-only. Internet outages seen by the server, when checks are on. Signed in only.">
+    <div class="head"><div class="head-l"><h2>Internet outages</h2></div></div>
+    <div id="internet-notice"></div>
+    <div id="internet-body"></div>
   </section>
 </main>
 
@@ -911,6 +916,8 @@ const SOURCES = {
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
   // Kept numbers for the trend lines (#144). Not in CARD_SOURCES: the cards are drawn again when it arrives.
+  // Internet outages (#167). Signed in only. Read after the page is drawn; nothing waits for it.
+  internet: { url: "/api/internet-outages", draw: () => renderInternet() },
   history: { url: "/api/service-history", draw: () => { renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); } },
   calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
@@ -988,11 +995,12 @@ function refreshAll() {
   loadChanges(); // what changed since the last visit (#21), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
   refresh("history"); // the dashed trend lines, not waited for
+  refresh("internet"); // the internet outage card, not waited for
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1266,6 +1274,43 @@ function renderServicesEmpty() {
 }
 /* The speed-test readings come with the smart home, so the card is drawn from that read. */
 let speedSeen = false;
+/* Internet outages (#167). Off until addresses are set in Settings; then the line's state and the last 30 days of outages. */
+function internetWhen(t) {
+  return new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+function internetFor(secs) {
+  if (secs < 60) return `${secs} s`;
+  const m = Math.floor(secs / 60), r = secs % 60;
+  if (m < 60) return r ? `${m} min ${r} s` : `${m} min`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+function renderInternet() {
+  const entry = store.internet, data = entry && entry.data;
+  const configured = !!(data && data.configured);
+  // Shown once its figures are read. Signed-out visitors do not see this card (it needs sign-in).
+  $("internet").hidden = $("jump-internet").hidden = !data;
+  if (!data) return;
+  clear($("internet-notice"), data.error ? h("div", { class: "notice warn", role: "alert" }, h("b", {}, "Check the settings. "), data.error) : null);
+  if (!configured) {
+    clear($("internet-body"), h("div", { class: "pihole-card" },
+      h("p", {}, h("span", { class: "tag" }, "Off by default")),
+      h("p", { class: "sm" }, "Internet checks are off. Add addresses under Settings, Services (Internet check addresses). While they are set, the server contacts them every minute.")));
+    return;
+  }
+  const down = data.state === "down";
+  const since = data.since ? `${down ? "Down" : "Connected"} since ${internetWhen(data.since)}` : (down ? "Down" : "Connected, no outage seen yet");
+  const ago = data.last_check ? `Last check ${internetFor(Math.max(0, Math.round(Date.now() / 1000 - data.last_check)))} ago.` : "Waiting for the first check.";
+  clear($("internet-body"),
+    h("p", {}, h("b", { class: down ? "bad" : "good" }, "● "), h("span", {}, since)),
+    h("p", { class: "sm" }, ago),
+    data.outages.length ? h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Down for"), h("th", {}, "Checked against"))),
+      h("tbody", {}, data.outages.map(o => h("tr", {},
+        h("td", { "data-label": "When" }, internetWhen(o.started)),
+        h("td", { "data-label": "Down for" }, o.seconds === null ? "Still down" : internetFor(o.seconds)),
+        h("td", { "data-label": "Checked against" }, data.targets.join(", ")))))) : h("p", { class: "sm" }, `No outage in the last ${data.keep_days} days.`),
+    h("p", { class: "sm" }, `One address failing is not an outage. Shown only when every address fails twice in a row. Kept ${data.keep_days} days.`));
+}
 function renderSpeed() {
   const home = smartHome && smartHome.home, readings = home ? home.internet : [];
   if (home) speedSeen = readings.length > 0;
@@ -2686,6 +2731,7 @@ const SERVICES = [
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
   { id: "linux", name: "Linux machines", drives: "the Linux machines section on the Infrastructure tab, next to the VMs (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
+  { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
 ];
 let settingsPage = null, ntfyState = null;
@@ -2694,6 +2740,7 @@ let settingsPage = null, ntfyState = null;
 function serviceState(id) {
   const at = (entry) => fmtTime(entry.at || Date.now());
   if (id === "ntfy") return ntfyState || ["", "Not checked yet"];
+  if (id === "internet") { const d = (store.internet || {}).data || {}; return !d.configured ? ["", "Off"] : d.state === "down" ? ["bad", "Down now"] : ["good", "Connected"]; }
   const entry = store[id === "sonarr" || id === "radarr" ? "arr" : id];
   if (!entry) return ["", "Not checked yet"];
   if (entry.error) return ["bad", `Failing: could not be read, ${entry.error}`];
@@ -2740,7 +2787,8 @@ function configPages() {
     h("div", { class: "svc-head" }, h("h2", {}, svc.name), h("span", { class: "svc-state", "data-service": svc.id })),
     h("span", { class: "sm" }, `Drives: ${svc.drives}`),
     ...configCard(rows(svc.keys), tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret), storeOk, usable,
-      svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name)))];
+      svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name))),
+];
   pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];

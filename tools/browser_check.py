@@ -80,6 +80,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/pihole": {"hosts": []},  # the four cards, not set up
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/service-history": {"keep_days": 30, "sample_minutes": 5, "series": {}},  # no kept readings: no trend lines (#144)
+        "/api/internet-outages": {"configured": False, "targets": [], "error": None, "state": "up", "since": None, "last_check": None, "keep_days": 30, "outages": []},  # checks off (#167)
         "/api/nzbget": {"configured": False, "row": None},
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
@@ -2119,6 +2120,47 @@ def smarthome_dial_checks(browser, url):
     ctx.close()
 
 
+def internet_outage_checks(browser, url):
+    """#167: the Internet outages card on Services: connected, down, off by default, and the phone width."""
+    now = int(time.time())
+    up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
+          "last_check": now - 40, "keep_days": 30,
+          "outages": [{"started": now - 86400 * 7, "ended": now - 86400 * 7 + 400, "seconds": 400},
+                      {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 1260, "seconds": 1260}]}
+    down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}]}
+    off = {"configured": False, "targets": [], "error": None, "state": "up", "since": None, "last_check": None, "keep_days": 30, "outages": []}
+
+    for name, width, reply, checks in (
+        ("internet", 1280, up, "connected"),
+        ("internet-phone", 390, up, "connected"),
+        ("internet-down", 1280, down, "down"),
+        ("internet-off", 1280, off, "off"),
+    ):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/internet-outages": reply})
+        page.goto(url + "#services")
+        page.wait_for_selector("#internet:not([hidden])")
+        body = page.inner_text("#internet")
+        check(f"{name}: the card is on Services and its jump link shows",
+              page.is_visible("#internet") and page.is_visible("#jump-internet"))
+        if checks == "connected":
+            check(f"{name}: it says Connected since, with the last check and the outage rows",
+                  "Connected since" in body and "Last check" in body and "6 min 40 s" in body and "21 min" in body, body[:200])
+            check(f"{name}: each outage row names the addresses it was checked against",
+                  page.locator("#internet tbody tr").count() == 2 and "example.net, 192.0.2.53" in body)
+            check(f"{name}: one address failing is not an outage (said on the card)",
+                  "One address failing is not an outage" in body)
+        if checks == "down":
+            check(f"{name}: an open outage says Down since and Still down", "Down since" in body and "Still down" in body, body[:200])
+        if checks == "off":
+            check(f"{name}: off by default, with the Settings place to turn it on",
+                  "Off by default" in body and "Settings, Services (Internet check addresses)" in body, body[:200])
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        if name == "internet-phone":
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def memory_gap(page, name):
     """Gap in px between the Memory label and its value on one VM card, and whether they share a line."""
     return page.evaluate("""(name) => {
@@ -3280,6 +3322,7 @@ def main():
             "bookmarks": lambda: bookmarks_checks(browser, url),
             "compact": lambda: compact_checks(browser, url),
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
+            "internet-outages": lambda: internet_outage_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),
