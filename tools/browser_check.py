@@ -899,6 +899,20 @@ def settings_checks(browser, web_url):
     page.wait_for_function("document.querySelector('#toast').textContent === 'Previous version is back'")
     check("Settings: the previous version is back and the damaged file is kept", names() == [[]] and (site.file.parent / "bookmarks.damaged.json").read_text() == '{"groups": [')
     check("Settings: no console errors", not [e for e in errors if "503" not in e], "; ".join(errors)[:200])  # 503: no Proxmox here
+    # S-addr. host:port typed without a scheme is saved with http:// (#115); a refused address shows its error next to the field
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Scheme")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(f"127.0.0.1:{closed_port}")
+    save()
+    check("Settings: an address typed as host:port is saved with http://", site.data()["groups"][0]["links"][-1]["url"] == f"http://127.0.0.1:{closed_port}")
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Refused")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill("javascript:alert(1)")
+    dialog.get_by_role("button", name="Save").click()
+    dialog.locator(".field-error").wait_for()
+    check("Settings: a refused address shows its error next to the field", dialog.get_by_role("textbox", name=re.compile(r"^Address")).locator("xpath=..").locator(".field-error").count() == 1)
+    dialog.get_by_role("button", name="Cancel").click()
+    dialog.wait_for(state="hidden")
     ctx.close()
 
     # S8. The example file with icons, in both themes and sizes

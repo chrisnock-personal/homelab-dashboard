@@ -2783,7 +2783,11 @@ function openForm(title, rows, save) {
     ok.disabled = true;
     clear(problem);
     try { await save(); closeForm(); }
-    catch (err) { clear(problem, err.status === 409 ? conflictOrError(err) : h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, "."))); problem.scrollIntoView({ block: "nearest" }); }
+    catch (err) {
+      // An error already shown next to its field (#115) is not repeated at the bottom.
+      if (!err.shownAtField) clear(problem, err.status === 409 ? conflictOrError(err) : h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, ".")));
+      problem.scrollIntoView({ block: "nearest" });
+    }
     ok.disabled = false;
   } }, h("h2", { id: "form-title" }, title), rows, problem,
     h("div", { class: "modal-actions" }, h("button", { type: "button", onclick: closeForm }, "Cancel"), ok));
@@ -2811,6 +2815,11 @@ function addressField(value, options, what, label = "Address") {
   return f;
 }
 
+/* "calibre.example:8080" becomes "http://calibre.example:8080"; an address with a scheme is left alone (#115). */
+function withScheme(text) {
+  // Only a plain host, optional port and path get the prefix; anything else is left for the server to refuse.
+  return /^[a-z0-9.-]+(:\d+)?(\/\S*)?$/i.test(text) ? `http://${text}` : text;
+}
 function openLinkForm(g, i) {
   const groups = settings.data.groups, adding = i === undefined, old = adding ? {} : groups[g].links[i];
   const name = field("Name", old.name, { required: true }), note = field("Purpose", old.note, { placeholder: "What it is for" });
@@ -2823,7 +2832,18 @@ function openLinkForm(g, i) {
     settings.view.groups.map((x, n) => h("option", { value: n, selected: n === (g || 0) }, x.name)), h("option", { value: "new", selected: !groups.length }, "New group…"));
   const check = checkBox(old.check !== false), pick = { icon: old.icon, icon_dark: old.icon_dark, backing: old.backing };
   const picker = h("div", { style: "display:contents" });
+  // A problem with the address shows next to its field, not only at the bottom of the form (#115).
+  url.input.addEventListener("input", () => url.row.querySelector(".field-error")?.remove());
+  const addressError = (err) => {
+    url.row.querySelector(".field-error")?.remove();
+    url.row.append(h("span", { class: "notice err field-error", role: "alert" }, err.message.replace(/\.?$/, ".")));
+    err.shownAtField = true;
+  };
   const form = openForm(adding ? "Add bookmark" : "Edit bookmark", [name.row, note.row, url.row, fallback.row, h("label", {}, "Group", select), fresh.row, picker, check.row], () => {
+    // host:port typed without a scheme gets http:// first, and the field shows what will be saved.
+    url.input.value = withScheme(url.input.value.trim());
+    fallback.input.value = withScheme(fallback.input.value.trim());
+    url.row.querySelector(".field-error")?.remove();
     const link = { ...old, name: name.input.value.trim(), url: url.input.value.trim() };
     setOrDrop(link, "note", note.input.value.trim());
     setOrDrop(link, "fallback", fallback.input.value.trim());
@@ -2835,7 +2855,10 @@ function openLinkForm(g, i) {
       if (!adding && target === d.groups[g]) { target.links[i] = link; return; }
       if (!adding) d.groups[g].links.splice(i, 1);
       target.links.push(link);
-    }, `${link.name} saved`);
+    }, `${link.name} saved`).catch((err) => {
+      if (/the address must/.test(err.message)) addressError(err);
+      throw err;
+    });
   });
   onGroup();
   const isFile = icon => icon && !BUILTIN_ICONS.includes(icon);
