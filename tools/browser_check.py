@@ -2881,6 +2881,66 @@ def overview_shots(browser, url):
         ctx.close()
 
 
+def address_suggest_checks(browser, url):
+    """Settings, card addresses: a bookmark address is offered only in an empty field, is saved only by the card's Save,
+    and never replaces a set address. Sample data: 192.0.2.x and example.net only."""
+    def field(key, label, value, suggested, secret_label):
+        return {"key": key, "label": label, "group": "Cards", "kind": "text", "help": "", "value": value,
+                "source": "changed here" if value else "not set", "env_value": "", "restart": False,
+                "secret_label": secret_label, "suggested": suggested}
+    items = [field("PLEX_URL", "Plex address", "", "http://192.0.2.20:32400", "Plex token"),
+             field("SONARR_URL", "Sonarr address", "http://192.0.2.21:8989", "", "Sonarr API key"),
+             field("RADARR_URL", "Radarr address", "", "", "Radarr API key"),
+             field("SPEEDTEST_TRACKER_URL", "Speedtest Tracker address", "", "https://speed.example.net", "Speedtest Tracker token")]
+    saved = []
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/config/settings": {"store_ok": True, "error": "", "items": items},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+        "/api/people": {"items": []},
+        "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}},
+    })
+
+    def handle(route, request):
+        path = urlparse(request.url).path
+        body = request.post_data_json if request.post_data else None
+        saved.append((request.method, path, body))
+        key = path.rsplit("/", 1)[-1]
+        item = next(i for i in items if i["key"] == key)
+        return route.fulfill(json={"ok": True, "restart": False, "item": {**item, "value": body["value"], "source": "changed here", "suggested": ""}})
+
+    page.route("**/api/config/settings/**", handle)
+    page.goto(url + "#settings")
+    settings_page(page, "services")
+    plex = page.locator('[data-card="plex"]')
+    use = plex.get_by_role("button", name="Use http://192.0.2.20:32400 for Plex address")
+    use.wait_for()
+    check("address suggest: an empty address shows the bookmark address, and says it is not saved yet",
+          "Bookmark address: http://192.0.2.20:32400. Not saved until you press Save." in plex.inner_text())
+    check("address suggest: a set address shows no suggestion", "Bookmark address" not in page.locator('[data-card="sonarr"]').inner_text()
+          and page.locator('[data-card="sonarr"]').get_by_label("Sonarr address", exact=True).input_value() == "http://192.0.2.21:8989")
+    check("address suggest: an empty address with no usable bookmark shows nothing", "Bookmark address" not in page.locator('[data-card="radarr"]').inner_text())
+    check("address suggest: the suggestion is shown on its own line in the card", page.locator('[data-card="speedtracker"]', has_text="https://speed.example.net").count() == 1)
+    use.click()
+    check("address suggest: Use this address only fills the field", plex.get_by_label("Plex address", exact=True).input_value() == "http://192.0.2.20:32400"
+          and not saved and "Bookmark address" not in plex.inner_text())
+    plex.get_by_role("button", name="Save address (Plex)").click()
+    page.wait_for_timeout(400)
+    check("address suggest: the card's Save is what saves it, once, with the suggested address",
+          saved == [("PUT", "/api/config/settings/PLEX_URL", {"value": "http://192.0.2.20:32400"})], str(saved))
+    check("address suggest: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/config/settings": {"store_ok": True, "error": "", "items": items},
+                                    "/api/config/secrets": {"store_ok": True, "error": "", "items": []}, "/api/people": {"items": []},
+                                    "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}})
+    page.goto(url + "#settings")
+    settings_page(page, "services")
+    page.locator('[data-card="plex"]').get_by_role("button", name="Use http://192.0.2.20:32400 for Plex address").wait_for()
+    check("address suggest phone: the suggestion and its button fit the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    ctx.close()
+
+
 def tokens_checks(browser, url):
     """Settings tab, write-only tokens: the field starts empty, a saved value is never shown, a test keeps the draft."""
     token = "sample-token-0192-0000-0000-000000000001"
@@ -2997,6 +3057,7 @@ def main():
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
+            "address-suggest": lambda: address_suggest_checks(browser, url),
             "search": lambda: search_checks(browser, url),
             "alerts": lambda: alert_history_checks(browser, url),
             "changes": lambda: changes_checks(browser, url),

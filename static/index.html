@@ -2485,9 +2485,16 @@ function configRow(item, storeOk) {
   const help = !item.value && item.help && !item.secret_label ? item.help : "";
   const extra = [help, item.restart ? "Restart needed after a change" : ""].filter(Boolean).join(". ");
   const from = item.source === "changed here" ? "Saved" : item.source === "not set" ? "" : "From .env";
+  // A suggestion from the bookmarks only fills the field. It is saved when the card's Save button is pressed.
+  const suggested = item.suggested && !item.value ? item.suggested : "";
+  const suggestion = suggested && !Object.hasOwn(configDrafts, item.key) ? h("div", { class: "notice" },
+    `Bookmark address: ${suggested}. Not saved until you press Save. `,
+    h("button", { type: "button", "data-key": `cfg-suggest:${item.key}`, "aria-label": `Use ${suggested} for ${item.label}`, disabled: !storeOk,
+      onclick: () => { input.value = suggested; configDrafts[item.key] = suggested; delete configFieldErrors[item.key]; showSecret(); suggestion.hidden = true; input.focus(); } },
+      "Use this address")) : null;
   return h("div", { class: "cfg-row" },
     h("b", {}, item.label),
-    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null,
+    h("div", { class: "cfg-field" }, input, suggestion, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null,
       configFieldErrors[item.key] ? h("span", { class: "notice err field-error", role: "alert" }, configFieldErrors[item.key]) : null),
     h("div", { class: "cfg-state" }, from ? h("span", { class: "svc-state" }, from) : null,
       item.source === "changed here" ? button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`) : null));

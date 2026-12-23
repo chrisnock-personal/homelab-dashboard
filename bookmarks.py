@@ -10,6 +10,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -220,6 +221,60 @@ def load_bookmarks(path: Path) -> dict[str, Any]:
     """Read and check the bookmarks file. No file means no bookmarks; a mistake raises BookmarksError."""
     raw = _read(path)
     return {"groups": [], "services": []} if raw is None else check_bookmarks(parse_json(raw))
+
+
+# ---------- card address suggestions ----------
+
+# Card address settings and the bookmark names that match them, tried in bookmark order.
+SUGGEST_NAMES = {
+    "PLEX_URL": ("plex",),
+    "SONARR_URL": ("sonarr",),
+    "RADARR_URL": ("radarr",),
+    "SPEEDTEST_TRACKER_URL": ("speedtest",),
+}
+# Names that are on a home network only, where a certificate is usually not trusted by the dashboard.
+PRIVATE_SUFFIXES = ("lab", "home", "local", "lan", "internal", "arpa", "test", "localdomain")
+
+
+def connectable_origin(url: str) -> str:
+    """The scheme, host and port of a bookmark address, if a card can connect to it; otherwise "".
+    http is fine. https is only offered for a public name: the cards check certificates, and a home name or an
+    address with a private certificate would fail."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        port_ok = parts.port is None or parts.port > 0
+    except ValueError:
+        return ""
+    if not host or not port_ok or parts.username or parts.password:
+        return ""
+    if parts.scheme == "https":
+        try:
+            ipaddress.ip_address(host)
+            return ""
+        except ValueError:
+            pass
+        if "." not in host or host.rsplit(".", 1)[-1] in PRIVATE_SUFFIXES:
+            return ""
+    elif parts.scheme != "http":
+        return ""
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def suggest_address(view: dict[str, Any], key: str) -> str:
+    """A card address from the bookmarks for a setting, or "". Only a suggestion: the owner saves it."""
+    names = SUGGEST_NAMES.get(key)
+    if not names:
+        return ""
+    for group in view.get("groups", []):
+        for link in group.get("links", []):
+            if not any(name in link["name"].lower() for name in names):
+                continue
+            for candidate in (link["url"], link.get("fallback")):
+                origin = connectable_origin(candidate) if candidate else ""
+                if origin:
+                    return origin
+    return ""
 
 
 # ---------- icons ----------
