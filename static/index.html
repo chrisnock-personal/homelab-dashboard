@@ -257,6 +257,9 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
 /* Services grid (#111): cards side by side, one column on a phone. */
 .services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
 .services-grid > #services-empty{grid-column:1/-1}
+.services-grid > .trend-toggle{grid-column:1/-1;display:flex;justify-content:flex-end}
+.trend-switch{min-height:44px;padding:0 14px;border-radius:99px;border:1px solid var(--border);background:var(--surface2);color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.trend-switch[aria-checked="true"]{font-weight:700}
 section.service-card{gap:8px;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px 14px}
 section.service-card > .head{align-items:center;flex-wrap:nowrap}
 section.service-card .head-l{min-width:0}
@@ -653,6 +656,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 </main>
 
 <main id="services-view" class="services-grid" data-view="services" hidden>
+  <div class="trend-toggle"><button type="button" id="trend-switch" class="trend-switch" role="switch" aria-checked="true">Trend lines: on</button></div>
   <div id="services-empty" class="blank">Loading…</div>
   <section class="block service-card" id="pihole" hidden title="Read-only. Figures are for today, from each Pi-hole.">
     <div class="head"><div class="head-l"><h2>Pi-hole</h2></div></div>
@@ -1380,7 +1384,25 @@ function svcLegend(parts) {
   return h("div", { class: "svc-legend" }, parts.map(p => h("span", {}, h("i", { class: `svc-sw ${p.cls}` }), `${p.name} ${p.value}`)));
 }
 /* Trend lines (#144): a dashed line through the kept readings of one series. Fewer than two readings is said, never drawn as a flat line. */
+/* The on/off switch (#162): remembered on this device. The history is still collected while it is off. */
+const TREND_KEY = "homelab_trend_lines";
+function trendsOn() { return localStorage.getItem(TREND_KEY) !== "0"; }
+function initTrendSwitch() {
+  const btn = $("trend-switch");
+  paintTrendSwitch(btn);
+  btn.addEventListener("click", () => {
+    try { localStorage.setItem(TREND_KEY, trendsOn() ? "0" : "1"); } catch (_) { /* private mode: it applies to this visit only */ }
+    paintTrendSwitch(btn);
+    renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre();
+  });
+}
+function paintTrendSwitch(btn) {
+  const on = trendsOn();
+  btn.setAttribute("aria-checked", String(on));
+  btn.textContent = `Trend lines: ${on ? "on" : "off"}`;
+}
 function svcTrend(series, label) {
+  if (!trendsOn()) return null;
   const entry = store.history, data = entry && entry.data;
   const found = data && data.series && data.series[series];
   const pts = found ? found.points : [];
@@ -1397,6 +1419,7 @@ function svcTrend(series, label) {
 }
 /* How much a series grew over its kept readings (last minus first). Nothing is said until there are two readings. */
 function grownLine(series) {
+  if (!trendsOn()) return null;
   const entry = store.history, found = entry && entry.data && entry.data.series && entry.data.series[series];
   const pts = found ? found.points : [];
   if (pts.length < 2) return null;
@@ -3978,6 +4001,7 @@ function initSections() {
     if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = foldLabel(sec); btn.setAttribute("aria-expanded", "false"); }
   });
   document.querySelectorAll("section.service-card[id]").forEach(initServiceCard);
+  initTrendSwitch();
 }
 /* Services cards (#111): small icon buttons in the corner, named after the service. A hidden card keeps only its name and a show icon. */
 /* Icon paths, drawn with DOM calls (no raw HTML). */

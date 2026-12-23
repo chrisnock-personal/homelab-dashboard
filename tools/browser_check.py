@@ -3203,6 +3203,67 @@ def service_trend_checks(browser, url):
     ctx.close()
 
 
+def trend_switch_checks(browser, url):
+    """Trend lines switch (#162): on by default, off hides every trend line and its text, the choice is kept on this
+    device across a reload, and the switch works from the keyboard and on a phone. Sample data only (192.0.2.x)."""
+    now = int(time.time())
+    nzb = {"ok": True, "stale": False, "error": None, "download_mbps": 12.5, "queue_items": 3, "remaining_mb": 1200,
+           "total_mb": 2000, "time_left_s": 96, "paused": False, "at": now}
+    calibre = {"ok": True, "stale": False, "error": None, "books": 515, "at": now, "recent": []}
+    arr_rows = [{"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18,
+                 "missing": 534, "warnings": 0, "at": now}]
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": None, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    kept = {"keep_days": 30, "sample_minutes": 5, "series": {
+        "nzbget_mbps": {"label": "NZBGet download speed", "points": [[now - 3600, 9.5], [now - 300, 12.5]]},
+        "speed_down_mbps": {"label": "Download speed tests", "points": [[now - 43200, 240], [now - 3600, 32.75]]},
+        "arr_imports_sonarr": {"label": "Sonarr imports", "points": [[now - 3600, 12], [now - 300, 18]]},
+        "arr_imports_radarr": {"label": "Radarr imports", "points": []},
+        "calibre_books": {"label": "Books in the library", "points": [[now - 86400, 510], [now - 300, 515]]},
+    }}
+    overrides = {"/api/nzbget": {"configured": True, "row": nzb}, "/api/arr": {"configured": True, "rows": arr_rows},
+                 "/api/calibre": {"configured": True, "row": calibre}, "/api/speedtest-tracker": speed,
+                 "/api/service-history": kept}
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=overrides)
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget polyline")
+    sw = page.locator("#trend-switch")
+    check("trend switch: on by default, with its state in words and aria-checked",
+          sw.get_attribute("aria-checked") == "true" and "Trend lines: on" in sw.inner_text())
+    sw.click()
+    check("trend switch: off hides every trend line and its text",
+          sw.get_attribute("aria-checked") == "false" and "Trend lines: off" in sw.inner_text()
+          and page.locator("#services-view polyline").count() == 0 and page.locator("#services-view .svc-trend").count() == 0
+          and "Library grew" not in page.inner_text("#calibre") and "Needs stored history" not in page.inner_text("#services-view"))
+    check("trend switch: off keeps the live figures", "12.5 MB/s" in page.inner_text("#nzbget") and "515 books" in page.inner_text("#calibre"))
+    page.reload()
+    page.wait_for_selector("#nzbget:visible")
+    page.wait_for_timeout(300)
+    check("trend switch: still off after a reload", page.get_attribute("#trend-switch", "aria-checked") == "false"
+          and page.locator("#services-view polyline").count() == 0)
+    page.focus("#trend-switch")
+    page.keyboard.press("Space")
+    page.wait_for_selector("#nzbget polyline")
+    check("trend switch: Space from the keyboard turns the lines back on",
+          page.get_attribute("#trend-switch", "aria-checked") == "true" and page.locator("#services-view polyline").count() >= 3)
+    check("trend switch: the Calibre growth line is back", "Library grew by 5" in page.inner_text("#calibre"))
+    check("trend switch: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides=overrides)
+    page.goto(url + "#services")
+    page.wait_for_selector("#trend-switch")
+    box = page.locator("#trend-switch").bounding_box()
+    check("trend switch phone: the switch is at least 44 px tall", box is not None and box["height"] >= 44, str(box))
+    check("trend switch phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("trend switch phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3237,6 +3298,7 @@ def main():
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "service-charts": lambda: services_chart_checks(browser, url),
             "service-trends": lambda: service_trend_checks(browser, url),
+            "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
             "family": lambda: family_checks(browser, url),
