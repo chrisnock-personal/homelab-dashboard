@@ -2048,11 +2048,11 @@ function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
 }
 /* What was typed and not saved yet, so that it survives the page being drawn again. */
-const configDrafts = {}, addressSecretDrafts = {};
-function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; }
+const configDrafts = {}, addressSecretDrafts = {}, configFieldErrors = {};
+function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; delete configFieldErrors[key]; }
 /* What one person typed and did not save is never shown to the next one. */
 function forgetTyped() {
-  for (const drafts of [secretDrafts, configDrafts, addressSecretDrafts]) for (const key of Object.keys(drafts)) delete drafts[key];
+  for (const drafts of [secretDrafts, configDrafts, addressSecretDrafts, configFieldErrors]) for (const key of Object.keys(drafts)) delete drafts[key];
   secretOpen.clear();
 }
 /* One Save for a card: every field that was changed, one after the other. */
@@ -2072,7 +2072,10 @@ async function configSave(items) {
     configNote = { ok: true, text: !saved.length ? "Nothing to save: no field was changed."
       : `${saved.join(", ")}: saved.${restart ? " Restart the dashboard for it to take effect." : ""}` };
   } catch (err) {
-    configNote = { ok: false, text: `${saved.length ? `${saved.join(", ")}: saved. ` : ""}${changed[saved.length].label}: ${err.message}` };
+    // The refused field shows the message next to itself; the note above says what was saved.
+    const failed = changed[saved.length];
+    configFieldErrors[failed.key] = err.message;
+    configNote = { ok: false, text: `${saved.length ? `${saved.join(", ")}: saved. ` : ""}${failed.label} is not saved. See the message next to it.` };
   }
   renderSettings();
 }
@@ -2103,6 +2106,8 @@ function configRow(item, storeOk) {
   if (secretInput) secretInput.value = addressSecretDrafts[item.key] || "";
   showSecret();
   input.addEventListener(item.kind === "bool" ? "change" : "input", () => {
+    delete configFieldErrors[item.key];
+    input.parentElement.querySelector(".field-error")?.remove();
     if (input.value === item.value) forgetDraft(item.key); else configDrafts[item.key] = input.value;
     showSecret();
   });
@@ -2112,7 +2117,8 @@ function configRow(item, storeOk) {
   const from = item.source === "changed here" ? "Saved" : item.source === "not set" ? "" : "From .env";
   return h("div", { class: "cfg-row" },
     h("b", {}, item.label),
-    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null),
+    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null,
+      configFieldErrors[item.key] ? h("span", { class: "notice err field-error", role: "alert" }, configFieldErrors[item.key]) : null),
     h("div", { class: "cfg-state" }, from ? h("span", { class: "svc-state" }, from) : null,
       item.source === "changed here" ? button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`) : null));
 }
@@ -2788,7 +2794,11 @@ function openForm(title, rows, save) {
     ok.disabled = true;
     clear(problem);
     try { await save(); closeForm(); }
-    catch (err) { clear(problem, err.status === 409 ? conflictOrError(err) : h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, "."))); problem.scrollIntoView({ block: "nearest" }); }
+    catch (err) {
+      // An error already shown next to its field (#115) is not repeated at the bottom.
+      if (!err.shownAtField) clear(problem, err.status === 409 ? conflictOrError(err) : h("div", { class: "notice err", role: "alert" }, err.message.replace(/\.?$/, ".")));
+      problem.scrollIntoView({ block: "nearest" });
+    }
     ok.disabled = false;
   } }, h("h2", { id: "form-title" }, title), rows, problem,
     h("div", { class: "modal-actions" }, h("button", { type: "button", onclick: closeForm }, "Cancel"), ok));
@@ -2816,6 +2826,11 @@ function addressField(value, options, what, label = "Address") {
   return f;
 }
 
+/* "calibre.example:8080" becomes "http://calibre.example:8080"; an address with a scheme is left alone (#115). */
+function withScheme(text) {
+  // Only a plain host, optional port and path get the prefix; anything else is left for the server to refuse.
+  return /^[a-z0-9.-]+(:\d+)?(\/\S*)?$/i.test(text) ? `http://${text}` : text;
+}
 function openLinkForm(g, i) {
   const groups = settings.data.groups, adding = i === undefined, old = adding ? {} : groups[g].links[i];
   const name = field("Name", old.name, { required: true }), note = field("Purpose", old.note, { placeholder: "What it is for" });
@@ -2828,7 +2843,18 @@ function openLinkForm(g, i) {
     settings.view.groups.map((x, n) => h("option", { value: n, selected: n === (g || 0) }, x.name)), h("option", { value: "new", selected: !groups.length }, "New group…"));
   const check = checkBox(old.check !== false), pick = { icon: old.icon, icon_dark: old.icon_dark, backing: old.backing };
   const picker = h("div", { style: "display:contents" });
+  // A problem with the address shows next to its field, not only at the bottom of the form (#115).
+  url.input.addEventListener("input", () => url.row.querySelector(".field-error")?.remove());
+  const addressError = (err) => {
+    url.row.querySelector(".field-error")?.remove();
+    url.row.append(h("span", { class: "notice err field-error", role: "alert" }, err.message.replace(/\.?$/, ".")));
+    err.shownAtField = true;
+  };
   const form = openForm(adding ? "Add bookmark" : "Edit bookmark", [name.row, note.row, url.row, fallback.row, h("label", {}, "Group", select), fresh.row, picker, check.row], () => {
+    // host:port typed without a scheme gets http:// first, and the field shows what will be saved.
+    url.input.value = withScheme(url.input.value.trim());
+    fallback.input.value = withScheme(fallback.input.value.trim());
+    url.row.querySelector(".field-error")?.remove();
     const link = { ...old, name: name.input.value.trim(), url: url.input.value.trim() };
     setOrDrop(link, "note", note.input.value.trim());
     setOrDrop(link, "fallback", fallback.input.value.trim());
@@ -2840,7 +2866,10 @@ function openLinkForm(g, i) {
       if (!adding && target === d.groups[g]) { target.links[i] = link; return; }
       if (!adding) d.groups[g].links.splice(i, 1);
       target.links.push(link);
-    }, `${link.name} saved`);
+    }, `${link.name} saved`).catch((err) => {
+      if (/the address must/.test(err.message)) addressError(err);
+      throw err;
+    });
   });
   onGroup();
   const isFile = icon => icon && !BUILTIN_ICONS.includes(icon);

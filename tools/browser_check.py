@@ -904,6 +904,45 @@ def settings_checks(browser, web_url):
     page.wait_for_function("document.querySelector('#toast').textContent === 'Previous version is back'")
     check("Settings: the previous version is back and the damaged file is kept", names() == [[]] and (site.file.parent / "bookmarks.damaged.json").read_text() == '{"groups": [')
     check("Settings: no console errors", not [e for e in errors if "503" not in e], "; ".join(errors)[:200])  # 503: no Proxmox here
+    # S-addr. host:port typed without a scheme is saved with http:// (#115); a refused address shows its error next to the field
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Scheme")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill(f"127.0.0.1:{closed_port}")
+    save()
+    check("Settings: an address typed as host:port is saved with http://", site.data()["groups"][0]["links"][-1]["url"] == f"http://127.0.0.1:{closed_port}")
+    page.get_by_role("button", name="Add bookmark").click()
+    dialog.get_by_label("Name", exact=True).fill("Refused")
+    dialog.get_by_role("textbox", name=re.compile(r"^Address")).fill("javascript:alert(1)")
+    dialog.get_by_role("button", name="Save").click()
+    dialog.locator(".field-error").wait_for()
+    check("Settings: a refused address shows its error next to the field", dialog.get_by_role("textbox", name=re.compile(r"^Address")).locator("xpath=..").locator(".field-error").count() == 1)
+    dialog.get_by_role("button", name="Cancel").click()
+    dialog.wait_for(state="hidden")
+    ctx.close()
+
+    # S9. A card address typed as host:port is saved with http://; a refused one shows its error next to its field (#115)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900)
+    page.goto(site.url + "#settings")
+    settings_page(page, "services")
+    card = page.locator('#settings-view [data-card]').filter(has=page.locator('input[aria-label="Sonarr address"]'))
+    card.wait_for()
+    card.get_by_role("textbox", name="Sonarr address", exact=True).fill("192.0.2.52:8989")
+    card.get_by_role("button", name="Save address").click()
+    page.wait_for_function("() => document.querySelector('#settings-view input[aria-label=\"Sonarr address\"]')?.value === 'http://192.0.2.52:8989'")
+    check("Settings: a card address typed as host:port is saved with http://", card.get_by_role("textbox", name="Sonarr address", exact=True).input_value() == "http://192.0.2.52:8989")
+    card.get_by_role("textbox", name="Sonarr address", exact=True).fill("javascript:alert(1)")
+    card.get_by_role("button", name="Save address").click()
+    card.locator(".field-error").wait_for()
+    check("Settings: a refused card address shows its error next to the field", card.locator(".cfg-field .field-error").count() == 1 and "http" in card.locator(".field-error").inner_text())
+    card.get_by_role("textbox", name="Sonarr address", exact=True).fill("http://192.0.2.52:8989")
+    check("Settings: editing the refused address clears its error", card.locator(".field-error").count() == 0)
+    # Put the address back to the .env value, so later checks see the state they expect
+    card.get_by_role("button", name="Reset Sonarr address to the .env value").click()
+    page.wait_for_function("() => document.querySelector('#settings-view input[aria-label=\"Sonarr address\"]')?.value !== 'http://192.0.2.52:8989'")
+    check("Settings: the card address can be reset to the .env value", card.get_by_role("button", name=re.compile("^Reset Sonarr")).count() == 0)
+    # 503: no Proxmox here. 400: the refused address, which the page is meant to refuse
+    unexpected = [e for e in errors if "503" not in e and "status of 400" not in e]
+    check("Settings: the card page has no unexpected console errors", not unexpected, "; ".join(unexpected)[:300])
     ctx.close()
 
     # S8. The example file with icons, in both themes and sizes
