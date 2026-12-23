@@ -1284,7 +1284,8 @@ def services_grid_checks(browser, url):
 
 
 def linux_checks(browser, url):
-    """Linux machines card (#113): states, not-available values, last-good age, the configuration notice, hide and show. Sample data only (192.0.2.x)."""
+    """Linux machines (#113, #151): on the Infrastructure tab as cards like the VMs and LXCs. States, Not available (never 0),
+    last-good age, the configuration notice, folding, desktop and phone. Sample data only (192.0.2.x)."""
     now = int(time.time())
     figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3, "security": 0, "lists_stale": False, "os": "debian 12"}
     machines = [
@@ -1299,25 +1300,46 @@ def linux_checks(browser, url):
     for name, width, height, theme in (("linux", 1280, 900, "dark"), ("linux-900", 900, 900, "light"), ("linux-phone", 390, 844, "dark")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/linux-machines": payload})
-        page.goto(url + "#services")
+        page.goto(url + "#infrastructure")
         page.wait_for_selector("#linux:visible")
-        check(f"{name}: the card and its jump link show", page.is_visible("#jump-linux") and page.locator("#linux .linux-card").count() == 3)
+        where = page.evaluate("document.getElementById('linux').closest('main').id")
+        check(f"{name}: the section and its jump link show on Infrastructure", page.is_visible("#jump-linux") and where == "top", f"section in {where}")
+        check(f"{name}: one card per machine, the same card as a VM", page.locator("#linux .linux-card.vm").count() == 3)
+        same = page.evaluate("""() => {
+            const l = document.querySelector('#linux .linux-card'), v = document.querySelector('#vms .card.vm');
+            if (!l || !v) return false;
+            const a = l.getBoundingClientRect(), b = v.getBoundingClientRect(), ps = getComputedStyle(l), pv = getComputedStyle(v);
+            return Math.abs(a.width - b.width) < 1 && ps.padding === pv.padding && ps.borderRadius === pv.borderRadius;
+        }""") if page.locator("#vms .card.vm").count() else None
+        check(f"{name}: a Linux card has the VM card's width, padding and corners", same is True, f"result {same}")
         check(f"{name}: status words read Up, Warning with reasons, and Unreachable",
-              "Up" in page.inner_text("#linux-body") and "Warning: disk /srv 94% full, 1 failed service" in page.inner_text("#linux-body")
-              and page.locator("#linux .linux-state.unreachable", has_text="Unreachable").count() == 1)
+              "Warning: disk /srv 94% full, 1 failed service" in page.inner_text("#linux-body")
+              and page.locator("#linux .badge", has_text="Up").count() == 1
+              and page.locator("#linux .badge", has_text="Unreachable").count() == 1)
         check(f"{name}: a value that is missing reads Not available, never 0", page.locator("#linux .linux-na").count() >= 2)
-        check(f"{name}: an unreachable machine says how old its last values are",
-              "Last values from" in page.inner_text("#linux-body"))
-        check(f"{name}: a bad LINUX_MACHINES entry is named on the card", "is not name|user@address" in page.inner_text("#linux-notice"))
+        check(f"{name}: an unreachable machine says how old its last values are", "Last values from" in page.inner_text("#linux-body"))
+        check(f"{name}: a bad LINUX_MACHINES entry is named in the section", "is not name|user@address" in page.inner_text("#linux-notice"))
+        check(f"{name}: the summary line counts up and need-attention machines", "1 up" in page.inner_text("#linux-sub") and "2 need attention" in page.inner_text("#linux-sub"))
+        check(f"{name}: the cards are in one column on the phone", name != "linux-phone" or len({round(page.locator("#linux .linux-card").nth(i).bounding_box()["x"]) for i in range(3)}) == 1)
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        page.get_by_role("button", name="Hide Linux machines").click()
-        check(f"{name}: a hidden card keeps only its name and a show button", not page.is_visible("#linux-body")
-              and page.get_by_role("button", name="Show Linux machines").is_visible())
-        page.get_by_role("button", name="Show Linux machines").click()
-        check(f"{name}: showing the card brings its body back", page.is_visible("#linux-body"))
+        page.locator("#linux .collapse-btn").click()
+        check(f"{name}: a hidden section keeps only its name and a show button", not page.is_visible("#linux-body")
+              and page.locator("#linux .collapse-btn", has_text="Show").count() == 1)
+        page.locator("#linux .collapse-btn").click()
+        check(f"{name}: showing the section brings its cards back", page.is_visible("#linux-body"))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
+    # All machines up: the section starts folded with its summary, as the VM list does when nothing needs attention (#151).
+    ok_machines = [{**machines[0], "name": "pi-02"}]
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": {"machines": ok_machines, "problems": []}})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    check("linux folded: a section with everything up starts folded and says All good",
+          page.evaluate("document.getElementById('linux').classList.contains('collapsed')") and "All good" in page.inner_text("#linux .fold-pill"))
+    check("linux folded: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
 
 
 def settings_page(page, name):

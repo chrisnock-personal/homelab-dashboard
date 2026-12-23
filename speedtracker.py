@@ -4,7 +4,7 @@ The browser never talks to the tracker. The address comes from .env or Settings 
 example https://192.0.2.70); the API token is a write-only secret (SPEEDTEST_TRACKER_TOKEN), sent as a Bearer token.
 The token stays on the server: it is never sent to the page, never logged, and never put in an error message.
 
-One read is made: GET /api/v1/results?per.page=1&sort=-created_at (the newest result). Units, from the tracker's
+One read is made: GET /api/v1/results?page[size]=1&sort=-created_at (the newest result). Units, from the tracker's
 source: download and upload arrive in bytes per second (converted here to megabits per second, Mbps), and ping
 arrives in milliseconds. A field the tracker leaves empty stays None, so the card shows "not measured", never 0.
 If the tracker cannot be read, the last good figures are shown and marked old.
@@ -69,7 +69,7 @@ class SpeedtestTrackerReader:
 
     async def _get(self, client: httpx.AsyncClient) -> Any:
         try:
-            resp = await client.get(f"{self.url}{RESULT_PATH}", params={"per.page": 1, "sort": "-created_at"},
+            resp = await client.get(f"{self.url}{RESULT_PATH}", params={"page[size]": 1, "sort": "-created_at"},
                                     headers={"Accept": "application/json", "Authorization": f"Bearer {self.token}"})
         except httpx.HTTPError:
             raise SpeedtestTrackerError("could not reach the tracker")
