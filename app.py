@@ -52,6 +52,7 @@ from bookmarks import (
 )
 import backups
 import certificates
+import backup_archive
 import pihole
 import ntfy
 from alert_history import AlertHistory, summary as alert_summary
@@ -1711,6 +1712,65 @@ def create_app(
         answers = dict(zip([name for name, _ in entries],
                            await asyncio.gather(*(pihole.dns_answers(address) for _, address in entries))))
         return {"hosts": rows, "pair": pihole.pair_report(entries, answers, {r["name"]: r for r in rows})}
+
+    def backup_targets() -> dict[str, Path]:
+        """The data file for each name in a backup. Names in an archive are only ever matched against this list."""
+        return {"people.json": Path(people_file), "bookmarks.json": Path(bookmarks_file), "chores.json": Path(chores_file),
+                "events.json": Path(events_file), "smarthome.json": Path(smarthome_file)}
+
+    def backup_counts() -> dict[str, Optional[int]]:
+        counts: dict[str, Optional[int]] = {}
+        for name, path in backup_targets().items():
+            try:
+                counts[name] = backup_archive.count_of(name, path.read_bytes())
+            except (OSError, backup_archive.RestoreError):
+                counts[name] = None  # missing or not in the expected shape: shown as "not readable" in the preview
+        return counts
+
+    async def backup_body(request: Request) -> bytes:
+        if int(request.headers.get("content-length") or 0) > backup_archive.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The file is too large to be a dashboard backup.")
+        data = await request.body()
+        if len(data) > backup_archive.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The file is too large to be a dashboard backup.")
+        return data
+
+    @app.get("/api/backup/download")
+    def backup_download(request: Request) -> Response:
+        """Admin only. One archive of the dashboard's data files. Secrets, sessions and logs are left out."""
+        require_admin(request)
+        files = {name: path.read_bytes() for name, path in backup_targets().items() if path.exists()}
+        keys = {field.key for field in config_fields.FIELDS}
+        settings = {key: value for key, value in effective_env().items() if key in keys}
+        name = f"homelab-data-{datetime.now():%Y-%m-%d}.zip"
+        return Response(backup_archive.build(files, settings), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    @app.post("/api/backup/inspect")
+    async def backup_inspect(request: Request) -> dict[str, Any]:
+        """Admin only. Reads the whole file and shows what a restore would do. Changes nothing."""
+        require_admin(request)
+        data = await backup_body(request)
+        try:
+            inspected = backup_archive.inspect(data)
+        except backup_archive.RestoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"preview_id": inspected["preview_id"], "created": inspected["created"],
+                "rows": backup_archive.preview_rows(inspected, backup_counts())}
+
+    @app.post("/api/backup/restore")
+    async def backup_restore(request: Request, preview: str = Query("")) -> dict[str, Any]:
+        """Admin only. Restores only the file that was previewed (same checksum). Checks first; writes only if all pass."""
+        require_admin(request)
+        data = await backup_body(request)
+        try:
+            inspected = backup_archive.inspect(data)
+            if not preview or not hmac.compare_digest(inspected["preview_id"], preview):
+                raise backup_archive.RestoreError("The file is not the one that was previewed. Nothing was changed. Check the preview again.")
+            written = await run_in_threadpool(backup_archive.restore, inspected, backup_targets())
+        except backup_archive.RestoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"restored": written, "secrets": "Secrets are not in the file. Enter them again on the Settings tab."}
 
     def linux_now() -> tuple[linux_machines.LinuxMachineReader, list[str]]:
         env = card_env()
