@@ -39,16 +39,35 @@ class ActionLog:
         self._clock = clock
         self._retention = retention_days * 86400
         self._lock = threading.Lock()
+        self._pruned_at: Optional[float] = None
 
     def _append(self, record: dict[str, Any]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            # A crash can leave the last line without its newline: start on a fresh line, so the new record is not joined to it.
+            torn = self.path.exists() and self.path.stat().st_size > 0 and not self._ends_with_newline()
             with self.path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record, separators=(",", ":")) + "\n")
+                fh.write(("\n" if torn else "") + json.dumps(record, separators=(",", ":")) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
         except OSError as exc:
             raise ActivityError(f"The action log could not be written: {exc.strerror or exc}") from exc
+
+    def _ends_with_newline(self) -> bool:
+        with self.path.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            return fh.read(1) == b"\n"
+
+    def prune_if_due(self) -> None:
+        """Runs prune() at most once a day. A failure is ignored: it must never stop an action."""
+        now = self._clock()
+        if self._pruned_at is not None and now - self._pruned_at < 86400:
+            return
+        self._pruned_at = now
+        try:
+            self.prune()
+        except (OSError, ActivityError, KeyError, TypeError, ValueError):
+            pass
 
     def begin(self, who: Optional[str], target: str, action: str) -> str:
         """Writes the start of an action. Raises ActivityError, so the caller sends nothing."""

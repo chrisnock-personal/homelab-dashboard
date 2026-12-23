@@ -72,6 +72,33 @@ def test_a_torn_last_line_is_skipped_not_shown(tmp_path):
     assert [r["who"] for r in log.entries()] == ["Sam"]
 
 
+def test_an_entry_after_a_torn_line_is_shown(tmp_path):
+    path = tmp_path / "a.jsonl"
+    log = ActionLog(path, clock=Clock())
+    with path.open("a") as fh:
+        fh.write('{"kind":"started","id":"x"')  # cut short by a crash, no newline
+    log.finish(log.begin("Sam", "VM 101 on pve", "start"), True, "Done")
+    log.begin("Mia", "VM 111 on pve", "stop")  # the action after the crash
+    assert sorted(r["who"] for r in log.entries()) == ["Mia", "Sam"]
+
+
+def test_prune_runs_at_most_once_a_day_and_a_failure_is_ignored(tmp_path):
+    clock = Clock(1_000_000.0)
+    log = ActionLog(tmp_path / "a.jsonl", clock=clock, retention_days=90)
+    log.finish(log.begin("Sam", "VM 101 on pve", "start"), True, "Done")
+    clock.now += 91 * 86400
+    log.prune_if_due()
+    assert log.entries() == []
+    log.finish(log.begin("Mia", "VM 111 on pve", "start"), True, "Done")
+    clock.now += 3600
+    log.prune_if_due()  # not due yet, nothing is read or removed
+    clock.now -= 91 * 86400
+    assert [r["who"] for r in log.entries()] == ["Mia"]
+    bad = ActionLog(tmp_path / "b.jsonl", clock=clock)
+    bad.prune = lambda: (_ for _ in ()).throw(OSError("disk gone"))
+    bad.prune_if_due()  # must not raise
+
+
 def test_begin_raises_when_the_log_cannot_be_written(tmp_path):
     blocker = tmp_path / "not-a-folder"
     blocker.write_text("x")
@@ -118,6 +145,16 @@ def test_a_failed_action_is_logged_as_failed(tmp_path):
     assert admin.post("/api/vms/111/start").status_code == 403
     [row] = admin.get("/api/activity").json()["items"]
     assert row["ok"] is False and row["result"].startswith("Failed: ")
+
+
+def test_an_action_prunes_entries_older_than_90_days(tmp_path):
+    path = tmp_path / "activity.jsonl"
+    old = ActionLog(path, clock=Clock(1.0))  # a start in 1970
+    old.finish(old.begin("Old Person", "VM 1 on default", "start"), True, "Done")
+    app = make_app(tmp_path, activity_file=path)
+    assert TestClient(app, base_url=SITE).post("/api/vms/111/start").status_code == 200
+    assert "Old Person" not in path.read_text(encoding="utf-8")
+    assert "VM 111" in path.read_text(encoding="utf-8")
 
 
 def test_an_action_is_not_sent_when_its_start_cannot_be_written(tmp_path):
