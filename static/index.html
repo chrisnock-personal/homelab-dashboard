@@ -85,6 +85,23 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .set-nav button{min-height:44px;text-align:left;padding:8px 12px;border-radius:8px;border:2px solid transparent;background:none;color:var(--text);font:inherit;cursor:pointer}
 .set-nav button[aria-current=page]{border-color:var(--accent);background:var(--surface2)}
 .set-layout .block.service{gap:4px;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px 16px;margin-bottom:14px}
+.job-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.job-count{background:var(--surface);border-radius:12px;padding:12px 14px;display:grid;gap:2px}
+.job-count b{font-size:28px}
+.job-chips{display:flex;gap:8px;overflow-x:auto}
+.job-chips button{min-height:44px;white-space:nowrap}
+.job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
+.job{border:2px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 14px;display:grid;gap:6px}
+.job h3{margin:0;font-size:16px}
+.job dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;font-size:13px}
+.job dt{font-size:11px;text-transform:uppercase;color:var(--muted)}
+.job dd{margin:0;overflow-wrap:anywhere}
+.job.failed{border-color:var(--bad)}
+.job.old,.job.missed{border-color:var(--warn)}
+.job.failed h3,.job.failed .svc-state{color:var(--bad);border-color:var(--bad)}
+.job.old h3,.job.old .svc-state,.job.missed h3,.job.missed .svc-state{color:var(--warn);border-color:var(--warn)}
+.job.ok .svc-state{color:var(--ok);border-color:var(--ok)}
+@media (max-width:720px){.job-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.job dl{grid-template-columns:minmax(0,1fr)}}
 .svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
@@ -389,7 +406,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
@@ -480,6 +497,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div id="plex-body"></div>
   </section>
 </main>
+
+<main id="backups-view" data-view="backups" hidden></main>
 
 <main id="links-view" data-view="bookmarks"></main>
 
@@ -3001,7 +3020,7 @@ function renderSmartHome() {
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
 }
 
-/* ---------- tabs: /#infrastructure (and the older /#metrics) and section links such as /#disks open Infrastructure, /#services and card links such as /#nzbget open Services, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
+/* ---------- tabs: /#infrastructure (and the older /#metrics) and section links such as /#disks open Infrastructure, /#backups opens Backups, /#services and card links such as /#nzbget open Services, /#home opens Smart home, /#settings opens Settings, any other address opens Bookmarks ---------- */
 let currentView = null;
 function linkedSection() {
   const el = $(location.hash.slice(1));
@@ -3009,16 +3028,17 @@ function linkedSection() {
 }
 function showView() {
   const linked = linkedSection();
-  const next = linked ? linked.closest("main").dataset.view : location.hash === "#services" ? "services" : location.hash === "#metrics" || location.hash === "#infrastructure" ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
+  const next = linked ? linked.closest("main").dataset.view : location.hash === "#services" ? "services" : location.hash === "#backups" ? "backups" : location.hash === "#metrics" || location.hash === "#infrastructure" ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
-  for (const name of ["metrics", "services", "bookmarks", "home", "family", "settings"]) {
+  for (const name of ["metrics", "backups", "services", "bookmarks", "home", "family", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
   if (next === "home") { renderSmartHome(); loadSmartHome(); }
+  if (next === "backups") { renderJobs(); loadJobs(); }
   if (next === "settings") { renderSettings(); loadSettings(); }
   if (next === "family") { renderFamily(); if (familyPart === "calendar") loadCalendar(calMonth); else loadFamily(familyWeek); }
   // The browser could not scroll to a section that was still hidden, so do it now.
@@ -3033,6 +3053,60 @@ function settleOnSection(firstLoad) {
   const key = SECTION_SOURCE[start.id]; // a linked card is hidden until its own read is back
   const ready = CARD_SOURCES.includes(key) ? Promise.all([firstLoad, refresh(key)]) : firstLoad;
   ready.then(() => { if (!moved) start.scrollIntoView(); });
+}
+
+/* ---------- the Backups tab: listed jobs, and only the results that can really be read ---------- */
+const JOB_FILTERS = [["all", "All", () => true], ["failed", "Failed", j => j.state === "failed"], ["missed", "Missed", j => j.state === "missed"],
+  ["backup", "Backups", j => j.kind === "backup"], ["automation", "Automations", j => j.kind === "automation"]];
+const JOB_ORDER = { failed: 0, missed: 1, old: 2, not_checked: 3, ok: 4 };
+let jobsReply = null, jobsError = null, jobsFilter = "all", jobsReadAt = 0;
+async function loadJobs() {
+  try { jobsReply = await getJson("/api/jobs"); jobsError = null; jobsReadAt = Date.now(); }
+  catch (err) { jobsError = err.message; }
+  renderJobs();
+}
+function jobCard(job) {
+  const ago = (seconds) => shortAge(seconds * 1000 + Date.now() - jobsReadAt);
+  const last = !job.source ? "Not checked" : job.last_run ? `${ago(job.last_run.age)}, ${job.last_run.words}` : "Not read";
+  const next = job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
+  const field = (name, value) => h("div", {}, h("dt", {}, name), h("dd", {}, value || "Not listed"));
+  return h("article", { class: `job ${job.state}` },
+    h("div", { class: "svc-head" }, h("h3", {}, job.name), h("span", { class: "svc-state" }, job.words)),
+    h("span", { class: "sm" }, [job.what, job.runs_on && `Runs on: ${job.runs_on}.`].filter(Boolean).join(" ")),
+    job.items.length
+      ? h("dl", {}, job.items.map(item => field(item.name, [item.schedule, item.note || "Not checked"].filter(Boolean).join(" · "))))
+      : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.state === "not_checked" ? "Not checked" : job.words),
+          job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
+    job.note ? h("span", { class: "sm" }, job.note) : null);
+}
+function renderJobs() {
+  const view = $("backups-view");
+  const focused = view.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const head = [h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Backups and automations")),
+      h("div", { class: "acts" }, h("button", { type: "button", "data-key": "jobs-refresh", onclick: loadJobs }, "Refresh"))),
+    jobsError ? h("div", { class: "notice err", role: "alert" }, `Old data: the list could not be read. ${jobsError}`) : null];
+  const data = jobsReply;
+  if (!data) clear(view, head, jobsError ? null : h("div", { class: "empty" }, "Loading…"));
+  else if (data.error) clear(view, head, h("div", { class: "notice err", role: "alert" }, data.error));
+  else if (!data.jobs.length) clear(view, head, h("div", { class: "blank" }, h("h2", {}, "No jobs listed yet"),
+    h("span", {}, "Copy backup_jobs.example.json to backup_jobs.json on the server and list your jobs there (see the README).")));
+  else {
+    const jobs = [...data.jobs].sort((a, b) => JOB_ORDER[a.state] - JOB_ORDER[b.state]);
+    const count = (test) => jobs.filter(test).length;
+    const box = (label, value, sub) => h("div", { class: "job-count" }, h("span", { class: "sm" }, label), h("b", {}, `${value}`), h("span", { class: "sm" }, sub));
+    const shown = jobs.filter(JOB_FILTERS.find(f => f[0] === jobsFilter)[2]);
+    clear(view, head,
+      h("div", { class: "job-counts" },
+        box("Failed last run", count(j => j.state === "failed"), "Of the results that are read"),
+        // Missed runs are not worked out yet: a dash, not a zero.
+        box("Missed", count(j => j.state === "missed") || "—", "Not detected yet"),
+        box("Ran OK, last 24 h", count(j => j.state === "ok" && j.age !== null && j.age < 86400), `of ${jobs.length} listed`),
+        box("Not checked", count(j => j.state === "not_checked"), "No result read")),
+      h("div", { class: "job-chips", role: "group", "aria-label": "Show" }, JOB_FILTERS.map(([id, label, test]) =>
+        h("button", { type: "button", "data-key": `jobs:${id}`, "aria-pressed": String(id === jobsFilter), onclick: () => { jobsFilter = id; renderJobs(); } }, `${label} (${count(test)})`))),
+      shown.length ? shown.map(jobCard) : h("div", { class: "empty" }, jobsFilter === "missed" ? "Missed runs are not detected yet." : "Nothing here."));
+  }
+  if (focused) view.querySelector(`[data-key="${focused}"]`)?.focus();
 }
 
 /* ---------- collapsible sections (state kept in localStorage) ---------- */
@@ -3172,6 +3246,7 @@ function refreshStatus() {
   if (document.hidden) return;
   if (currentView === "bookmarks") loadBookmarks();
   if (currentView === "home") loadSmartHome();
+  if (currentView === "backups") loadJobs();
 }
 setInterval(refreshStatus, STATUS_REFRESH_MS);
 setInterval(() => { if (currentView === "home" && !document.hidden) loadSmartHome(); }, SMART_REFRESH_MS);

@@ -26,6 +26,12 @@ The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infr
 
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
 
+## Backups and automations
+
+The Backups tab lists what you write in `backup_jobs.json` on the server (copy `backup_jobs.example.json`; the file is not committed). Each job has a `name`, a `kind` (`backup` or `automation`), and optionally `what`, `runs_on`, `schedule`, `destination`, `note` and `items` (grouped automations, each with `name`, `schedule` and `note`). Use host and share names: IP addresses are refused.
+
+Only a job with `"source": "proxmox-vm-backups"` has a result. It is read from Proxmox with the existing token (`Sys.Audit`): the result per VM, the schedule, retention, next run and last run. Every other job shows "Not checked", never OK. Missed runs are not detected yet, and no alerts are sent.
+
 ## Bookmarks
 ![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)
 

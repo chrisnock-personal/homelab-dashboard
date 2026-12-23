@@ -68,7 +68,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -182,7 +182,7 @@ def bookmarks_checks(browser, url):
     install_routes(page)
     page.goto(metrics_url)
     page.wait_for_selector("#vms-body .card")
-    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
+    check("Bookmarks is first in the tab switch, /#infrastructure shows Infrastructure", page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Family", "Settings"] and page.is_visible("#top") and not page.is_visible("#links-view"))
     check("Infrastructure tab is marked as current", page.get_attribute("#tab-metrics", "aria-current") == "page")
     page.keyboard.press("/")
     check("/ does nothing new on Metrics", page.evaluate("document.activeElement === document.body"))
@@ -515,6 +515,42 @@ def signed_in_page(site, browser, *args, **kw):
     return ctx, page, errors
 
 
+def backups_checks(browser, url):
+    """The Backups tab: results, filters and what it says when there is no list. Sample data only."""
+    def job(name, kind, state, words, source=None, **more):
+        return {"name": name, "kind": kind, "source": source, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
+    listed = [job("Health checks", "automation", "not_checked", "Not checked", items=[{"name": "Image clean-up", "schedule": "Sunday 04:00", "note": ""}]),
+              job("Proxy config backup", "backup", "not_checked", "Not checked"),
+              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00",
+                  retention="Keep 1 weekly", next_run=1798333200, last_run={"age": 90000, "words": "failed"})]
+    for name, width, height, theme in (("backups", 1280, 900, "dark"), ("backups-light", 1280, 900, "light"), ("backups-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+        page.goto(url + "#backups")
+        page.wait_for_selector(".job")
+        first = page.locator(".job").first.inner_text()
+        check(f"{name}: the failed job comes first, with schedule, retention, last and next run",
+              all(t in first for t in ("VM backups", "Failed: 1 of 6 VMs", "sun 01:00", "Keep 1 weekly", "25 h ago, failed")) and "Not read" not in first)
+        check(f"{name}: a job without a source says Not checked, never OK", "Not checked" in page.locator(".job", has_text="Proxy config").inner_text()
+              and page.locator(".job.ok").count() == 0)
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: every tab label fits its tab", page.evaluate("[...document.querySelectorAll('nav.tabs a')].every(a => a.scrollWidth <= a.clientWidth)"))
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        page.get_by_role("button", name="Automations (1)").click()
+        check(f"{name}: a filter chip shows only its jobs", page.locator(".job").count() == 1 and "Image clean-up" in page.text_content(".job"))
+        page.get_by_role("button", name="Missed (0)").click()
+        check(f"{name}: Missed says it is not detected", "not detected" in page.inner_text("#backups-view .empty"))
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#backups")
+    page.wait_for_selector("#backups-view .blank")
+    check("backups: with no list the tab says how to add one", "backup_jobs.example.json" in page.inner_text("#backups-view"))
+    ctx.close()
+
+
 def services_checks(browser, url):
     """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -790,7 +826,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("a.tile")
     check("no Home Assistant: the Smart home tab is hidden", page.is_hidden("#tab-home")
-          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Family", "Settings"])
+          and page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Family", "Settings"])
     page.goto(home_url)
     page.wait_for_selector("#home-view .blank")
     check("no Home Assistant: /#home says how to set it up", "HA_URL" in page.inner_text("#home-view") and page.is_hidden("#tab-home"))
@@ -801,7 +837,7 @@ def smarthome_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#tab-home:visible")
     check("Smart home comes after Metrics and before Settings",
-          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Services", "Smart home", "Family", "Settings"])
+          page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
         page.wait_for_selector(f"{view} *")
@@ -1866,6 +1902,7 @@ def main():
             "smarthome": lambda: smarthome_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
+            "backups": lambda: backups_checks(browser, url),
             "services": lambda: services_checks(browser, url),
             "signin": lambda: signin_checks(browser, url),
             "family": lambda: family_checks(browser, url),
