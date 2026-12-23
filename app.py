@@ -53,6 +53,7 @@ import backups
 import certificates
 import pihole
 import ntfy
+from alert_history import AlertHistory, summary as alert_summary
 import nzbget
 import arr
 import plex
@@ -96,6 +97,7 @@ PEOPLE_FILE = BASE_DIR / "people.json"
 CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
+ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
 SESSION_COOKIE = "homelab_session"
 
 # Every /api/ route needs a signed-in person unless it is listed here (issue #118). The list is short and is
@@ -106,6 +108,8 @@ PUBLIC_API = re.compile(
     r"^/api/(session|setup|people|bookmarks|icons|chores|calendar|smarthome|pihole|nzbget|arr|plex"
     r"|jellyfin|qbittorrent|calibre|music)(/|$)"
 )
+# FastAPI's API reference pages list every route, so they need a signed-in person too (issue #128).
+API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
 JOB_STATUS_FILE = BASE_DIR / "job-status.json"
@@ -734,6 +738,7 @@ def create_app(
     chores_file: Path = CHORES_FILE,
     events_file: Path = EVENTS_FILE,
     activity_file: Path = ACTIVITY_FILE,
+    alert_history_file: Path = ALERT_HISTORY_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
@@ -850,14 +855,17 @@ def create_app(
         config = (env.get("NTFY_URL", ""), env.get("NTFY_TOPIC", ""), env.get("NTFY_TOKEN", ""))
         return reader_for("ntfy", config, lambda: ntfy.from_env(env, ntfy_transport))
 
+    alert_log = AlertHistory(alert_history_file)
+
     async def send_alert(address: str, state: str) -> None:
         alerts = alerts_now()
         if not alerts.configured:
             return
-        if state == "down":
-            await alerts.down(address)
-        else:
-            await alerts.recovered(address)
+        sent, reason = await alerts.alert(address, state)
+        # The history shows the bookmark's name; the address is only the fallback.
+        view = load_bookmarks(bookmarks_file)
+        names = {status_key(link): link["name"] for group in view["groups"] for link in group["links"] if status_key(link)}
+        alert_log.record(names.get(address, address), state, sent, reason)  # never raises: the checks go on
 
     checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert)
 
@@ -891,6 +899,7 @@ def create_app(
 
     people = PeopleStore(people_file)
     app.state.people = people  # tests sign in through this store (tests/conftest.py sign_in_admin)
+    app.state.send_alert = send_alert  # tests drive the alert path without waiting for the checker
     sessions = Sessions(Path(people_file).with_name("sessions.json"))
     guard = SignInGuard()
     try:
@@ -951,6 +960,8 @@ def create_app(
     async def require_sign_in(request: Request, call_next):
         path = request.url.path
         if path.startswith("/api/") and not PUBLIC_API.match(path) and signed_in(request) is None and not read_token_ok(request):
+            return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
+        if path in API_REFERENCE and signed_in(request) is None:
             return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
         return await call_next(request)
     # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.
@@ -1567,6 +1578,32 @@ def create_app(
             pihole.parse_pihole_hosts(env.get("PIHOLE_HOSTS", ""), {
                 f"PIHOLE_TOKEN_{name.upper().replace('-', '_')}": token for name, token in zip(names, tokens)}),
             transport=pihole_transport, ca_file=env.get("PIHOLE_CA_FILE", "").strip()))
+
+    def live_states() -> Optional[dict[str, str]]:
+        """The checker's state for each current bookmark and service, by name and by address (None if the bookmarks file is damaged)."""
+        try:
+            view = load_bookmarks(bookmarks_file)
+        except BookmarksError:
+            return None
+        states: dict[str, str] = {}
+        for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
+            key = status_key(item)
+            if not key:
+                continue
+            state = checker.status(key)
+            for label in (item["name"], key):
+                if states.get(label) != "online":  # online wins when two items share a name
+                    states[label] = state
+        return states
+
+    @app.get("/api/alerts/history")
+    async def get_alert_history():
+        """Read-only. Down and recovered alerts for the last 30 days, newest first, with the failed sends and why."""
+        try:
+            entries = alert_log.entries()
+        except (OSError, UnicodeError):
+            raise HTTPException(status_code=503, detail="The alert history file cannot be read. Check that it exists and that the dashboard's user can read it.")
+        return {"keep_days": 30, "entries": entries, "summary": alert_summary(entries, live_states())}
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):
