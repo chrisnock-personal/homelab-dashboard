@@ -1827,15 +1827,23 @@ def create_app(
         """Every minute, when addresses are set: one connection attempt each, and only changes are kept."""
         while True:
             try:
-                targets = internet_outages.parse_targets(card_env().get("INTERNET_CHECK_TARGETS", ""))
-                if targets:
+                try:
+                    targets = internet_outages.parse_targets(card_env().get("INTERNET_CHECK_TARGETS", ""))
+                except ValueError:
+                    targets = []
+                    log.warning("internet check addresses are not valid; no checks until they are fixed")
+                if not targets:
+                    # Checks are off: an open outage can no longer be followed, so it is dropped (#167 review).
+                    await run_in_threadpool(outage_log.drop_open)
+                    outage_monitor.clear()
+                else:
+                    if outage_monitor and outage_monitor.get("targets") != targets:
+                        await run_in_threadpool(outage_log.drop_open)  # the addresses changed: that outage is not known to be the same
                     if outage_monitor.get("targets") != targets:
                         outage_monitor.update(targets=targets, monitor=internet_outages.Monitor(outage_log, targets))
                     monitor = outage_monitor["monitor"]
                     await run_in_threadpool(monitor.run, int(time.time()))
                     await run_in_threadpool(outage_log.prune, time.time())
-            except ValueError:
-                log.warning("internet check addresses are not valid; no checks until they are fixed")
             except Exception:
                 log.warning("internet check failed; trying again")
             await asyncio.sleep(60)

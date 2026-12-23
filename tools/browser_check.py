@@ -4,6 +4,7 @@ Usage (from the repo root):  python3 tools/browser_check.py [overview backups ..
 Needs: pip install -r requirements-dev.txt && python3 -m playwright install chromium
 """
 import json
+import os
 from urllib.parse import parse_qs
 import pathlib
 import re
@@ -500,7 +501,7 @@ def compact_checks(browser, url):
 class RealApp:
     """The real app in a new empty folder, with fast status checks. Nothing outside this computer is contacted."""
 
-    def __init__(self):
+    def __init__(self, with_settings=False):
         self.folder = tempfile.TemporaryDirectory()
         self.file = pathlib.Path(self.folder.name) / "bookmarks.json"
         settings = Settings(pve_host="", pve_node="", pve_token_id="", pve_token_secret="", pve_verify_ssl=True, podman_hosts={})
@@ -509,10 +510,22 @@ class RealApp:
             view = load_bookmarks(self.file)
             return {k for k in map(status_key, [*(link for g in view["groups"] for link in g["links"]), *view["services"]]) if k}
 
-        app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
-                         alert_history_file=pathlib.Path(self.folder.name) / "alert_history.jsonl",
-                         changes_file=pathlib.Path(self.folder.name) / "changes.json",
-                         status_checker=StatusChecker(targets, interval=0.3))
+        # With settings: the Settings tab saves to databases in the temp folder, never next to app.py.
+        saved_env = {k: os.environ.get(k) for k in ("CONFIG_DB", "SECRETS_DB")}
+        if with_settings:
+            os.environ["CONFIG_DB"] = str(pathlib.Path(self.folder.name) / "config.db")
+            os.environ["SECRETS_DB"] = str(pathlib.Path(self.folder.name) / "secrets.db")
+        try:
+            app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
+                             alert_history_file=pathlib.Path(self.folder.name) / "alert_history.jsonl",
+                             changes_file=pathlib.Path(self.folder.name) / "changes.json",
+                             status_checker=StatusChecker(targets, interval=0.3))
+        finally:
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
         self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
@@ -2161,6 +2174,51 @@ def internet_outage_checks(browser, url):
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
+def internet_settings_checks(browser, url):
+    """#167 review: Settings, Services, Internet check addresses: enter, save, shown back after a reload, invalid refused.
+    Real server with its settings in a temp folder. Sample addresses only (example.net, 192.0.2.53)."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "services")
+    card = page.locator('[data-card="internet"]')
+    card.wait_for()
+    field = card.get_by_label("Internet check addresses", exact=True)
+    check("internet settings: the field starts empty, with checks off",
+          field.input_value() == "" and "Off" in card.inner_text(), card.inner_text()[:200])
+    field.fill("https://example.net")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    card.locator("[role=alert]").wait_for()
+    alert = card.locator("[role=alert]").inner_text()
+    stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+    value = next(i["value"] for i in stored["items"] if i["key"] == "INTERNET_CHECK_TARGETS")
+    check("internet settings: an address with http:// is refused, in the card, and nothing is saved",
+          "not a host name or address" in alert and value == "", alert[:200])
+    field.fill("example.net, 192.0.2.53")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    value = ""
+    for _ in range(50):  # the save is a request: wait for the stored value rather than reading too early
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        value = next(i["value"] for i in stored["items"] if i["key"] == "INTERNET_CHECK_TARGETS")
+        if value:
+            break
+        time.sleep(0.1)
+    check("internet settings: a valid list is saved, normalised", value == "example.net, 192.0.2.53", value)
+    page.reload()
+    settings_page(page, "services")
+    card = page.locator('[data-card="internet"]')
+    card.wait_for()
+    check("internet settings: the saved addresses are shown back after a reload",
+          card.get_by_label("Internet check addresses", exact=True).input_value() == "example.net, 192.0.2.53")
+    # The test app has no Proxmox, so its status calls answer 503 (expected, as in the other real-server groups).
+    # Exactly one 400 is expected: the refused http:// address.
+    unexpected = [e for e in errors if "503" not in e and "status of 400" not in e]
+    refused = sum("status of 400" in e for e in errors)
+    check("internet settings: no console errors except the expected 503s and the one refused address (400)",
+          not unexpected and refused == 1, "; ".join(unexpected[:2])[:200])
+    ctx.close()
+
+
 def home_layout_checks(browser, url):
     """#163: phone order and legend, one-line states, room cards keep their own height, no sideways scroll."""
     home_url = url + "#home"
@@ -3498,6 +3556,7 @@ def main():
             "compact": lambda: compact_checks(browser, url),
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "internet-outages": lambda: internet_outage_checks(browser, url),
+            "internet-settings": lambda: internet_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),
             "pihole-pair": lambda: pihole_pair_checks(browser, url),

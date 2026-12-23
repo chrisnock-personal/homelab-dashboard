@@ -20,6 +20,9 @@ KEEP_DAYS = 30
 PROBE_PORT = 443
 PROBE_TIMEOUT = 5
 CONFIRM_ROUNDS = 2
+# Rounds run every minute. A longer gap means checks were not running (server down, checks off, addresses changed),
+# so an open outage cannot be known to still be going: it is dropped, not ended with a made-up time.
+GAP_SECONDS = 180
 MAX_TARGETS = 5
 _TARGET = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
@@ -54,7 +57,24 @@ class OutageLog:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._db.execute("CREATE TABLE IF NOT EXISTS outages (id INTEGER PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self._db.commit()
+
+    def last_round(self) -> Optional[int]:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = 'last_round'").fetchone()
+        return row[0] if row else None
+
+    def set_last_round(self, at: int) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_round', ?)", (int(at),))
+            self._db.commit()
+
+    def drop_open(self) -> None:
+        """Forget an outage that is still open when its end cannot be known (checks stopped or addresses changed)."""
+        with self._lock:
+            self._db.execute("DELETE FROM outages WHERE ended IS NULL")
+            self._db.commit()
 
     def open_outage(self) -> Optional[tuple[int, int]]:
         with self._lock:
@@ -108,6 +128,12 @@ class Monitor:
         self.last_check = now
         if not results:
             return
+        previous = self.log.last_round()
+        self.log.set_last_round(now)
+        if previous is not None and now - previous > GAP_SECONDS:
+            self.log.drop_open()
+            self._fails = 0
+            self._streak_started = None
         if any(results.values()):
             self._fails = 0
             self._streak_started = None

@@ -68,12 +68,40 @@ def test_duration_is_right_across_a_restart(tmp_path):
 
     log = io.OutageLog(path)
     monitor = io.Monitor(log, ["example.net"])
-    run(monitor, NOW + 300, {"example.net": False})  # still down after the restart: no second outage
+    run(monitor, NOW + 120, {"example.net": False})  # a short restart: still down, no second outage
     assert len(log.recent(NOW + 400)) == 1
-    run(monitor, NOW + 360, {"example.net": True})
-    assert log.recent(NOW + 400) == [(1, NOW, NOW + 360)]
+    run(monitor, NOW + 180, {"example.net": True})
+    assert log.recent(NOW + 400) == [(1, NOW, NOW + 180)]
     state = io.state_of(log, NOW + 400, NOW + 400)
-    assert state["outages"][0]["seconds"] == 360 and state["state"] == "up"
+    assert state["outages"][0]["seconds"] == 180 and state["state"] == "up"
+    log.close()
+
+
+def test_a_long_gap_without_checks_drops_the_open_outage_instead_of_inventing_its_end(tmp_path):
+    path = tmp_path / "o.db"
+    log = io.OutageLog(path)
+    monitor = io.Monitor(log, ["example.net"])
+    run(monitor, NOW, {"example.net": False})
+    run(monitor, NOW + 60, {"example.net": False})
+    assert log.open_outage() == (1, NOW)
+    log.close()  # the server is off for days; nothing is checked meanwhile
+
+    log = io.OutageLog(path)
+    monitor = io.Monitor(log, ["example.net"])
+    run(monitor, NOW + 3 * io.DAY, {"example.net": True})  # the line is up when checks resume
+    assert log.recent(NOW + 3 * io.DAY + 60) == []  # no days-long outage was observed, so none is recorded
+    assert log.open_outage() is None
+    log.close()
+
+
+def test_turning_checks_off_or_changing_addresses_drops_an_open_outage(tmp_path):
+    log = io.OutageLog(tmp_path / "o.db")
+    monitor = io.Monitor(log, ["example.net"])
+    run(monitor, NOW, {"example.net": False})
+    run(monitor, NOW + 60, {"example.net": False})
+    assert log.open_outage() == (1, NOW)
+    log.drop_open()  # what the sampler does when addresses are cleared or changed
+    assert log.open_outage() is None and log.recent(NOW + 600) == []
     log.close()
 
 
