@@ -71,6 +71,12 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/storage": S.STORAGE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
+        "/api/config/status": {"ok": True, "error": ""},
+        "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
+        "/api/pihole": {"hosts": []},  # the four cards, not set up
+        "/api/nzbget": {"configured": False, "row": None},
+        "/api/arr": {"configured": False, "rows": []},
+        "/api/plex": {"configured": False, "row": None},
         "/api/session": {"setup_needed": False, "person": None},
         "/api/people/public": {"items": [{"id": "p1", "name": "Sam", "colour": "#cc6633"}, {"id": "p2", "name": "Mia", "colour": "#3366cc"}]},
     }
@@ -450,6 +456,7 @@ def compact_checks(browser, url):
     page.get_by_role("link", name="Manage groups").click()
     page.wait_for_selector("#settings-view *")
     switch = page.get_by_role("switch", name=f"Show {hidden_name} on Bookmarks")
+    switch.wait_for()
     check("hidden group: Settings shows the Shown switch off", switch.count() == 1 and switch.is_checked() is False)
     check("hidden group: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
