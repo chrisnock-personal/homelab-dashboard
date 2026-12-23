@@ -1808,11 +1808,17 @@ def smarthome_dial_checks(browser, url):
         S._item("dial-idle", "Idle unit", "Dial room", "climate", "heat", ["set_mode", "set_temperature"], mode="heat", action="idle",
                 current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
         S._item("dial-heat", "Heating unit", "Dial room", "climate", "heat", ["set_mode", "set_temperature"], mode="heat", action="heating",
-                current=19.2, target=19.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+                current=19.2, target=19.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
         S._item("dial-cool", "Cooling unit", "Dial room", "climate", "cool", ["set_mode", "set_temperature"], mode="cool", action="cooling",
                 current=25.0, target=23.0, minimum=16, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
         S._item("dial-off", "Off unit", "Dial room", "climate", "off", ["set_mode", "set_temperature"], mode="off", action=None,
                 current=17.0, target=16.0, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        S._item("dial-none", "Unknown unit", "Dial room", "climate", "heat", ["set_mode", "set_temperature"], mode="heat", action=None,
+                current=12.0, target=21.0, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+        S._item("dial-dry", "Drying unit", "Dial room", "climate", "dry", ["set_mode", "set_temperature"], mode="dry", action="drying",
+                current=20.0, target=20.0, minimum=5, maximum=30, step=0.5, modes=["off", "dry"]),
+        S._item("dial-blow", "Fan unit", "Dial room", "climate", "fan_only", ["set_mode", "set_temperature"], mode="fan_only", action="fan",
+                current=20.0, target=20.0, minimum=5, maximum=30, step=0.5, modes=["off", "fan_only"]),
         S._item("dial-dead", "Dead unit", "Dial room", "climate", "unavailable", ["set_mode", "set_temperature"], mode=None, action=None,
                 current=None, target=None, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
         S._item("dial-fan", "Office fan", "Dial room", "switch", "off", ["off", "on"], on=False),
@@ -1828,18 +1834,18 @@ def smarthome_dial_checks(browser, url):
     page.wait_for_selector('[data-room="Dial room"] [data-sm-key="warmer:dial-heat"]')
     info = page.evaluate("""() => {
       const out = {};
-      for (const id of ["dial-idle", "dial-heat", "dial-cool", "dial-off"]) {
+      for (const id of ["dial-idle", "dial-heat", "dial-cool", "dial-off", "dial-none", "dial-dry", "dial-blow"]) {
         const wrap = document.querySelector(`[data-sm-key="warmer:${id}"]`).closest(".dialwrap");
+        const arcPath = wrap.querySelector(".dial-face svg path[class^='arc-']:not(.arc-track)");
         out[id] = {
           tint: wrap.className.split(" ").find(c => c.startsWith("t-")) || "",
-          word: wrap.querySelector(".dmeta span").textContent,
-          arc: !!wrap.querySelector(".dial-face svg path[class^='arc-']:not(.arc-track)"),
-          arcClass: (wrap.querySelector(".dial-face svg path[class^='arc-']:not(.arc-track)") || {}).className?.baseVal || "",
+          word: wrap.querySelector(".dmeta > span[class^='st-']") ? wrap.querySelector(".dmeta > span[class^='st-']").textContent : "",
+          arcClass: arcPath ? arcPath.className.baseVal : "",
           dot: !!wrap.querySelector(".dial-dot"),
           label: wrap.querySelector(".dial-face svg").getAttribute("aria-label"),
           target: wrap.querySelector("output").textContent,
-          minus: !!document.querySelector(`[data-sm-key="cooler:${id}"][aria-label="Lower ${id === "dial-idle" ? "Idle unit" : id === "dial-heat" ? "Heating unit" : id === "dial-cool" ? "Cooling unit" : "Off unit"} set point"]`),
-          plus: !!document.querySelector(`[data-sm-key="warmer:${id}"][aria-label^="Raise "]`),
+          minus: !!document.querySelector(`[data-sm-key="cooler:${id}"]`) && document.querySelector(`[data-sm-key="cooler:${id}"]`).getAttribute("aria-label").startsWith("Lower "),
+          plus: !!document.querySelector(`[data-sm-key="warmer:${id}"]`).getAttribute("aria-label").startsWith("Raise "),
         };
       }
       return out;
@@ -1852,6 +1858,12 @@ def smarthome_dial_checks(browser, url):
     check("dials: off is neutral (muted arc, no tint) and says Off", info["dial-off"]["tint"] == "t-off" and info["dial-off"]["word"] == "Off"
           and info["dial-off"]["arcClass"] == "arc-off",
           str(info["dial-off"]))
+    check("dials: unknown action shows no action word and a neutral tint, never Idle",
+          info["dial-none"]["word"] == "" and info["dial-none"]["tint"] == "t-none" and info["dial-none"]["arcClass"] == "arc-off"
+          and "Idle" not in info["dial-none"]["label"], str(info["dial-none"]))
+    check("dials: drying and fan have their own words, neutral tint",
+          info["dial-dry"]["word"].startswith("Drying") and info["dial-blow"]["word"].startswith("Fanning")
+          and info["dial-dry"]["tint"] == "t-none" and info["dial-blow"]["tint"] == "t-none", str((info["dial-dry"], info["dial-blow"])))
     check("dials: each shows the set-point dot, a labelled face and both buttons",
           all(info[k]["dot"] and info[k]["minus"] and info[k]["plus"] for k in info) and "set" in info["dial-heat"]["label"]
           and "19.5" in info["dial-heat"]["target"], str(info["dial-heat"]))
@@ -1886,7 +1898,13 @@ def smarthome_dial_checks(browser, url):
 
     # Icons: inline SVG on modes and the Home Assistant link
     check("icons: each mode button has an inline icon",
-          page.locator('[data-sm-key="mode:dial-heat:heat"] svg').count() == 1 and page.locator('[data-sm-key="mode:dial-heat:cool"] svg').count() == 1)
+          page.locator('[data-sm-key="mode:dial-heat:heat"] svg').count() == 1 and page.locator('[data-sm-key="mode:dial-heat:cool"]').count() == 0)
+    icons = page.evaluate("""() => {
+      const pick = name => [...document.querySelectorAll('[data-room="Dial room"] .lbl-text')].find(e => e.textContent === name)
+        .parentElement.querySelector("svg path").getAttribute("d");
+      return { heat: pick("Heating unit") === ICON_PATHS.flame[0], cool: pick("Cooling unit") === ICON_PATHS.snow[0] };
+    }""")
+    check("icons: a heating-only unit shows a flame, an air con that cools shows a snowflake", icons["heat"] and icons["cool"], str(icons))
 
     # Tab order: minus, then plus, then the mode buttons of the same unit
     page.focus('[data-sm-key="cooler:dial-heat"]')
@@ -1896,6 +1914,23 @@ def smarthome_dial_checks(browser, url):
         order.append(page.evaluate("() => document.activeElement.getAttribute('data-sm-key') || document.activeElement.id"))
     check("tab order: minus, then plus, then the modes", order[0] == "warmer:dial-heat" and order[1] == "mode:dial-heat:off" and order[2] == "mode:dial-heat:heat", str(order))
     check("dials: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # A long name is cut with an ellipsis before the play button, never drawn over it (Kitchen speaker, 1280 px)
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Kitchen"] .lbl-text')
+    clip = page.evaluate("""() => {
+      const t = [...document.querySelectorAll('[data-room="Kitchen"] .lbl-text')].find(e => e.textContent === "Speaker");
+      const row = t.closest(".ln"), after = row.lastElementChild;
+      const r = document.createRange(); r.selectNodeContents(t);
+      return { textW: r.getBoundingClientRect().width, boxW: t.getBoundingClientRect().width,
+               fits: r.getBoundingClientRect().width <= t.getBoundingClientRect().width + 1,
+               gap: after.getBoundingClientRect().left - t.getBoundingClientRect().right };
+    }""")
+    check("labels: the Kitchen Speaker name is not cut by the play button", clip["fits"] and clip["gap"] >= 0, str(clip))
+    check("labels: no console errors at 1280 px", not errors, "; ".join(errors)[:200])
     ctx.close()
 
     # Phone 390 wide: no sideways scroll and buttons at least 44px

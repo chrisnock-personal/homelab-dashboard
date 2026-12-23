@@ -369,7 +369,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .rooms .box h3{display:flex;justify-content:space-between;gap:8px;font-size:15px;margin-bottom:4px}
 .rooms .box h3 span{color:var(--muted);font-weight:500;font-size:13px}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
-.ln > span:first-child{min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln > span:first-child{min-width:0;flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ln b{font-weight:600;text-align:right}
 .ln b.no{color:var(--muted);font-weight:500}
 .ln b.bad{color:var(--bad);font-weight:600}
@@ -390,6 +390,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 /* Home view cards (#145): icons, the heating and air con dial, and state words. */
 .ico{flex:none;width:18px;height:18px;vertical-align:middle;display:inline-block}
 .lbl{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.lbl svg{flex:none}
+.lbl-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
 .swrow{display:inline-flex;align-items:center;gap:6px}
@@ -400,7 +402,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .st-heat{color:var(--warn);font-weight:700}
 .st-cool{color:var(--accent);font-weight:700}
 .dialwrap{display:flex;justify-content:center;border-top:1px solid var(--border);padding:8px 6px;border-radius:14px}
-.dialwrap.t-off{background:transparent}
+.dialwrap.t-off,.dialwrap.t-none{background:transparent}
 .dialwrap.t-idle{background:rgba(242,154,84,.07)}
 .dialwrap.t-heat{background:rgba(242,154,84,.20)}
 .dialwrap.t-cool{background:rgba(106,168,245,.20)}
@@ -3482,7 +3484,7 @@ function smIco(name) { const svg = svgIcon(name); svg.classList.add("ico"); retu
 function smIconName(item) {
   if (item.power) return "tv";
   if (item.type === "light") return item.on ? "bulb" : "bulbOff";
-  if (item.type === "climate") return "snow";
+  if (item.type === "climate") return (item.modes || []).includes("cool") ? "snow" : "flame";
   if (item.type === "media_player") return "speaker";
   if (item.type === "switch") return "power";
   if (item.type === "alarm_control_panel") return "shield";
@@ -3490,7 +3492,7 @@ function smIconName(item) {
   if (item.type === "scene") return /night/i.test(item.name) ? "moon" : "bulb";
   return "sensor";
 }
-function smLabel(item) { return h("span", { class: "lbl" }, smIco(smIconName(item)), item.name); }
+function smLabel(item) { return h("span", { class: "lbl" }, smIco(smIconName(item)), h("span", { class: "lbl-text" }, item.name)); }
 /* On and Off are written out next to the switch, and the switch's name says which state it will set. */
 function smSwitch(item) {
   const on = !!item.on;
@@ -3503,7 +3505,11 @@ function smDialState(item) {
   if (item.mode === "off" || item.action === "off") return { word: "Off", cls: "st-off", tint: "t-off", arc: "arc-off" };
   if (item.action === "heating") return { word: "Heating", cls: "st-heat", tint: "t-heat", arc: "arc-heat" };
   if (item.action === "cooling") return { word: "Cooling", cls: "st-cool", tint: "t-cool", arc: "arc-cool" };
-  return { word: "Idle", cls: "st-idle", tint: "t-idle", arc: "arc-idle" };
+  if (item.action === "idle") return { word: "Idle", cls: "st-idle", tint: "t-idle", arc: "arc-idle" };
+  if (item.action === "drying") return { word: "Drying", cls: "st-idle", tint: "t-none", arc: "arc-off" };
+  if (item.action === "fan") return { word: "Fanning", cls: "st-idle", tint: "t-none", arc: "arc-off" };
+  // Not reported: no action word, neutral tint and arc. Never guess Idle.
+  return { word: "", cls: "", tint: "t-none", arc: "arc-off" };
 }
 const DIAL_CX = 60, DIAL_R = 46;
 /* f from 0 (bottom left) to 1 (bottom right) round a 270 degree arc. */
@@ -3521,7 +3527,7 @@ function smDial(item, out) {
   const has = item.current !== null && item.current !== undefined;
   const f = has ? frac(Number(item.current)) : 0;
   const [x0, y0] = dialPoint(0), [xn, yn] = dialPoint(f), [tx, ty] = dialPoint(frac(Number(item.target)));
-  const face = svgNode("svg", { viewBox: "0 0 120 120", width: 120, height: 120, role: "img", "aria-label": `${item.name}: ${st.word}, now ${has ? fmtNum(item.current) : "not reported"}°, set to ${fmtNum(item.target)}°` });
+  const face = svgNode("svg", { viewBox: "0 0 120 120", width: 120, height: 120, role: "img", "aria-label": `${item.name}${st.word ? `: ${st.word}` : ""}, now ${has ? fmtNum(item.current) : "not reported"}°, set to ${fmtNum(item.target)}°` });
   face.append(svgNode("path", { d: `M${x0.toFixed(1)},${y0.toFixed(1)} A${DIAL_R},${DIAL_R} 0 1 1 ${dialPoint(1)[0].toFixed(1)},${dialPoint(1)[1].toFixed(1)}`, fill: "none", class: "arc-track", "stroke-width": 9, "stroke-linecap": "round" }));
   if (f > 0) face.append(svgNode("path", { d: `M${x0.toFixed(1)},${y0.toFixed(1)} A${DIAL_R},${DIAL_R} 0 ${f * 270 > 180 ? 1 : 0} 1 ${xn.toFixed(1)},${yn.toFixed(1)}`, fill: "none", class: st.arc, "stroke-width": 9, "stroke-linecap": "round" }));
   face.append(svgNode("circle", { cx: tx.toFixed(1), cy: ty.toFixed(1), r: 6, class: "dial-dot" }));
@@ -3532,7 +3538,7 @@ function smDial(item, out) {
         onclick: () => smStep(item, "set_temperature", -step, out, item.minimum, item.maximum, item.step) }, "−"),
       h("div", { class: "dial" },
         h("div", { class: "dial-face" }, face, h("div", { class: "dial-mid" }, out, h("span", { class: "sm" }, "set"))),
-        h("div", { class: "dmeta" }, h("span", { class: st.cls }, st.word), h("span", {}, has ? `now ${fmtNum(item.current)}°` : "now not reported"))),
+        h("div", { class: "dmeta" }, st.word ? h("span", { class: st.cls }, st.word) : null, h("span", {}, has ? `now ${fmtNum(item.current)}°` : "now not reported"))),
       h("button", { type: "button", class: "dbtn", "aria-label": `Raise ${item.name} set point`, disabled: smBusy(item), "data-sm-key": `warmer:${item.id}`,
         onclick: () => smStep(item, "set_temperature", step, out, item.minimum, item.maximum, item.step) }, "+")));
 }
