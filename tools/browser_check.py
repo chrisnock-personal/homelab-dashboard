@@ -81,6 +81,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/service-history": {"keep_days": 30, "sample_minutes": 5, "series": {}},  # no kept readings: no trend lines (#144)
         "/api/internet-outages": {"configured": False, "targets": [], "error": None, "state": "up", "since": None, "last_check": None, "keep_days": 30, "outages": []},  # checks off (#167)
+        "/api/linux-history": {"window_hours": 24, "sample_minutes": 5, "machines": {}},  # no kept readings: no Linux trend lines (#161)
         "/api/nzbget": {"configured": False, "row": None},
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
@@ -2160,6 +2161,123 @@ def internet_outage_checks(browser, url):
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
+def home_layout_checks(browser, url):
+    """#163: phone order and legend, one-line states, room cards keep their own height, no sideways scroll."""
+    home_url = url + "#home"
+    items = [
+        S._item("lay-up", "Upstairs light", "Hall", "light", "unavailable", ["on", "off"], on=False),
+        S._item("lay-down", "Downstairs light", "Hall", "light", "on", ["on", "off"], on=True),
+        S._item("lay-hall", "Hall lamp", "Hall", "light", "off", ["on", "off"], on=False),
+        S._item("lay-bed", "Bedside lamp", "Bedroom", "light", "off", ["on", "off"], on=False),
+    ]
+    payload = {**S.SMART_HOME, "rooms": [{"name": "Hall", "temperature": None, "humidity": None},
+                                         {"name": "Bedroom", "temperature": None, "humidity": None}],
+               "items": items}
+    reply = {"configured": True, "home": payload, "error": None}
+
+    ctx, page, errors = new_page(browser, 1100, 900, theme="light")
+    install_routes(page, overrides={"/api/smarthome": reply})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Bedroom"]')
+    check("layout desktop: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    info = page.evaluate("""() => {
+      const pill = [...document.querySelectorAll('[data-room="Hall"] .ln b')].find(b => b.textContent.includes('Not responding'));
+      const hall = document.querySelector('[data-room="Hall"]').getBoundingClientRect();
+      const bed = document.querySelector('[data-room="Bedroom"]').getBoundingClientRect();
+      return {pillHeight: pill ? pill.getBoundingClientRect().height : -1, hallH: hall.height, bedH: bed.height,
+              sameRow: Math.abs(hall.top - bed.top) < 4};
+    }""")
+    check("layout desktop: the Not responding label stays on one line", 0 < info["pillHeight"] < 26, str(info))
+    check("layout desktop: a short room card does not stretch to the tall one beside it",
+          info["sameRow"] and info["bedH"] < info["hallH"] - 20, str(info))
+    check("layout desktop: the legend is one tap away, not four lines",
+          page.evaluate("() => !document.querySelector('.legend-help').open && document.querySelector('.legend-help summary').textContent === 'What do these words mean?'"))
+    page.click('.legend-help summary')
+    page.wait_for_timeout(100)
+    page.evaluate("() => renderSmartHome()")
+    page.wait_for_timeout(100)
+    check("layout desktop: the legend stays open after the Home tab re-renders",
+          page.evaluate("() => document.querySelector('.legend-help').open") is True
+          and page.evaluate("() => document.activeElement && document.activeElement.dataset.smKey") == "legend-help")
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": reply})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Bedroom"]')
+    check("layout phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    order = page.evaluate("""() => ({
+      whole: document.querySelector('.cols > .stack:last-child').getBoundingClientRect().top,
+      rooms: document.querySelector('.rooms').getBoundingClientRect().top})""")
+    check("layout phone: whole-house cards (with Updates) come before the rooms", order["whole"] < order["rooms"], str(order))
+    legend = page.evaluate("""() => {
+      const s = document.querySelector('.legend-help summary');
+      return {open: document.querySelector('.legend-help').open, h: s.getBoundingClientRect().height};
+    }""")
+    check("layout phone: the legend is a single closed line", not legend["open"] and 0 < legend["h"] < 40, str(legend))
+    check("layout phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
+def linux_trend_checks(browser, url):
+    """#161: CPU and memory trend lines on each Linux machine card, the switch, a short history, desktop and phone."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 0, "lists_stale": False, "os": "debian 12"}
+    machines = [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "nas-01", "status": "warning", "reasons": ["disk /srv 94% full"], "figures": figs, "at": now - 60, "stale": False, "error": None},
+    ]
+    history = {"window_hours": 24, "sample_minutes": 5, "machines": {
+        "pi-01": {"cpu": [[now - 3600 * k, 10 + k] for k in (3, 2, 1, 0)], "mem": [[now - 3600 * k, 60 + k] for k in (3, 2, 1, 0)]},
+        "nas-01": {"cpu": [[now - 300, 30]], "mem": []},
+    }}
+    payload = {"machines": machines, "problems": []}
+
+    def trend_lines(page):
+        return page.evaluate("""() => [...document.querySelectorAll('#linux .linux-card')].map(c => ({
+          name: c.getAttribute('aria-label'), lines: c.querySelectorAll('polyline.svc-trend-line').length,
+          none: c.textContent.includes('Needs stored history: CPU and memory')}))""")
+
+    for name, width, height, theme in (("linux-trends", 1280, 900, "dark"), ("linux-trends-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": history})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#linux .linux-card")
+        page.wait_for_selector("#linux .svc-trend-line")
+        lines = {x["name"]: x for x in trend_lines(page)}
+        check(f"{name}: pi-01 has a CPU and a memory trend line", lines["pi-01"]["lines"] == 2, str(lines))
+        check(f"{name}: nas-01 with one reading says it needs stored history, no line", lines["nas-01"]["lines"] == 0 and lines["nas-01"]["none"], str(lines))
+        check(f"{name}: the trend lines name the window", "CPU, last 24 h" in page.inner_text("#linux-body"))
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: the trend lines stay inside the card", page.evaluate("""() => {
+          const c = document.querySelector('#linux .linux-card').getBoundingClientRect();
+          return [...document.querySelectorAll('#linux .svc-trend svg')].every(s => { const r = s.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1; });
+        }"""))
+        if name == "linux-trends-phone":
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    ctx.add_init_script("localStorage.setItem('homelab_trend_lines', '0')")
+    install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": history})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux .linux-card")
+    page.wait_for_timeout(300)
+    lines = trend_lines(page)
+    check("linux-trends off: the switch hides the Linux trend lines", all(x["lines"] == 0 and not x["none"] for x in lines), str(lines))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": {"window_hours": 24, "sample_minutes": 5, "machines": {}}})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux .linux-card")
+    page.wait_for_timeout(300)
+    check("linux-trends no history: cards still show, no trend lines", page.locator("#linux .linux-card").count() == 2
+          and page.locator("#linux polyline.svc-trend-line").count() == 0)
+    check("linux-trends no history: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
 
 def memory_gap(page, name):
     """Gap in px between the Memory label and its value on one VM card, and whether they share a line."""
@@ -3306,6 +3424,63 @@ def trend_switch_checks(browser, url):
     ctx.close()
 
 
+def pihole_pair_checks(browser, url):
+    """#169: the Pi-hole pair check (read only): answering or not, the differences under Needs attention,
+    a Pi-hole with no token shown as not checked (never as agreeing), and the phone width. Sample data only."""
+    def fig(name, blocked, total, up=True, stale=False):
+        return {"name": name, "ok": True, "stale": stale, "error": None, "blocked_today": blocked, "total_queries": total,
+                "dns_up": up, "at": 1798000000}
+    main_row, backup_row = fig("main", 310, 1200), fig("backup", 280, 1100)
+    differs = {"hosts": [main_row, backup_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": False, "checked": True,
+         "figures": {"blocklist": 398100, "version": "v6.0", "local_records": 24}}],
+        "differences": [
+            {"item": "Blocklist size", "values": {"main": 412300, "backup": 398100}},
+            {"item": "Version", "values": {"main": "v6.1", "backup": "v6.0"}},
+            {"item": "DNS question", "values": {"main": "Answering", "backup": "Not answering"}}]}}
+    no_token = {"hosts": [main_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": True, "checked": False, "figures": None}],
+        "differences": [
+            {"item": "Blocklist size", "values": {"main": 412300, "backup": "not checked"}},
+            {"item": "Version", "values": {"main": "v6.1", "backup": "not checked"}},
+            {"item": "Local DNS records", "values": {"main": 24, "backup": "not checked"}}]}}
+    agree = {"hosts": [main_row, backup_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}}],
+        "differences": []}}
+    for name, width, reply in (("pihole-differs", 1280, differs), ("pihole-phone", 390, differs),
+                               ("pihole-no-token", 1280, no_token), ("pihole-agree", 1280, agree)):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/pihole": reply})
+        page.goto(url + "#services")
+        page.wait_for_selector("#pihole:not([hidden])")
+        body = page.inner_text("#pihole")
+        if name == "pihole-differs":
+            check(f"{name}: each Pi-hole says whether its DNS question was answered",
+                  "DNS question: Answering" in body and "DNS question: Not answering" in body, body[:300])
+            check(f"{name}: the differences sit under Needs attention in a table",
+                  "Needs attention" in body and page.locator("#pihole table.pihole-diff tbody tr").count() == 3)
+            check(f"{name}: the blocklist sizes are shown side by side",
+                  "412300" in body and "398100" in body and "6.1" in body and "6.0" in body)
+        if name == "pihole-phone":
+            check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        if name == "pihole-no-token":
+            check(f"{name}: a Pi-hole with no token is shown as not checked, not as agreeing",
+                  "not checked: no token set" in body and page.locator("#pihole table.pihole-diff td", has_text="not checked").count() == 3
+                  and "The configured Pi-holes agree" not in body, body[:300])
+        if name == "pihole-agree":
+            check(f"{name}: the pair is said to agree when every figure matches",
+                  "The configured Pi-holes agree" in body and page.locator("#pihole table.pihole-diff").count() == 0, body[:300])
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3323,6 +3498,9 @@ def main():
             "compact": lambda: compact_checks(browser, url),
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "internet-outages": lambda: internet_outage_checks(browser, url),
+            "linux-trends": lambda: linux_trend_checks(browser, url),
+            "home-layout": lambda: home_layout_checks(browser, url),
+            "pihole-pair": lambda: pihole_pair_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),

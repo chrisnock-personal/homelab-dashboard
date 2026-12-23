@@ -1704,8 +1704,13 @@ def create_app(
         """Read-only. Blocked ads and queries today and whether DNS is up, per Pi-hole. Old figures are marked stale."""
         reader = pihole_now()
         if not reader.hosts:
-            return {"hosts": []}
-        return {"hosts": await reader.read_all()}
+            return {"hosts": []}  # the card stays hidden until a Pi-hole has its token
+        rows = await reader.read_all()
+        entries = pihole.host_entries(card_env().get("PIHOLE_HOSTS", ""))
+        # Every configured Pi-hole gets one DNS question, even one with no token (its figures show as not checked).
+        answers = dict(zip([name for name, _ in entries],
+                           await asyncio.gather(*(pihole.dns_answers(address) for _, address in entries))))
+        return {"hosts": rows, "pair": pihole.pair_report(entries, answers, {r["name"]: r for r in rows})}
 
     def linux_now() -> tuple[linux_machines.LinuxMachineReader, list[str]]:
         env = card_env()
@@ -1809,8 +1814,10 @@ def create_app(
                 speed = {"row": await sp.read()} if sp.configured else None
                 arr_rows = await ar.read_all() if ar.configured else []
                 calibre_row = await cal.read() if cal.configured else None
+                lin = linux_now()[0]
+                linux_rows = await run_in_threadpool(lin.read_all) if lin.machines else []
                 await run_in_threadpool(service_history.record_readings, trend_log, now, nzbget=nzbget_row,
-                                        speedtracker=speed, arr_rows=arr_rows, calibre=calibre_row)
+                                        speedtracker=speed, arr_rows=arr_rows, calibre=calibre_row, linux_rows=linux_rows)
                 await run_in_threadpool(trend_log.prune, now)
             except Exception:
                 log.warning("service history sample failed; trying again")
@@ -1854,6 +1861,22 @@ def create_app(
                   for name, (label, _) in service_history.SERIES.items()}
         return {"keep_days": service_history.KEEP_DAYS, "sample_minutes": service_history.SAMPLE_SECONDS // 60,
                 "series": series}
+
+    @app.get("/api/linux-history")
+    async def get_linux_history():
+        """Read-only, needs sign-in (not in PUBLIC_API). The kept CPU and memory numbers of each Linux machine, 24 hours."""
+        now = time.time()
+        reader, _ = linux_now()
+        out = {}
+        for machine in reader.machines:
+            name = machine[0]
+            cpu, mem = service_history.linux_series("cpu", name), service_history.linux_series("mem", name)
+            if cpu is None or mem is None:
+                continue
+            out[name] = {"cpu": await run_in_threadpool(trend_log.points, cpu, now),
+                         "mem": await run_in_threadpool(trend_log.points, mem, now)}
+        return {"window_hours": service_history.LINUX_WINDOW // 3600, "sample_minutes": service_history.SAMPLE_SECONDS // 60,
+                "machines": out}
 
     @app.get("/api/certificates")
     async def list_certificates():

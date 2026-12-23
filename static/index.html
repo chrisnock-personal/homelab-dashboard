@@ -147,6 +147,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-card.old .pihole-figs{opacity:.75}
 .linux-na{color:var(--muted);font-size:12.5px}
 .pihole-note{color:var(--text2)}
+.pihole-pair{margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}.pihole-pair h3,.pihole-attn h3{font-size:14px;margin:6px 0 2px}.pihole-diff{width:100%;border-collapse:collapse}.pihole-diff th,.pihole-diff td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--border)}
 
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .vm{padding:15px 17px;display:flex;flex-direction:column;gap:9px}
@@ -361,12 +362,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .glance .s.bad{color:var(--bad)}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
-.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;align-items:start}
 .rooms .box h3{display:flex;justify-content:space-between;gap:8px;font-size:15px;margin-bottom:4px}
 .rooms .box h3 span{color:var(--muted);font-weight:500;font-size:13px}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
 .ln > span:first-child{min-width:0;flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln b{font-weight:600;text-align:right}
+.ln b{font-weight:600;text-align:right;white-space:nowrap}
 .ln b.no{color:var(--muted);font-weight:500}
 .ln b.bad{color:var(--bad);font-weight:600}
 .sw{flex:none;width:40px;height:22px;border-radius:99px;padding:0;position:relative;background:var(--surface2);border:1px solid var(--border)}
@@ -410,6 +411,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
+.legend-help{margin:0 0 10px;font-size:12px;color:var(--text2)}
+.legend-help summary{cursor:pointer;min-height:24px;display:flex;align-items:center}
+.legend-help .legend-states{margin:6px 0 0}
 .swrow{display:inline-flex;align-items:center;gap:6px}
 .swword{font-size:12px;color:var(--text2)}
 .st-bad{display:inline-flex;align-items:center;gap:4px;color:var(--bad);font-weight:600}
@@ -474,6 +478,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .glance{grid-template-columns:repeat(2,minmax(0,1fr))}
   .glance .box:last-child:nth-child(odd){grid-column:1/-1}
   .rooms{grid-template-columns:1fr;gap:8px}
+  .cols>.stack:last-child{order:-1}
   .grid{grid-template-columns:1fr}
   .sort-pick{display:flex;gap:8px;align-items:center;margin:0 0 10px}
   .sort-pick select,.ct-more{min-height:44px}
@@ -919,6 +924,8 @@ const SOURCES = {
   // Internet outages (#167). Signed in only. Read after the page is drawn; nothing waits for it.
   internet: { url: "/api/internet-outages", draw: () => renderInternet() },
   history: { url: "/api/service-history", draw: () => { renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); } },
+  // Kept CPU and memory per Linux machine (#161). Signed-in only. Drawn again when it arrives.
+  linuxHistory: { url: "/api/linux-history", draw: () => renderLinux() },
   calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
@@ -996,6 +1003,7 @@ function refreshAll() {
   CARD_SOURCES.forEach(refresh); // nor these
   refresh("history"); // the dashed trend lines, not waited for
   refresh("internet"); // the internet outage card, not waited for
+  refresh("linuxHistory"); // the Linux trend lines, not waited for
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
 
@@ -1377,13 +1385,35 @@ function renderLinux() {
       m.status === "warning" && m.reasons && m.reasons.length ? h("div", { class: "sm" }, `Warning: ${m.reasons.join(", ")}`) : null,
       !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
       ...figRows,
+      linuxTrends(m.name),
       f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
       m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
   }));
 }
+/* Pair check: does each Pi-hole answer DNS, and do the configured pair agree? Read only. */
+function pihole_pairBlock(pair, rows) {
+  const hosts = pair.hosts || [], diffs = pair.differences || [];
+  const answerLines = hosts.map(p => {
+    const tried = rows.some(r => r.name === p.name);
+    const figures = p.checked ? "figures read" : (tried ? "figures could not be read" : "not checked: no token set");
+    return h("div", {}, h("b", {}, p.name), ` ${p.address} · DNS question: `,
+      h("span", { class: p.answers ? "good" : "bad" }, p.answers ? "Answering" : "Not answering"), ` · ${figures}`);
+  });
+  const attention = hosts.length < 2 ? null
+    : h("div", { class: "pihole-attn" }, h("h3", {}, "Needs attention"),
+        diffs.length
+          ? h("table", { class: "pihole-diff" },
+              h("thead", {}, h("tr", {}, h("th", {}, "Item"), hosts.map(p => h("th", {}, p.name)))),
+              h("tbody", {}, diffs.map(d => h("tr", {}, h("td", {}, d.item),
+                hosts.map(p => h("td", {}, `${d.values[p.name] === undefined ? "" : d.values[p.name]}`))))))
+          : h("span", { class: "sm" }, "The configured Pi-holes agree on blocklist size, version and local DNS records."));
+  return h("div", { class: "pihole-pair" }, h("h3", {}, "Pair check"), answerLines, attention,
+    h("span", { class: "sm pihole-note" }, "Read only. A Pi-hole with no token is shown as not checked, never as agreeing."));
+}
 function renderPihole() {
   const entry = store.pihole, rows = entry && entry.data ? entry.data.hosts : [];
-  const show = rows.length > 0 || !!(entry && entry.error);
+  const pair = entry && entry.data && entry.data.pair ? entry.data.pair : { hosts: [], differences: [] };
+  const show = rows.length > 0 || pair.hosts.length > 0 || !!(entry && entry.error);
   $("pihole").hidden = $("jump-pihole").hidden = !show;
   if (!show) return;
   clear($("pihole-notice"), errorNotice(entry, "Pi-hole"));
@@ -1402,7 +1432,8 @@ function renderPihole() {
       h("div", { class: "pihole-figs" }, figures),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
   });
-  clear($("pihole-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
+  clear($("pihole-body"), h("div", {}, cards.length ? h("div", { class: "pihole-grid" }, cards) : null,
+    pair.hosts.length ? pihole_pairBlock(pair, rows) : null));
 }
 
 function formatDuration(s) {
@@ -1438,7 +1469,7 @@ function initTrendSwitch() {
   btn.addEventListener("click", () => {
     try { localStorage.setItem(TREND_KEY, trendsOn() ? "0" : "1"); } catch (_) { /* private mode: it applies to this visit only */ }
     paintTrendSwitch(btn);
-    renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre();
+    renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); renderLinux();
   });
 }
 function paintTrendSwitch(btn) {
@@ -1452,6 +1483,20 @@ function svcTrend(series, label) {
   const found = data && data.series && data.series[series];
   const pts = found ? found.points : [];
   if (pts.length < 2) return h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`);
+  return trendBlock(pts, label);
+}
+/* Linux machine trends (#161): CPU and memory over the kept day. Nothing is drawn until there are two readings. */
+function linuxTrends(name) {
+  if (!trendsOn()) return null;
+  const entry = store.linuxHistory, found = entry && entry.data && entry.data.machines && entry.data.machines[name];
+  if (!found) return null;
+  const cpu = found.cpu || [], mem = found.mem || [];
+  if (cpu.length < 2 && mem.length < 2) return h("div", { class: "sm svc-trend-none" }, "Needs stored history: CPU and memory. Shown after 2 saved readings.");
+  return h("div", { class: "linux-trends" },
+    cpu.length >= 2 ? trendBlock(cpu, `CPU, last ${entry.data.window_hours} h`) : null,
+    mem.length >= 2 ? trendBlock(mem, `Memory, last ${entry.data.window_hours} h`) : null);
+}
+function trendBlock(pts, label) {
   const w = 300, ht = 48, t0 = pts[0][0], t1 = pts[pts.length - 1][0];
   const vals = pts.map(p => p[1]), lo = Math.min(...vals), span = Math.max(...vals) - lo || 1;
   const xy = pts.map(([t, v]) => `${(t1 === t0 ? 0 : (t - t0) / (t1 - t0) * w).toFixed(1)},${(ht - 3 - (v - lo) / span * (ht - 6)).toFixed(1)}`).join(" ");
@@ -3890,6 +3935,8 @@ function smWhole() {
   return h("div", { class: "stack" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Whole house"))), ...boxes);
 }
 
+/* The state legend's open or closed state survives the Home tab being rebuilt (#163 review). */
+let legendOpen = false;
 function renderSmartHome() {
   const view = $("home-view");
   const keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.smKey : null;
@@ -3914,11 +3961,13 @@ function renderSmartHome() {
     h("div", { class: "cols" },
       h("div", { class: "stack" },
         h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Rooms")), h("span", { class: "sm" }, "From Home Assistant")),
-        h("div", { class: "legend-states" },
-          h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
-          h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),
-          h("span", {}, h("b", { class: "st-heat" }, "Heating"), ": warming to set point"),
-          h("span", {}, h("b", { class: "st-cool" }, "Cooling"), ": cooling to set point")),
+        h("details", { class: "legend-help", open: legendOpen, ontoggle: e => { legendOpen = e.currentTarget.open; } },
+          h("summary", { "data-sm-key": "legend-help" }, "What do these words mean?"),
+          h("div", { class: "legend-states" },
+            h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
+            h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),
+            h("span", {}, h("b", { class: "st-heat" }, "Heating"), ": warming to set point"),
+            h("span", {}, h("b", { class: "st-cool" }, "Cooling"), ": cooling to set point"))),
         h("div", { class: "rooms" }, smRooms())),
       smWhole()));
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
