@@ -100,7 +100,8 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .job.old,.job.missed{border-color:var(--warn)}
 .job.failed h3,.job.failed .svc-state{color:var(--bad);border-color:var(--bad)}
 .job.old h3,.job.old .svc-state,.job.missed h3,.job.missed .svc-state{color:var(--warn);border-color:var(--warn)}
-.job.ok .svc-state{color:var(--ok);border-color:var(--ok)}
+.job.green{border-color:var(--good)}
+.job.green .svc-state{background:var(--good);color:var(--on);border-color:var(--good);font-weight:600}
 .job dl .failed dd{color:var(--bad)}
 .job dl .missed dd{color:var(--warn)}
 @media (max-width:720px){.job-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.job dl{grid-template-columns:minmax(0,1fr)}}
@@ -3122,7 +3123,9 @@ function jobCard(job) {
   const next = !job.source ? "Not read" : job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
   const field = (name, value, state) => h("div", { class: state || "" }, h("dt", {}, name), h("dd", {}, value || "Not listed"));
   const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.note].filter(Boolean).join(" · ");
-  return h("article", { class: `job ${job.state}` },
+  // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
+  const green = job.state === "ok" && job.items.every(item => item.state === "ok") && !store.jobs.error;
+  return h("article", { class: `job ${job.state}${green ? " green" : ""}` },
     h("div", { class: "svc-head" }, h("h3", {}, job.name), h("span", { class: "svc-state" }, job.words)),
     h("span", { class: "sm" }, [job.what, job.runs_on && `Runs on: ${job.runs_on}.`].filter(Boolean).join(" ")),
     job.items.length
