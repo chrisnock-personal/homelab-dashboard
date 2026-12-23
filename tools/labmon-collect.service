@@ -1,0 +1,19 @@
+# homelab-dashboard #113: pending package updates for lab-report. Runs as labmon; reads only.
+[Unit]
+Description=Pending package updates for the homelab dashboard
+
+[Service]
+Type=oneshot
+User=labmon
+Group=labmon
+StateDirectory=labmon
+ExecStart=/usr/local/bin/labmon-collect
+TimeoutStartSec=300
+NoNewPrivileges=yes
+ProtectSystem=strict
+# dnf (Fedora) caches under XDG_CACHE_HOME. systemd creates /var/cache/labmon on first start, so no setup step
+# is needed, and the cache stays writable under ProtectSystem=strict.
+CacheDirectory=labmon
+Environment=XDG_CACHE_HOME=/var/cache/labmon
+ReadWritePaths=/var/lib/labmon
+PrivateTmp=yes

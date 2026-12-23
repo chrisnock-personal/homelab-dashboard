@@ -60,6 +60,7 @@ import media
 import causes
 import cleanup
 import config_fields
+import linux_machines
 import config_store
 import diskforecast
 import history
@@ -469,6 +470,42 @@ def _run_ssh(target: str, command: str, timeout: float, merge_stderr: bool = Fal
         raise SshError(cause.text or f"The host reported a problem: {own_words}", timed_out=cause.code == "timeout")
     except OSError:
         raise SshError(causes.NO_SSH_CLIENT.text)
+
+
+def _run_ssh_capped(target: str, command: str, timeout: float, limit: int) -> str:
+    """Like _run_ssh, but reads at most `limit` bytes: a reply that is too large is cut off, not held in memory."""
+    try:
+        proc = subprocess.Popen(["ssh", *SSH_OPTS, target, command], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        raise SshError(causes.NO_SSH_CLIENT.text)
+    expired: list[bool] = []
+
+    def expire() -> None:
+        expired.append(True)
+        proc.kill()
+
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    try:
+        data = proc.stdout.read(limit + 1)
+        too_big = len(data) > limit
+        if too_big:
+            proc.kill()
+    finally:
+        timer.cancel()
+    err = proc.stderr.read().decode("utf-8", "replace")
+    proc.wait()
+    if too_big:
+        raise linux_machines.ReportError("the report is too large")
+    if expired:
+        log.warning("SSH to %s: no answer within %s s", target, int(timeout))
+        raise SshError(causes.SLOW_HOST.text, timed_out=True)
+    if proc.returncode != 0:
+        log.warning("SSH to %s ended with code %s: %s", target, proc.returncode, causes.ssh_detail(err))
+        cause = causes.ssh_cause(proc.returncode, err)
+        own_words = _first_line(err).rstrip(".") or f"exit code {proc.returncode}"
+        raise SshError(cause.text or f"The host reported a problem: {own_words}", timed_out=cause.code == "timeout")
+    return data.decode("utf-8", "replace")
 
 
 def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
@@ -892,7 +929,7 @@ def create_app(
     # for every route listed; the page only shows the sign-in prompt. Writes that need an admin are checked
     # in their handlers (require_admin). Home, family, bookmarks, smart home and Services stay open.
     PROTECTED_PATHS = re.compile(
-        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test)(/|$)"
+        r"^/api/(host|thresholds|vms|containers|cleanup|backups|jobs|history|disks|storage|activity|certificates|config|ntfy/test|linux-machines)(/|$)"
     )
 
     # The read-only token opens exactly one read: GET /api/vms. A token shorter than 24 characters is refused at start.
@@ -1541,6 +1578,22 @@ def create_app(
         if not reader.hosts:
             return {"hosts": []}
         return {"hosts": await reader.read_all()}
+
+    def linux_now() -> tuple[linux_machines.LinuxMachineReader, list[str]]:
+        env = card_env()
+        machines, problems = linux_machines.parse_machines(env.get("LINUX_MACHINES", ""))
+        read = ssh_runner or (lambda t, c, s: _run_ssh_capped(t, c, s, linux_machines.MAX_REPLY))
+        reader = reader_for("linux-machines", tuple(machines),
+                            lambda: linux_machines.LinuxMachineReader(machines, read))
+        return reader, problems
+
+    @app.get("/api/linux-machines")
+    async def get_linux_machines():
+        """Read-only. Standalone Linux machines over SSH (forced lab-report command): status, figures, age. Not available is null."""
+        reader, problems = linux_now()
+        if not reader.machines:
+            return {"machines": [], "problems": problems}
+        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems}
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()

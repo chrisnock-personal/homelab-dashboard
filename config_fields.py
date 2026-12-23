@@ -108,6 +108,15 @@ PVE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 PIHOLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
+def check_linux_machines(text: str) -> str:
+    """LINUX_MACHINES: name|user@address, comma separated. Refuses the whole value if any entry is bad."""
+    import linux_machines
+    _, problems = linux_machines.parse_machines(text)
+    if problems:
+        raise ValueError(problems[0] + ("" if len(problems) == 1 else f" (and {len(problems) - 1} more)"))
+    return text.strip()
+
+
 def check_pihole_hosts(text: str) -> str:
     """Pi-hole hosts: name|https://address. Each token is entered in its own field, never here."""
     items = _split(text)
@@ -270,6 +279,7 @@ FIELDS: tuple[Field, ...] = (
     Field("NTFY_URL", "ntfy address", "Cards", "text", check_card_url, "Changing it needs the ntfy token entered again, if one is set"),
     Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
     Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
+    Field("LINUX_MACHINES", "Linux machines", "Cards", "text", check_linux_machines, "name|user@address, comma separated. Each machine runs the lab-report command; see docs/linux-machines.md"),
     Field("PIHOLE_CA_FILE", "Pi-hole CA file", "Cards", "text", check_file, "Full path on the server, or empty"),
     Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
     Field("CLEANUP_KEEP", "Clean-up: names to keep", "Clean-up", "text", check_names, "Comma separated, as the tables show them"),
