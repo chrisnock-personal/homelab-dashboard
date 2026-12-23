@@ -1439,11 +1439,13 @@ function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
 /* Storage */
 function renderStorage() {
   const entry = store.storage;
+  setDefaultOpen("storage", !!(entry && entry.error)); // folded while loading or when all is well
   clear($("storage-notice"), errorNotice(entry, "Storage list"));
   if (!entry || (!entry.data && !entry.error)) { clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
   if (!entry.data) { clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
   const items = entry.data.items || [];
   const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
+  setDefaultOpen("storage", nearlyFull > 0 || !items.length); // a pool at 85% or more needs a look
   $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
@@ -1474,6 +1476,7 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
 function renderVms() {
   const entry = store.vms;
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
+  setDefaultOpen("vms", !!(entry && entry.error) || notes.length > 0); // folded unless something failed
   clear($("vms-notice"), errorNotice(entry, "VM list"), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
   if (!all) { clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
@@ -1739,6 +1742,7 @@ async function loadCleanup() {
     clear($("cu-body"), parts);
   } catch (e) {
     $("cu-sub").textContent = "";
+    setDefaultOpen("cleanup", true);
     clear($("cu-body"), h("div", { class: "notice warn", role: "alert" }, "The clean-up list could not be read. Press Check to try again."));
   } finally {
     btn.disabled = false;
@@ -3854,6 +3858,7 @@ document.addEventListener("keydown", (e) => {
 initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
+setDefaultOpen("cleanup", false); // folded until the viewer opens it
 checkConfigStore();
 const firstLoad = loadSession().then(() => refreshAll()); // protected sources wait for the session (#108)
 loadSmartHome();
