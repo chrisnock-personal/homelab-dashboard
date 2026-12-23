@@ -68,6 +68,10 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .bar i{display:block;height:100%;background:var(--accent);border-radius:9px;transition:width .3s ease}
 .bar i.w{background:var(--warn)}.bar i.g{background:var(--good)}
 
+.signin-gate{max-width:26rem;margin:3rem auto;padding:0 1rem;text-align:center}
+.signin-gate[hidden]{display:none}
+.signin-gate h2{font-size:1.25rem;margin:0 0 .5rem}
+.signin-gate p{color:var(--text2);margin:0 0 1rem}
 .notice{padding:9px 13px;border-radius:10px;font-size:13px;background:var(--surface2);color:var(--text2);border:1px solid var(--border)}
 .notice.err{background:var(--badbg);color:var(--text);border-color:transparent}
 .notice.warn{background:var(--warnbg);color:var(--text);border-color:transparent}
@@ -453,6 +457,11 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <div class="sm" id="search-note" aria-live="polite"></div>
 </dialog>
 
+<section id="signin-gate" class="signin-gate" aria-labelledby="gate-title" hidden>
+  <h2 id="gate-title">Sign in to see this</h2>
+  <p>This part of the dashboard is for signed-in people only.</p>
+  <button type="button" id="gate-sign-in">Sign in</button>
+</section>
 <main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
@@ -765,8 +774,11 @@ const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
 const CARD_SOURCES = ["pihole", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
+/* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
+  if (PROTECTED_KEYS.has(key) && !session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108)
   const going = inFlight[key], wait = SOURCES[key].wait || MAX_WAIT_MS, start = Date.now();
   if (going && start - going.start < wait + 5000) return going.done; // the timer below ends it
   if (going) going.stop.abort(); // the device slept, and so did that timer
@@ -776,7 +788,7 @@ function refresh(key) {
     let body = null, error = null;
     try { body = await getJson(SOURCES[key].url, { signal: run.stop.signal }); } catch (err) {
       error = err.message;
-      if (err.status === 401 && err.fromApp) askToSignIn(); // Infrastructure and Settings need a signed-in person (#108)
+      if (err.status === 401 && err.fromApp) signedOut(); // the sign-in expired while the page was open (#108)
     }
     if (error === null && body === null) error = "The reply could not be read";
     clearTimeout(timer);
@@ -2373,27 +2385,46 @@ function paintPerson() {
 async function loadSession() {
   try { session = await getJson("/api/session"); }
   catch (_) { session = { setup_needed: false, person: null }; }
+  sessionKnown = true;
   paintPerson();
   if (session.setup_needed) openSetup();
-  if (currentView === "settings") loadSettings();
+  paintGate();
+  promptForGate();
+  if (currentView === "settings" && !needsSignIn("settings")) loadSettings();
 }
 async function loadPeopleIfAdmin() {
   if (!isAdmin()) { people = []; return; }
   try { people = (await getJson("/api/people")).items; }
   catch (_) { people = []; }
 }
-/* One prompt at a time. Declined or closed, it waits for a manual "Sign in" tap; a successful sign-in reads the sources again. */
-let signInPrompted = false;
-function askToSignIn() {
-  if (signInPrompted || session.person) return;
-  signInPrompted = true;
+/* Infrastructure and Settings (and Backups, which the server gates too) need a signed-in person. Signed out, the page is replaced by a gate.
+   The keypad opens once per visit to those tabs, when they are opened (not on Home, Family, Bookmarks or Smart home). Declining leaves the gate with a Sign in button. */
+const GATED_VIEWS = { metrics: true, settings: true, backups: true };
+let sessionKnown = false; // until /api/session has answered, nothing is asked: the first run may need the setup form instead
+const needsSignIn = (view) => sessionKnown && !!GATED_VIEWS[view] && !session.person && !session.setup_needed;
+function promptForGate() {
+  // Backups only shows the gate and its button; the keypad opens for Infrastructure and Settings alone.
+  if (!needsSignIn(currentView) || currentView === "backups" || $("signin-dialog").open) return;
   openSignIn();
 }
+/* The session ended while a page was open: drop back to the gate, and ask once for this visit. */
+function signedOut() {
+  session = { setup_needed: false, person: null };
+  paintPerson();
+  paintGate();
+  promptForGate();
+}
+function paintGate() {
+  const gated = needsSignIn(currentView);
+  $("signin-gate").hidden = !gated;
+  document.querySelectorAll("main[data-view]").forEach(el => { el.hidden = el.dataset.view !== currentView || gated; });
+}
+$("gate-sign-in").addEventListener("click", () => openSignIn());
 function afterSignIn() {
-  signInPrompted = false;
-  refreshAll(); // the sources that were refused for want of a sign-in
+  refreshAll(); // the sources that were refused while signed out
   forgetTyped();
   paintPerson();
+  paintGate();
   loadSettings();
 }
 function personButton() {
@@ -3190,17 +3221,19 @@ function showView() {
   currentView = next;
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
+  paintGate();
   for (const name of ["metrics", "backups", "services", "bookmarks", "home", "family", "settings"]) {
     if (name === next) $(`tab-${name}`).setAttribute("aria-current", "page"); else $(`tab-${name}`).removeAttribute("aria-current");
   }
   if (next === "bookmarks") { renderBookmarks(); loadBookmarks(); }
   if (next === "home") { renderSmartHome(); loadSmartHome(); }
-  if (next === "backups") { renderJobs(); loadJobs(); }
+  if (next === "backups" && !needsSignIn(next)) { renderJobs(); loadJobs(); }
   if (next === "services") loadSmartHome();
-  if (next === "settings") { renderSettings(); loadSettings(); }
+  if (next === "settings" && !needsSignIn(next)) { renderSettings(); loadSettings(); }
   if (next === "family") { renderFamily(); if (familyPart === "calendar") loadCalendar(calMonth); else loadFamily(familyWeek); }
   // The browser could not scroll to a section that was still hidden, so do it now.
   if (linkedSection()) linkedSection().scrollIntoView(); else scrollTo(0, 0);
+  promptForGate();
 }
 /* On a fresh /#disks the sections above are still empty. Scroll again once they have data, unless the reader has moved on. */
 function settleOnSection(firstLoad) {
@@ -3512,11 +3545,11 @@ initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
 checkConfigStore();
-loadSession();
+const firstLoad = loadSession().then(() => refreshAll()); // protected sources wait for the session (#108)
 loadSmartHome();
 showView();
 addEventListener("hashchange", showView);
-settleOnSection(refreshAll());
+settleOnSection(firstLoad);
 setInterval(() => refreshAll(), REFRESH_MS);
 setInterval(tick, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); refreshAll(); } });

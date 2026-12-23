@@ -26,3 +26,5 @@ secrets.db-wal
 secrets.db-shm
 activity.jsonl
 activity.tmp
+sessions.json
+sessions.json.tmp
