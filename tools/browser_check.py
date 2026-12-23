@@ -3383,6 +3383,63 @@ def trend_switch_checks(browser, url):
     ctx.close()
 
 
+def pihole_pair_checks(browser, url):
+    """#169: the Pi-hole pair check (read only): answering or not, the differences under Needs attention,
+    a Pi-hole with no token shown as not checked (never as agreeing), and the phone width. Sample data only."""
+    def fig(name, blocked, total, up=True, stale=False):
+        return {"name": name, "ok": True, "stale": stale, "error": None, "blocked_today": blocked, "total_queries": total,
+                "dns_up": up, "at": 1798000000}
+    main_row, backup_row = fig("main", 310, 1200), fig("backup", 280, 1100)
+    differs = {"hosts": [main_row, backup_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": False, "checked": True,
+         "figures": {"blocklist": 398100, "version": "v6.0", "local_records": 24}}],
+        "differences": [
+            {"item": "Blocklist size", "values": {"main": 412300, "backup": 398100}},
+            {"item": "Version", "values": {"main": "v6.1", "backup": "v6.0"}},
+            {"item": "DNS question", "values": {"main": "Answering", "backup": "Not answering"}}]}}
+    no_token = {"hosts": [main_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": True, "checked": False, "figures": None}],
+        "differences": [
+            {"item": "Blocklist size", "values": {"main": 412300, "backup": "not checked"}},
+            {"item": "Version", "values": {"main": "v6.1", "backup": "not checked"}},
+            {"item": "Local DNS records", "values": {"main": 24, "backup": "not checked"}}]}}
+    agree = {"hosts": [main_row, backup_row], "pair": {"hosts": [
+        {"name": "main", "address": "http://192.0.2.5", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}},
+        {"name": "backup", "address": "http://192.0.2.6", "answers": True, "checked": True,
+         "figures": {"blocklist": 412300, "version": "v6.1", "local_records": 24}}],
+        "differences": []}}
+    for name, width, reply in (("pihole-differs", 1280, differs), ("pihole-phone", 390, differs),
+                               ("pihole-no-token", 1280, no_token), ("pihole-agree", 1280, agree)):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/pihole": reply})
+        page.goto(url + "#services")
+        page.wait_for_selector("#pihole:not([hidden])")
+        body = page.inner_text("#pihole")
+        if name == "pihole-differs":
+            check(f"{name}: each Pi-hole says whether its DNS question was answered",
+                  "DNS question: Answering" in body and "DNS question: Not answering" in body, body[:300])
+            check(f"{name}: the differences sit under Needs attention in a table",
+                  "Needs attention" in body and page.locator("#pihole table.pihole-diff tbody tr").count() == 3)
+            check(f"{name}: the blocklist sizes are shown side by side",
+                  "412300" in body and "398100" in body and "6.1" in body and "6.0" in body)
+        if name == "pihole-phone":
+            check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        if name == "pihole-no-token":
+            check(f"{name}: a Pi-hole with no token is shown as not checked, not as agreeing",
+                  "not checked: no token set" in body and page.locator("#pihole table.pihole-diff td", has_text="not checked").count() == 3
+                  and "The configured Pi-holes agree" not in body, body[:300])
+        if name == "pihole-agree":
+            check(f"{name}: the pair is said to agree when every figure matches",
+                  "The configured Pi-holes agree" in body and page.locator("#pihole table.pihole-diff").count() == 0, body[:300])
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3401,6 +3458,7 @@ def main():
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),
+            "pihole-pair": lambda: pihole_pair_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),

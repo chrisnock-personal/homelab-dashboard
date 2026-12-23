@@ -1698,8 +1698,13 @@ def create_app(
         """Read-only. Blocked ads and queries today and whether DNS is up, per Pi-hole. Old figures are marked stale."""
         reader = pihole_now()
         if not reader.hosts:
-            return {"hosts": []}
-        return {"hosts": await reader.read_all()}
+            return {"hosts": []}  # the card stays hidden until a Pi-hole has its token
+        rows = await reader.read_all()
+        entries = pihole.host_entries(card_env().get("PIHOLE_HOSTS", ""))
+        # Every configured Pi-hole gets one DNS question, even one with no token (its figures show as not checked).
+        answers = dict(zip([name for name, _ in entries],
+                           await asyncio.gather(*(pihole.dns_answers(address) for _, address in entries))))
+        return {"hosts": rows, "pair": pihole.pair_report(entries, answers, {r["name"]: r for r in rows})}
 
     def linux_now() -> tuple[linux_machines.LinuxMachineReader, list[str]]:
         env = card_env()
