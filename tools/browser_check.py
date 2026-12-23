@@ -675,6 +675,9 @@ def backups_checks(browser, url):
 def alert_history_checks(browser, url):
     """Issue #63: Settings > Down alerts shows the last 30 days, with the summary, filters and failed sends with their reason. Sample data only."""
     site = RealApp()
+    # The strip only names services that still have a bookmark and are not answering (nothing listens on port 9).
+    site.file.write_text(json.dumps({"groups": [{"name": "Sample", "links": [
+        {"name": name, "url": f"http://127.0.0.1:9/{name.lower()}", "check": True} for name in ("Plex", "Pi-hole")]}], "services": []}), encoding="utf-8")
     AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Plex", "down", False, "ntfy refused the message (HTTP 500)")
     AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Jellyfin", "recovered", True)
     AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Pi-hole", "down", True)
@@ -2312,6 +2315,7 @@ def overview_shots(browser, url):
             ctx, page, errors = new_page(browser, width, height, theme=theme, touch=touch)
             install_routes(page, overrides={"/api/cleanup": cleanup_sample()})
             page.goto(metrics_url)
+            open_folded(page, "cleanup")
             page.click("#cu-check")
             page.wait_for_selector("#cu-body .cu-host")
             page.locator("#cleanup").screenshot(path=str(SHOTS / f"cleanup{suffix}-{theme}.png"))
@@ -2381,17 +2385,17 @@ def tokens_checks(browser, url):
           and token not in page.content())
     field.fill(token)
     page.get_by_role("button", name="Test Proxmox token secret").click()
-    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('accepted this token')")
+    page.wait_for_function("document.querySelector('[role=status]:not(#alert-strip)')?.textContent.includes('accepted this token')")
     check("tokens: a test sends the value once and keeps the draft", any(m == "POST" and p.endswith("/test") and b == {"value": token} for m, p, b in sent)
           and field.input_value() == token)
     page.get_by_role("button", name="Save Proxmox token secret").click()
-    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('not shown again')")
+    page.wait_for_function("document.querySelector('[role=status]:not(#alert-strip)')?.textContent.includes('not shown again')")
     check("tokens: after a save the field is empty and the value is not on the page",
           field.count() == 0 and token not in page.content() and any(m == "PUT" and b == {"value": token} for m, p, b in sent))
     page.get_by_role("button", name="Clear saved Proxmox token secret").click()
     check("tokens: clearing asks first", page.is_visible("#confirm-modal") and not any(m == "DELETE" for m, p, b in sent))
     page.click("#confirm-ok")
-    page.wait_for_function("document.querySelector('[role=status]')?.textContent.includes('removed')")
+    page.wait_for_function("document.querySelector('[role=status]:not(#alert-strip)')?.textContent.includes('removed')")
     check("tokens: remove sends a delete", any(m == "DELETE" for m, p, b in sent))
     ctx.close()
 
