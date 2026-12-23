@@ -197,14 +197,18 @@ table.tbl{width:100%;border-collapse:collapse}
 .block.collapsed > :not(.head){display:none}
 .collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
 /* Services grid (#111): cards side by side, one column on a phone. */
-.services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;align-items:start}
+.services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
 .services-grid > #services-empty{grid-column:1/-1}
 section.service-card{gap:8px;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px 14px}
 section.service-card > .head{align-items:center;flex-wrap:nowrap}
-section.service-card .head h2{font-size:16px;overflow-wrap:anywhere}
+section.service-card .head-l{min-width:0}
+section.service-card .head h2{font-size:16px;overflow-wrap:break-word}
+section.service-card .service-note{margin:0;font-size:12px;color:var(--muted)}
+section.service-card.collapsed .service-note{display:none}
 section.service-card .icon-btn{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
 section.service-card .icon-btn:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
-section.service-card .head-tools{gap:6px;flex-wrap:nowrap}
+section.service-card .head-tools{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+section.service-card .head-tools .age{flex-basis:100%;text-align:right}
 section.service-card.collapsed .head-tools .age,section.service-card.collapsed .head-tools .refresh-one{display:none}
 section.service-card.collapsed{gap:0;padding-bottom:8px}
 .refresh-one[aria-busy=true]{opacity:.6}
@@ -318,8 +322,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
 .ha-link{display:block;text-align:center;font-weight:600}
 .room-empty{padding:6px 0;color:var(--muted);font-size:13px}
-@media (max-width:1400px){section.block{scroll-margin-top:172px}} /* five or six tabs put the tools on a second line */
-@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:172px}.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr}}
+/* The sticky header's real height is kept in --header-h (script at the end), so a jump never lands under it (#110). */
+@media (max-width:1400px){section.block{scroll-margin-top:calc(var(--header-h,172px) + 12px)}} /* five or six tabs put the tools on a second line */
+@media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:calc(var(--header-h,172px) + 12px)}.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr}}
 @media (max-width:720px){
   header.top{padding:10px 14px;gap:10px;position:static}
   section.block{scroll-margin-top:12px}
@@ -3372,6 +3377,8 @@ function initServiceCard(sec) {
   if (oldAgain) { oldAgain.className = "icon-btn refresh-one"; oldAgain.setAttribute("title", `Refresh ${name}`); clear(oldAgain, svgIcon("refresh")); }
   oldBtn.remove();
   tools.append(hide);
+  // The title holds "Read-only. ..." for the hover text; show it on the card too (#114).
+  if (sec.title && !head.parentElement.querySelector(".service-note")) head.after(h("p", { class: "service-note" }, sec.title));
 }
 function paintHide(btn, sec, name, collapsed) {
   clear(btn, svgIcon(collapsed ? "show" : "hide"));
@@ -3610,6 +3617,15 @@ function refreshStatus() {
 setInterval(refreshStatus, STATUS_REFRESH_MS);
 setInterval(() => { if (currentView === "home" && !document.hidden) loadSmartHome(); }, SMART_REFRESH_MS);
 document.addEventListener("visibilitychange", refreshStatus);
+/* The header wraps when it is narrow or signed in (#110): measure it, so jumps clear it. */
+(function trackHeaderHeight() {
+  const header = document.querySelector("header.top");
+  if (!header) return;
+  const apply = () => document.documentElement.style.setProperty("--header-h", `${header.offsetHeight}px`);
+  apply();
+  if (window.ResizeObserver) new ResizeObserver(apply).observe(header);
+  else window.addEventListener("resize", apply);
+})();
 </script>
 </body>
 </html>

@@ -703,6 +703,11 @@ def services_grid_checks(browser, url):
         page.get_by_role("button", name="Show Plex").click()
         check(f"{name}: showing the card brings its body back", page.is_visible("#plex-body") and page.get_by_role("button", name="Hide Plex").is_visible())
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        # #114: the read-only note is visible on the card, and cards are at least 300px wide when side by side
+        check(f"{name}: the read-only note is visible on the card", page.locator("#plex .service-note").is_visible()
+              and page.locator("#plex .service-note").inner_text().startswith("Read-only."))
+        sizes = page.evaluate("['plex','jellyfin'].map(id => document.getElementById(id).getBoundingClientRect().width)")
+        check(f"{name}: cards are at least 300px wide when side by side", width < 900 or min(sizes) >= 299, str(sizes))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
