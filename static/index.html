@@ -400,6 +400,10 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-run{background:var(--accent)}
 .svc-stuck{background:var(--bad)}
 .svc-legend{display:flex;gap:12px;font-size:12px;color:var(--text2);flex-wrap:wrap}
+.svc-trend{margin-top:8px}
+.svc-trend svg{display:block;width:100%;height:48px;color:var(--text2)}
+.svc-trend polyline{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.svc-trend-none{margin-top:8px;color:var(--text2)}
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
@@ -902,6 +906,8 @@ const SOURCES = {
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
+  // Kept numbers for the trend lines (#144). Not in CARD_SOURCES: the cards are drawn again when it arrives.
+  history: { url: "/api/service-history", draw: () => { renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); } },
   calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
@@ -977,6 +983,7 @@ function refreshAll() {
   loadAlertStrip(); // the red strip (#63), only when signed in
   loadChanges(); // what changed since the last visit (#21), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
+  refresh("history"); // the dashed trend lines, not waited for
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
 
@@ -1372,6 +1379,30 @@ function svcStack(parts, label) {
 function svcLegend(parts) {
   return h("div", { class: "svc-legend" }, parts.map(p => h("span", {}, h("i", { class: `svc-sw ${p.cls}` }), `${p.name} ${p.value}`)));
 }
+/* Trend lines (#144): a dashed line through the kept readings of one series. Fewer than two readings is said, never drawn as a flat line. */
+function svcTrend(series, label) {
+  const entry = store.history, data = entry && entry.data;
+  const found = data && data.series && data.series[series];
+  const pts = found ? found.points : [];
+  if (pts.length < 2) return h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`);
+  const w = 300, ht = 48, t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+  const vals = pts.map(p => p[1]), lo = Math.min(...vals), span = Math.max(...vals) - lo || 1;
+  const xy = pts.map(([t, v]) => `${(t1 === t0 ? 0 : (t - t0) / (t1 - t0) * w).toFixed(1)},${(ht - 3 - (v - lo) / span * (ht - 6)).toFixed(1)}`).join(" ");
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${ht}`); svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pts.length} saved readings`);
+  const line = document.createElementNS(ns, "polyline"); line.setAttribute("points", xy); line.setAttribute("class", "svc-trend-line");
+  svg.append(line);
+  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg);
+}
+/* How much a series grew over its kept readings (last minus first). Nothing is said until there are two readings. */
+function grownLine(series) {
+  const entry = store.history, found = entry && entry.data && entry.data.series && entry.data.series[series];
+  const pts = found ? found.points : [];
+  if (pts.length < 2) return null;
+  const grew = pts[pts.length - 1][1] - pts[0][1];
+  return h("div", { class: "sm" }, `Library ${grew >= 0 ? "grew" : "shrank"} by ${Math.abs(grew)} over the kept readings`);
+}
 function svcAt(r) { return r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""; }
 
 function renderNzbget() {
@@ -1395,7 +1426,8 @@ function renderNzbget() {
       h("div", { class: "svc-big" }, h("b", {}, `${r.download_mbps} MB/s`), " download speed"),
       h("div", {}, `${r.queue_items} in the queue, ${r.remaining_mb} MB left`),
       done === null ? null : h("div", {}, svcBar(done, "g", `Queue ${done} percent done`), h("div", { class: "sm" }, `${done}% of the queue done`)),
-      h("div", {}, r.paused ? "Downloads are paused" : (r.time_left_s === null ? "Time left: —" : `Time left: about ${formatDuration(r.time_left_s)}`)));
+      h("div", {}, r.paused ? "Downloads are paused" : (r.time_left_s === null ? "Time left: —" : `Time left: about ${formatDuration(r.time_left_s)}`)),
+      svcTrend("nzbget_mbps", "Download speed, last 24 hours"));
   }
   // Old figures are kept, but the card must not say the service is fine now.
   if (r.stale) { level = "warn"; word = "Not answering"; }
@@ -1443,7 +1475,8 @@ function renderSpeedtracker() {
       speedLine(r.download_mbps, "Download", plan.down_mbps),
       speedLine(r.upload_mbps, "Upload", plan.up_mbps),
       h("div", {}, r.ping_ms === null ? "Ping not measured" : `Ping ${r.ping_ms} ms`),
-      r.ran_at ? h("div", { class: "sm" }, `Test ran ${r.ran_at}`) : null);
+      r.ran_at ? h("div", { class: "sm" }, `Test ran ${r.ran_at}`) : null,
+      svcTrend("speed_down_mbps", "Download speed tests, last 7 days"));
   }
   const note = r.stale ? `${r.error}. Figures from ${fmtTime(r.at * 1000)}.` : (r.old ? `Last test is over two days old (${r.ran_at}).` : "");
   clear($("speedtracker-body"), h("div", { class: "pihole-grid" },
@@ -1475,7 +1508,8 @@ function renderArr() {
         r.queued ? svcLegend([{ name: "running", value: running, cls: "svc-run" }, { name: "stuck", value: r.stuck, cls: "svc-stuck" }]) : null,
         h("div", {}, `${r.imported_recent} imported in the last 7 days`),
         h("div", {}, `${r.missing} missing`),
-        h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
+        h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"),
+        svcTrend(`arr_imports_${String(r.name).toLowerCase()}`, `${r.name} imports in the last 7 days, over time`));
     }
     if (r.stale) { level = "warn"; word = "Not answering"; }
     return svcCard(r.name, level, word, r.stale ? "Old data" : "", figures,
@@ -1505,7 +1539,9 @@ function renderCalibre() {
     figures = h("div", {},
       h("div", { class: "svc-big" }, h("b", {}, `${r.books}`), " books"),
       r.recent.length ? h("div", {}, "Recently added:") : null,
-      r.recent.map(b => h("div", { class: "sm" }, b.authors ? `${b.title}, ${b.authors}` : b.title)));
+      r.recent.map(b => h("div", { class: "sm" }, b.authors ? `${b.title}, ${b.authors}` : b.title)),
+      svcTrend("calibre_books", "Books in the library, last 30 days"),
+      grownLine("calibre_books"));
   }
   if (r.stale) { level = "warn"; word = "Not answering"; }
   clear($("calibre-body"), h("div", { class: "pihole-grid" },

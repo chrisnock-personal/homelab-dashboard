@@ -79,6 +79,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/changes": {"since": 0, "now": 0, "total": 0, "lines": [], "items": []},  # nothing changed (#21)
         "/api/pihole": {"hosts": []},  # the four cards, not set up
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
+        "/api/service-history": {"keep_days": 30, "sample_minutes": 5, "series": {}},  # no kept readings: no trend lines (#144)
         "/api/nzbget": {"configured": False, "row": None},
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
@@ -3136,6 +3137,72 @@ def fallback_checks(browser, url):
     ctx.close()
 
 
+def service_trend_checks(browser, url):
+    """Trend lines (#144): a dashed line through the kept readings on the NZBGet, speed test, Sonarr and Radarr and Calibre
+    cards; fewer than two readings says so instead of drawing a flat line. Sample data only (192.0.2.x)."""
+    now = int(time.time())
+    nzb = {"ok": True, "stale": False, "error": None, "download_mbps": 12.5, "queue_items": 3, "remaining_mb": 1200,
+           "total_mb": 2000, "time_left_s": 96, "paused": False, "at": now}
+    arr_rows = [
+        {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
+        {"name": "Radarr", "ok": True, "stale": False, "error": None, "queued": 0, "stuck": 0, "imported_recent": 5, "missing": 62, "warnings": 2, "at": now},
+    ]
+    calibre = {"ok": True, "stale": False, "error": None, "books": 515, "at": now, "recent": []}
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": 100, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    normal = {"/api/nzbget": {"configured": True, "row": nzb}, "/api/arr": {"configured": True, "rows": arr_rows},
+              "/api/calibre": {"configured": True, "row": calibre}, "/api/speedtest-tracker": speed}
+    kept = {"keep_days": 30, "sample_minutes": 5, "series": {
+        "nzbget_mbps": {"label": "NZBGet download speed", "points": [[now - 7200, 4.0], [now - 3600, 9.5], [now - 300, 12.5]]},
+        "speed_down_mbps": {"label": "Download speed tests", "points": [[now - 86400, 180], [now - 43200, 240], [now - 3600, 32.75]]},
+        "arr_imports_sonarr": {"label": "Sonarr imports", "points": [[now - 3600, 12], [now - 300, 18]]},
+        "arr_imports_radarr": {"label": "Radarr imports", "points": []},
+        "calibre_books": {"label": "Books in the library", "points": [[now - 86400, 510], [now - 300, 515]]},
+    }}
+    empty = {"keep_days": 30, "sample_minutes": 5, "series": {k: {"label": v["label"], "points": []} for k, v in kept["series"].items()}}
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={**normal, "/api/service-history": kept})
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget polyline")
+    for area, label in (("#nzbget", "NZBGet"), ("#speedtracker", "Internet"), ("#calibre", "Calibre")):
+        check(f"trends: {label} card draws a dashed line from the kept readings",
+              page.locator(f"{area} .svc-trend polyline.svc-trend-line").count() == 1
+              and page.locator(f"{area} .svc-trend-none").count() == 0)
+    check("trends: Sonarr with two readings gets a line, Radarr with none says so",
+          page.locator('#arr .pihole-card:has-text("Sonarr") polyline').count() == 1
+          and page.locator('#arr .pihole-card:has-text("Radarr") .svc-trend-none', has_text="Needs stored history").count() == 1)
+    check("trends: the line's dashes are set in the stylesheet",
+          page.evaluate("getComputedStyle(document.querySelector('#nzbget .svc-trend polyline')).strokeDasharray") not in ("none", ""))
+    check("trends: the line says how many readings it is drawn from", "3 saved readings" in page.inner_text("#nzbget"))
+    check("trends: Calibre says how much the library grew", "Library grew by 5 over the kept readings" in page.inner_text("#calibre"))
+    check("trends: one line per card", page.locator("#nzbget .svc-trend svg").count() == 1)
+    check("trends: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={**normal, "/api/service-history": kept})
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget polyline")
+    check("trends phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("trends phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={**normal, "/api/service-history": empty})
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget:visible")
+    page.wait_for_selector("#nzbget .svc-trend-none")
+    check("trends empty: no line is drawn, and each card says it needs stored history",
+          page.locator("#services-view polyline").count() == 0
+          and page.locator("#services-view .svc-trend-none", has_text="Needs stored history").count() == 5,
+          f"lines {page.locator('#services-view polyline').count()}, notes {page.locator('#services-view .svc-trend-none').count()}")
+    check("trends empty: the cards keep their live figures", "12.5 MB/s" in page.inner_text("#nzbget") and "515 books" in page.inner_text("#calibre"))
+    check("trends empty: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3169,6 +3236,7 @@ def main():
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "service-charts": lambda: services_chart_checks(browser, url),
+            "service-trends": lambda: service_trend_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
             "family": lambda: family_checks(browser, url),

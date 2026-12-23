@@ -1,0 +1,100 @@
+"""Services trend lines (#144): the kept numbers, what is never stored, and the read-only route. Sample data only."""
+
+import math
+import time
+
+from fastapi.testclient import TestClient
+
+import service_history as sh
+from app import create_app
+from conftest import SITE, pve_settings
+
+NOW = 1_800_000_000.0
+
+
+def test_only_known_numbers_are_kept(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    assert history.record("nzbget_mbps", 12.5, now=NOW)
+    assert not history.record("nzbget_mbps", None, now=NOW + 400)       # missing is never 0
+    assert not history.record("nzbget_mbps", True, now=NOW + 800)       # a flag is not a number
+    assert not history.record("nzbget_mbps", math.nan, now=NOW + 1200)  # not a finite number
+    assert not history.record("book_titles", 3, now=NOW)               # not a series we keep
+    assert history.points("nzbget_mbps", NOW) == [[int(NOW), 12.5]]
+    history.close()
+
+
+def test_samples_are_spaced_by_the_sample_interval(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    assert history.record("calibre_books", 100, now=NOW)
+    assert not history.record("calibre_books", 101, now=NOW + 60)       # too soon after the last one
+    assert history.record("calibre_books", 102, now=NOW + sh.SAMPLE_SECONDS)
+    assert [v for _, v in history.points("calibre_books", NOW + sh.SAMPLE_SECONDS)] == [100, 102]
+    history.close()
+
+
+def test_points_follow_each_series_window_and_prune_drops_old_ones(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    history.record("nzbget_mbps", 1, at=NOW - 2 * sh.DAY)     # outside the 24 hour window
+    history.record("nzbget_mbps", 2, at=NOW - 3600)           # inside it
+    history.record("speed_down_mbps", 300, at=NOW - 2 * sh.DAY)  # inside the 7 day window
+    assert [v for _, v in history.points("nzbget_mbps", NOW)] == [2]
+    assert [v for _, v in history.points("speed_down_mbps", NOW)] == [300]
+    history.prune(NOW + (sh.KEEP_DAYS + 1) * sh.DAY)
+    assert history.points("speed_down_mbps", NOW + (sh.KEEP_DAYS + 1) * sh.DAY) == []
+    history.close()
+
+
+def test_stale_and_failed_reads_are_not_stored(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    sh.record_readings(
+        history, NOW,
+        nzbget={"ok": True, "stale": True, "download_mbps": 9},          # old figures
+        speedtracker={"row": {"ok": False, "stale": False, "state": "ok", "download_mbps": 80, "ran_at": "2026-12-22 08:00:00"}},
+        arr_rows=[{"name": "Sonarr", "ok": False, "stale": True, "imported_recent": 4}],
+        calibre={"ok": False, "stale": False, "books": 50},
+    )
+    for series in ("nzbget_mbps", "speed_down_mbps", "arr_imports_sonarr", "calibre_books"):
+        assert history.points(series, NOW) == []
+    history.close()
+
+
+def test_speed_test_is_kept_at_its_own_time_and_only_when_measured(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    ran = sh.speed_test_time("2026-12-22 08:00:00")
+    assert ran is not None
+    sh.record_readings(history, ran, speedtracker={"row": {
+        "ok": True, "stale": False, "state": "ok", "download_mbps": 240, "ran_at": "2026-12-22 08:00:00"}})
+    sh.record_readings(history, ran + 3600, speedtracker={"row": {
+        "ok": True, "stale": False, "state": "not-measured", "download_mbps": None, "ran_at": "2026-12-22 09:00:00"}})
+    assert history.points("speed_down_mbps", ran + 3600) == [[int(ran), 240]]  # read a while after the test ran
+    assert sh.speed_test_time("not a time") is None
+    history.close()
+
+
+def test_arr_rows_are_kept_per_app(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    sh.record_readings(history, NOW, arr_rows=[
+        {"name": "Sonarr", "ok": True, "stale": False, "imported_recent": 4},
+        {"name": "Radarr", "ok": True, "stale": False, "imported_recent": 0},
+    ])
+    assert [v for _, v in history.points("arr_imports_sonarr", NOW)] == [4]
+    assert [v for _, v in history.points("arr_imports_radarr", NOW)] == [0]
+    history.close()
+
+
+def test_route_is_public_read_only_and_lists_the_kept_numbers(tmp_path):
+    file = tmp_path / "service-history.db"
+    seeded = sh.ServiceHistory(file)
+    now = time.time()  # the route reads the window from the clock
+    seeded.record("calibre_books", 40, at=now - 600)
+    seeded.record("calibre_books", 42, at=now - 300)
+    seeded.close()
+    app = create_app(pve_settings(), service_history_file=file, bookmarks_file=tmp_path / "bookmarks.json")
+    client = TestClient(app, base_url=SITE)
+    body = client.get("/api/service-history").json()  # no sign-in needed: the figures are numbers only
+    assert body["keep_days"] == sh.KEEP_DAYS
+    assert set(body["series"]) == set(sh.SERIES)
+    assert body["series"]["calibre_books"]["label"] == sh.SERIES["calibre_books"][0]
+    assert [v for _, v in body["series"]["calibre_books"]["points"]] == [40, 42]
+    assert body["series"]["nzbget_mbps"]["points"] == []
+    assert client.post("/api/service-history", json={}).status_code == 405
