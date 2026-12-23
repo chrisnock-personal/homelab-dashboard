@@ -1012,7 +1012,7 @@ function renderPihole() {
       : h("div", {},
           h("div", {}, h("b", {}, `${r.blocked_today}`), " ads and trackers blocked today"),
           h("div", {}, `${r.total_queries} queries today`),
-          h("div", {}, r.dns_up ? "DNS is up" : "DNS is off or paused"));
+          h("div", {}, r.dns_up ? "Ad blocking is on" : "Ad blocking is paused"));
     const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
     return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
       h("div", { class: "pihole-head" },
