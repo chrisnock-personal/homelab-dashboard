@@ -385,6 +385,22 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .lbl{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .lbl svg{flex:none}
 .lbl-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pihole-card.svc.warn{border-color:var(--warn)}
+.pihole-card.svc.bad{border-color:var(--bad)}
+.pihole-card.svc.none{border-style:dashed}
+.svc-tags{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.svc-pill{font-size:12px;font-weight:600;padding:2px 10px;border-radius:99px;white-space:nowrap}
+.svc-pill.good{background:rgba(79,198,143,.14);color:var(--good)}
+.svc-pill.warn{background:var(--warnbg);color:var(--warn)}
+.svc-pill.bad{background:rgba(240,106,106,.15);color:var(--bad)}
+.svc-pill.none{background:var(--surface2);color:var(--muted)}
+.svc-big{font-size:22px;font-weight:700}
+.svc-stack{display:flex;height:12px;border-radius:99px;overflow:hidden;background:var(--surface2);margin-top:6px}
+.svc-stack i{display:block;height:100%}
+.svc-run{background:var(--accent)}
+.svc-stuck{background:var(--bad)}
+.svc-legend{display:flex;gap:12px;font-size:12px;color:var(--text2);flex-wrap:wrap}
+.svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
 .swrow{display:inline-flex;align-items:center;gap:6px}
@@ -886,7 +902,7 @@ const SOURCES = {
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
-  calibre: { url: "/api/calibre", draw: () => { renderMedia("calibre"); renderServicesEmpty(); paintServiceStates(); } },
+  calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
   // Shown inside the VM cards. The first read goes through task logs and may take a while.
@@ -1338,6 +1354,26 @@ function formatDuration(s) {
   return hh ? `${hh} h ${mm} min` : `${mm} min`;
 }
 
+/* Services cards (#143): charts from today's live figures. Colour always comes with a word. A missing value is never drawn as 0. */
+function svcPill(level, word) { return h("span", { class: `svc-pill ${level}` }, word); }
+function svcCard(title, level, word, tag, body, notes) {
+  return h("div", { class: `pihole-card svc ${level || ""}${tag === "Old data" ? " old" : ""}` },
+    h("div", { class: "pihole-head" }, h("b", {}, title), h("span", { class: "svc-tags" }, svcPill(level || "none", word), tag ? h("span", { class: "tag" }, tag) : null)),
+    body, ...(notes || []).filter(Boolean));
+}
+function svcBar(pct, cls, label) {
+  return h("div", { class: "bar", role: "img", "aria-label": label }, h("i", { class: cls || "", style: `width:${Math.max(0, Math.min(100, pct))}%` }));
+}
+function svcStack(parts, label) {
+  const total = parts.reduce((n, p) => n + p.value, 0);
+  return h("div", { class: "svc-stack", role: "img", "aria-label": label },
+    parts.filter(p => p.value > 0).map(p => h("i", { class: p.cls, style: `width:${total ? p.value / total * 100 : 0}%` })));
+}
+function svcLegend(parts) {
+  return h("div", { class: "svc-legend" }, parts.map(p => h("span", {}, h("i", { class: `svc-sw ${p.cls}` }), `${p.name} ${p.value}`)));
+}
+function svcAt(r) { return r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""; }
+
 function renderNzbget() {
   const entry = store.nzbget, data = entry && entry.data;
   const show = !!(data && data.configured) || !!(entry && entry.error);
@@ -1346,22 +1382,36 @@ function renderNzbget() {
   clear($("nzbget-notice"), errorNotice(entry, "NZBGet"));
   const r = data && data.row;
   if (!r) { clear($("nzbget-body"), null); return; }
-  const figures = r.download_mbps === null
-    ? h("span", { class: "sm" }, r.error || "No figures yet.")
-    : h("div", {},
-        h("div", {}, h("b", {}, `${r.download_mbps} MB/s`), " download speed"),
-        h("div", {}, `${r.queue_items} in the queue, ${r.remaining_mb} MB left`),
-        h("div", {}, r.paused ? "Downloads are paused" : (r.time_left_s === null ? "Time left: —" : `Time left: about ${formatDuration(r.time_left_s)}`)));
-  const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  let level, word, figures;
+  if (r.download_mbps === null) {
+    level = "bad"; word = "Down";
+    figures = h("span", { class: "sm bad" }, `NZBGet is not answering: ${r.error || "no figures yet"}. Check that the service is running.`);
+  } else {
+    const done = r.total_mb ? Math.max(0, Math.min(100, Math.round((r.total_mb - r.remaining_mb) / r.total_mb * 100))) : null;
+    if (r.paused) { level = "warn"; word = "Paused"; }
+    else if (r.queue_items === 0) { level = "good"; word = "Idle"; }
+    else { level = "good"; word = "Downloading"; }
+    figures = h("div", {},
+      h("div", { class: "svc-big" }, h("b", {}, `${r.download_mbps} MB/s`), " download speed"),
+      h("div", {}, `${r.queue_items} in the queue, ${r.remaining_mb} MB left`),
+      done === null ? null : h("div", {}, svcBar(done, "g", `Queue ${done} percent done`), h("div", { class: "sm" }, `${done}% of the queue done`)),
+      h("div", {}, r.paused ? "Downloads are paused" : (r.time_left_s === null ? "Time left: —" : `Time left: about ${formatDuration(r.time_left_s)}`)));
+  }
   clear($("nzbget-body"), h("div", { class: "pihole-grid" },
-    h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
-      h("div", { class: "pihole-head" }, h("b", {}, "NZBGet"), r.stale ? h("span", { class: "tag" }, "Old data") : null),
-      h("div", { class: "pihole-figs" }, figures),
-      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null)));
+    svcCard("NZBGet", level, word, r.stale ? "Old data" : "", figures,
+      [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
 }
 
 /* Speedtest Tracker: the newest internet speed test. A missing figure shows as not measured, never 0; a run that did not
    finish is said so, and a result over two days old is marked old. The token never reaches the page. */
+function speedLine(value, name, plan) {
+  if (value === null || value === undefined) return h("div", {}, `${name} not measured`);
+  const pct = plan ? Math.round(value / plan * 100) : null;
+  return h("div", {},
+    h("div", {}, h("b", {}, `${value} Mbps`), ` ${name.toLowerCase()}`),
+    plan ? svcBar(value / plan * 100, value >= plan ? "g" : "", `${name} ${value} of ${plan} Mbps plan`) : null,
+    plan ? h("div", { class: "sm" }, `${pct}% of the ${plan} Mbps plan`) : null);
+}
 function renderSpeedtracker() {
   const entry = store.speedtracker, data = entry && entry.data;
   const show = !!(data && data.configured) || !!(entry && entry.error);
@@ -1370,29 +1420,37 @@ function renderSpeedtracker() {
   clear($("speedtracker-notice"), errorNotice(entry, "Speedtest Tracker"));
   const r = data && data.row;
   if (!r) { clear($("speedtracker-body"), null); return; }
-  let figures;
+  const plan = data.plan || {};
+  let level, word, figures;
   if (r.state === "none") {
+    level = "none"; word = "No test";
     figures = h("span", { class: "sm" }, "No result yet. The tracker has not finished a test.");
   } else if (!r.ok && !r.stale) {
+    level = "bad"; word = "Could not be read";
     figures = h("span", { class: "sm bad" }, `Could not be read: ${r.error}.`);
+  } else if (r.state === "not-measured") {
+    level = "warn"; word = "Not measured";
+    figures = h("span", { class: "sm" }, "The last test had no speeds. Nothing is shown as 0.");
   } else if (r.state === "not-finished") {
+    level = "warn"; word = "Did not finish";
     figures = h("span", { class: "sm" }, `The last test did not finish (${r.status}). No speeds are shown.`);
   } else {
+    level = r.stale ? "warn" : r.old ? "warn" : "good";
+    word = r.stale ? "Old figures" : r.old ? "Old result" : "Last test OK";
     figures = h("div", {},
-      h("div", {}, h("b", {}, r.download_mbps === null ? "Download not measured" : `${r.download_mbps} Mbps`), r.download_mbps === null ? "" : " download"),
-      h("div", {}, h("b", {}, r.upload_mbps === null ? "Upload not measured" : `${r.upload_mbps} Mbps`), r.upload_mbps === null ? "" : " upload"),
+      speedLine(r.download_mbps, "Download", plan.down_mbps),
+      speedLine(r.upload_mbps, "Upload", plan.up_mbps),
       h("div", {}, r.ping_ms === null ? "Ping not measured" : `Ping ${r.ping_ms} ms`),
       r.ran_at ? h("div", { class: "sm" }, `Test ran ${r.ran_at}`) : null);
   }
   const note = r.stale ? `${r.error}. Figures from ${fmtTime(r.at * 1000)}.` : (r.old ? `Last test is over two days old (${r.ran_at}).` : "");
   clear($("speedtracker-body"), h("div", { class: "pihole-grid" },
-    h("div", { class: "pihole-card" + (r.stale || r.old ? " old" : "") },
-      h("div", { class: "pihole-head" }, h("b", {}, "Internet speed"), r.stale || r.old ? h("span", { class: "tag" }, r.stale ? "Old data" : "Old result") : null),
-      h("div", { class: "pihole-figs" }, figures),
-      note ? h("div", { class: "sm pihole-note" }, note) : null,
-      data.url ? h("a", { class: "sm", href: data.url, target: "_blank", rel: "noopener" }, "Open Speedtest Tracker") : null)));
+    svcCard("Internet speed", level, word, r.stale ? "Old data" : r.old ? "Old result" : "", figures,
+      [note ? h("div", { class: "sm pihole-note" }, note) : null,
+       data.url ? h("a", { class: "sm", href: data.url, target: "_blank", rel: "noopener" }, "Open Speedtest Tracker") : null])));
 }
 
+/* Sonarr and Radarr: a bar of the queue split into running and stuck. Stuck above 5 is red, 1 to 5 amber. */
 function renderArr() {
   const entry = store.arr, data = entry && entry.data;
   const rows = data && data.configured ? data.rows : [];
@@ -1401,20 +1459,54 @@ function renderArr() {
   if (!show) return;
   clear($("arr-notice"), errorNotice(entry, "Sonarr and Radarr"));
   const cards = rows.map(r => {
-    const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-    const figures = !r.ok && r.queued === null
-      ? h("span", { class: "sm" }, r.error || "No figures yet.")
-      : h("div", {},
-          h("div", {}, h("b", {}, `${r.queued}`), " in the queue, ", h("b", {}, `${r.stuck}`), " stuck"),
-          h("div", {}, `${r.imported_recent} imported in the last 7 days`),
-          h("div", {}, `${r.missing} missing`),
-          h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
-    return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
-      h("div", { class: "pihole-head" }, h("b", {}, r.name), r.stale ? h("span", { class: "tag" }, "Old data") : null),
-      h("div", { class: "pihole-figs" }, figures),
-      r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
+    let level, word, figures;
+    if (!r.ok && r.queued === null) {
+      level = "bad"; word = "Could not be read";
+      figures = h("span", { class: "sm" }, r.error || "No figures yet.");
+    } else {
+      const running = Math.max(0, r.queued - r.stuck);
+      level = r.stuck > 5 ? "bad" : (r.stuck > 0 || r.warnings) ? "warn" : "good";
+      word = r.stuck > 0 ? `${r.stuck} stuck` : r.warnings ? `${r.warnings} health warning(s)` : "No problems";
+      figures = h("div", {},
+        h("div", {}, h("b", {}, `${r.queued}`), " in the queue, ", h("b", {}, `${r.stuck}`), " stuck"),
+        r.queued ? svcStack([{ value: running, cls: "svc-run" }, { value: r.stuck, cls: "svc-stuck" }], `${r.name} queue: ${running} running, ${r.stuck} stuck`) : h("div", { class: "sm" }, "Queue empty"),
+        r.queued ? svcLegend([{ name: "running", value: running, cls: "svc-run" }, { name: "stuck", value: r.stuck, cls: "svc-stuck" }]) : null,
+        h("div", {}, `${r.imported_recent} imported in the last 7 days`),
+        h("div", {}, `${r.missing} missing`),
+        h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
+    }
+    return svcCard(r.name, level, word, r.stale ? "Old data" : "", figures,
+      [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null]);
   });
   clear($("arr-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
+}
+
+/* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */
+function renderCalibre() {
+  const entry = store.calibre, data = entry && entry.data;
+  const show = !!(data && data.configured) || !!(entry && entry.error);
+  $("calibre").hidden = $("jump-calibre").hidden = !show;
+  if (!show) return;
+  clear($("calibre-notice"), errorNotice(entry, "Calibre"));
+  const r = data && data.row;
+  if (!r) { clear($("calibre-body"), null); return; }
+  let level, word, figures;
+  if (r.books === null) {
+    level = "bad"; word = "Could not be read";
+    figures = h("span", { class: "sm bad" }, r.error || "No figures yet.");
+  } else if (r.books === 0) {
+    level = "none"; word = "Empty";
+    figures = h("span", { class: "sm" }, "No books found. The library folder is empty.");
+  } else {
+    level = "good"; word = "Up to date";
+    figures = h("div", {},
+      h("div", { class: "svc-big" }, h("b", {}, `${r.books}`), " books"),
+      r.recent.length ? h("div", {}, "Recently added:") : null,
+      r.recent.map(b => h("div", { class: "sm" }, b.authors ? `${b.title}, ${b.authors}` : b.title)));
+  }
+  clear($("calibre-body"), h("div", { class: "pihole-grid" },
+    svcCard("Calibre", level, word, r.stale ? "Old data" : "", figures,
+      [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
 }
 
 function renderPlex() {
@@ -1450,10 +1542,6 @@ const MEDIA_CARDS = {
     h("div", {}, `${r.downloading} downloading, ${r.waiting} waiting or stalled`),
     r.eta_s === null ? null : h("div", {}, `Time left: about ${formatDuration(r.eta_s)}`),
     r.connection && r.connection !== "connected" ? h("div", {}, `Connection: ${r.connection}`) : null] },
-  calibre: { name: "Calibre", lines: (r) => r.books === null ? null : [
-    h("div", {}, h("b", {}, `${r.books}`), " books"),
-    r.recent.length ? h("div", {}, "Recently added:") : null,
-    r.recent.map(b => h("div", {}, b.authors ? `${b.title}, ${b.authors}` : b.title))] },
   music: { name: "Music Assistant", lines: (r) => r.players === null ? null : [
     h("div", {}, h("b", {}, `${r.players}`), " player(s) connected"),
     r.playing.length ? r.playing.map(p => h("div", {}, h("b", {}, p.player), ": ",
@@ -2519,7 +2607,7 @@ const SERVICES = [
   { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
   { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
   { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
-  { id: "speedtracker", name: "Speedtest Tracker", drives: "the Speedtest Tracker card on the Services tab (latest download, upload and ping)", keys: ["SPEEDTEST_TRACKER_URL"], secret: "SPEEDTEST_TRACKER_TOKEN" },
+  { id: "speedtracker", name: "Speedtest Tracker", drives: "the Speedtest Tracker card on the Services tab (latest download, upload and ping)", keys: ["SPEEDTEST_TRACKER_URL", "SPEED_PLAN_DOWN_MBPS", "SPEED_PLAN_UP_MBPS"], secret: "SPEEDTEST_TRACKER_TOKEN" },
   { id: "nzbget", name: "NZBGet", drives: "the NZBGet card on the Services tab (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
   { id: "jellyfin", name: "Jellyfin", drives: "the Jellyfin card on the Services tab (who is watching, library sizes)", keys: ["JELLYFIN_URL"], secret: "JELLYFIN_API_KEY" },
   { id: "qbittorrent", name: "qBittorrent", drives: "the qBittorrent card on the Services tab (speed and queue)", keys: ["QBITTORRENT_URL", "QBITTORRENT_USERNAME"], secret: "QBITTORRENT_PASSWORD" },

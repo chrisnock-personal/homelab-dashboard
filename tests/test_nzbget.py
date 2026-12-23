@@ -117,3 +117,14 @@ def test_route_reads_through_the_injected_transport(monkeypatch, pve_routes, peo
     assert resp.status_code == 200 and body["configured"] is True
     assert body["row"]["download_mbps"] == 4.0 and body["row"]["time_left_s"] == 200
     assert PASSWORD not in resp.text
+
+
+def test_queue_total_is_the_sum_of_the_group_sizes():
+    groups = [{"NZBID": 1, "FileSizeMB": 1000}, {"NZBID": 2, "FileSizeMB": 1578}]
+    row = read(NzbgetReader(URL, USER, PASSWORD, transport=fake_nzbget(remaining=500, groups=groups)))
+    assert row["ok"] is True and row["total_mb"] == 2578
+
+
+def test_queue_total_is_none_when_the_sizes_are_missing():
+    row = read(NzbgetReader(URL, USER, PASSWORD, transport=fake_nzbget()))
+    assert row["ok"] is True and row["total_mb"] is None

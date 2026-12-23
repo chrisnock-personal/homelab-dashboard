@@ -126,3 +126,18 @@ def test_without_a_database_saving_is_refused_and_listing_says_why(tmp_path, mon
     listing = client.get("/api/config/settings").json()
     assert listing["store_ok"] is False and listing["error"] == config_store.PUBLIC_ERROR
     assert client.put("/api/config/settings/PVE_NODE", json={"value": "pve"}).status_code == 503
+
+
+def test_plan_speeds_are_optional_numbers_in_mbit_per_second():
+    ok = config_fields.validate
+    assert ok("SPEED_PLAN_DOWN_MBPS", "") == ""
+    assert ok("SPEED_PLAN_DOWN_MBPS", "100") == "100"
+    assert ok("SPEED_PLAN_UP_MBPS", "20.5") == "20.5"
+    for bad in ("fast", "0", "-5", "1000000"):
+        with pytest.raises(ValueError):
+            ok("SPEED_PLAN_UP_MBPS", bad)
+
+
+def test_speedtest_route_sends_the_plan_speeds_or_none(tmp_path):
+    from app import _plan_speed
+    assert _plan_speed("100") == 100.0 and _plan_speed("") is None and _plan_speed("abc") is None and _plan_speed("-1") is None
