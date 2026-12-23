@@ -28,3 +28,6 @@ activity.jsonl
 activity.tmp
 sessions.json
 sessions.json.tmp
+
+changes.json
+changes.json.tmp

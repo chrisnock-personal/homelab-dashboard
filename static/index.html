@@ -103,6 +103,21 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .alert-strip[hidden]{display:none}
 .alert-strip ul{margin:0;padding:0;list-style:none;flex:1 1 auto}
 .alert-strip button{min-height:44px;padding:6px 14px;border:1px solid var(--text);border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:700}
+.changes{margin:0 0 12px;padding:12px 14px;border-radius:10px;border:1px solid var(--line,#9996);background:var(--card,transparent)}
+.changes[hidden]{display:none}
+.changes-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:space-between}
+.changes-head h2{margin:0;font-size:16px}
+.changes ul{margin:8px 0 0;padding:0;list-style:none}
+.changes li{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-top:1px solid var(--line,#9994)}
+.changes li .chg-text{flex:1 1 auto;min-width:0}
+.changes li time{font-variant-numeric:tabular-nums;color:var(--muted,inherit)}
+.changes .chg-word{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+.changes .chg-word.bad{color:var(--bad)}
+.changes .chg-word.good{color:var(--good,inherit)}
+.changes .chg-word.info{color:var(--muted,inherit)}
+.changes-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.changes button{min-height:44px;padding:6px 14px;border:1px solid var(--text);border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:700}
+@media (max-width:720px){.changes li{display:block}.changes li .chg-text{display:block;margin:4px 0}}
 .job{border:2px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 14px;display:grid;gap:6px}
 .job h3{margin:0;font-size:16px}
 .job dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;font-size:13px}
@@ -506,6 +521,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 </section>
 <section id="alert-strip" class="alert-strip" role="status" aria-label="Services not answering" hidden></section>
 <main id="top" data-view="metrics" hidden>
+  <section id="changes" class="changes" aria-label="What changed since your last visit" hidden></section>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
     <div class="head"><div class="head-l"><h2>Host overview</h2></div><span class="sm" id="overview-sub"></span></div>
@@ -871,6 +887,7 @@ function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
   loadAlertStrip(); // the red strip (#63), only when signed in
+  loadChanges(); // what changed since the last visit (#21), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
@@ -3882,9 +3899,65 @@ async function loadAlertStrip() {
     h("button", { type: "button", onclick: () => { settingsPage = "alerts"; location.hash = "#settings"; if (settings) renderSettings(); } }, "View history"));
   strip.hidden = false;
 }
+/* What changed since your last visit (#21). The visit time lives in this browser: "Got it" sets it, and a first visit sets it.
+   A quiet check moves it on, so the "Nothing changed since" time stays true. */
+const VISIT_KEY = "homelab_last_visit_v1";
+const CHANGES_TOP = 5;
+const CHANGE_TARGETS = { "#vms": "VMs", "#containers": "containers", "#services": "services" };
+const CHANGE_VIEWS = { "#vms": "#infrastructure", "#containers": "#infrastructure", "#services": "#services" };
+let changesAll = false;
+function lastVisit() { const v = Number(localStorage.getItem(VISIT_KEY)); return v > 0 ? v : null; }
+function setVisit(ms) { try { localStorage.setItem(VISIT_KEY, String(ms)); } catch (_) { /* private mode: the list simply starts again */ } }
+function clockTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+/* Goes to a change line's place: its tab, then its section opened quietly (not saved as the viewer's choice). */
+function jumpToSection(target) {
+  const view = CHANGE_VIEWS[target];
+  if (!view) return;
+  if (location.hash !== view) history.pushState(null, "", view);
+  showView();
+  const el = document.querySelector(target);
+  if (!el) return;
+  forcedOpen.add(el.id);
+  openQuietly(el);
+  el.scrollIntoView({ block: "start" });
+  setTimeout(() => forcedOpen.delete(el.id), FOUND_MS);
+}
+function hideChanges() { const box = $("changes"); box.hidden = true; clear(box); }
+function gotIt() { setVisit(Date.now()); changesAll = false; hideChanges(); }
+async function loadChanges() {
+  const box = $("changes");
+  if (!box) return;
+  if (!session.person) { hideChanges(); return; }
+  const since = lastVisit();
+  if (since === null) { setVisit(Date.now()); hideChanges(); return; } // a first visit has nothing to compare with
+  let data;
+  try { data = await getJson(`/api/changes?since=${since}`); } catch (_) { return; } // keep what is shown; the next check tries again
+  const lines = data.lines || [];
+  if (!data.total) {
+    setVisit(Date.now()); // nothing new: the next check compares with now
+    changesAll = false;
+    clear(box, h("p", { class: "sm" }, `Nothing changed since ${clockTime(since)}.`));
+    box.hidden = false;
+    return;
+  }
+  const shown = changesAll ? data.items : lines;
+  clear(box,
+    h("div", { class: "changes-head" }, h("h2", {}, "What changed since your last visit"), h("span", { class: "sm" }, `since ${clockTime(since)}`)),
+    h("ul", {}, shown.map(line => h("li", {},
+      h("time", {}, clockTime(line.time * 1000)),
+      h("span", { class: `chg-word ${line.level}` }, line.word),
+      h("span", { class: "chg-text" }, line.text),
+      line.target ? h("button", { type: "button", onclick: () => jumpToSection(line.target) }, `Go to ${CHANGE_TARGETS[line.target] || "section"}`) : null))),
+    h("div", { class: "changes-actions" },
+      data.items.length > CHANGES_TOP ? h("button", { type: "button", onclick: () => { changesAll = !changesAll; loadChanges(); } },
+        changesAll ? "Show fewer" : `Show all (${data.items.length})`) : null,
+      h("button", { type: "button", onclick: gotIt }, "Got it")));
+  box.hidden = false;
+}
 function refreshStatus() {
   if (document.hidden) return;
   loadAlertStrip();
+  loadChanges();
   if (currentView === "bookmarks") loadBookmarks();
   if (currentView === "home" || currentView === "services") loadSmartHome();
   if (currentView === "backups") loadJobs();

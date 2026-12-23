@@ -27,6 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import Settings, create_app  # noqa: E402
 from alert_history import AlertHistory  # noqa: E402
+from changes import ChangeStore  # noqa: E402
 from bookmarks import StatusChecker, load_bookmarks, status_key  # noqa: E402
 from people import PeopleStore  # noqa: E402
 
@@ -75,6 +76,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/config/status": {"ok": True, "error": ""},
         "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
         "/api/alerts/history": {"keep_days": 30, "entries": [], "summary": {"sent_down": 0, "recovered": 0, "failed": 0, "still_down": [], "still_down_since": {}}},  # nothing sent, no red strip (#63)
+        "/api/changes": {"since": 0, "now": 0, "total": 0, "lines": [], "items": []},  # nothing changed (#21)
         "/api/pihole": {"hosts": []},  # the four cards, not set up
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/nzbget": {"configured": False, "row": None},
@@ -505,6 +507,7 @@ class RealApp:
 
         app = create_app(settings, bookmarks_file=self.file, people_file=pathlib.Path(self.folder.name) / "people.json",
                          alert_history_file=pathlib.Path(self.folder.name) / "alert_history.jsonl",
+                         changes_file=pathlib.Path(self.folder.name) / "changes.json",
                          status_checker=StatusChecker(targets, interval=0.3))
         self.socket = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
@@ -708,6 +711,83 @@ def alert_history_checks(browser, url):
         other = [e for e in errors if "503 (Service Unavailable)" not in e]
         check(f"alerts {label}: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
         ctx.close()
+    site.stop()
+
+
+def changes_checks(browser, url):
+    """Issue #21: What changed since your last visit. Top five, Show all, Go to, Got it, the quiet line and a first visit. Sample data only."""
+    site = RealApp()
+    now = time.time()
+    store = ChangeStore(pathlib.Path(site.folder.name) / "changes.json")
+    store.save({"vms": {}, "containers": {}, "backups": {}, "sources": {}}, now, [
+        {"time": now - 120, "kind": "stopped", "target": "#vms", "subject": "vm_example_a", "detail": ""},
+        {"time": now - 240, "kind": "started", "target": "#vms", "subject": "vm_example_c", "detail": ""},
+        {"time": now - 300, "kind": "source_down", "target": "#containers", "subject": "container-host-b", "detail": ""},
+        {"time": now - 400, "kind": "backup_old", "target": "#vms", "subject": "VM 101", "detail": ""},
+        {"time": now - 500, "kind": "removed", "target": "#containers", "subject": "old-app", "detail": ""},
+        {"time": now - 600, "kind": "gap", "target": None, "subject": "",
+         "detail": "The dashboard was not checking from 12:00 to 12:30. Changes in that time are not shown."},
+    ])
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Plex", "down", True)
+    for width, label in ((1100, "desktop"), (390, "phone")):
+        ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url + "#metrics")
+        page.evaluate("localStorage.setItem('homelab_last_visit_v1', String(Date.now() - 3600000))")
+        page.reload()
+        page.wait_for_selector("#changes", state="visible")
+        check(f"changes {label}: the heading names the list", "What changed since your last visit" in page.locator("#changes").inner_text())
+        check(f"changes {label}: only the newest five lines show at first", page.locator("#changes li").count() == 5, str(page.locator("#changes li").count()))
+        page.get_by_role("button", name="Show all (7)").click()
+        page.wait_for_function("document.querySelectorAll('#changes li').length === 7")
+        check(f"changes {label}: Show all lists all seven", page.locator("#changes li").count() == 7)
+        page.get_by_role("button", name="Show fewer").click()
+        page.wait_for_function("document.querySelectorAll('#changes li').length === 5")
+        check(f"changes {label}: Show fewer goes back to five", page.locator("#changes li").count() == 5)
+        check(f"changes {label}: a gap line has no Go to button", page.locator("#changes li", has_text="not checking").locator("button").count() == 0)
+        check(f"changes {label}: a VM line has a Go to VMs button", page.locator("#changes li", has_text="vm_example_a").get_by_role("button", name="Go to VMs").count() == 1)
+        if label == "phone":
+            check("changes phone: the Got it button is 44 px tall", (page.get_by_role("button", name="Got it").bounding_box() or {}).get("height", 0) >= 44)
+        page.get_by_role("button", name="Got it").click()
+        page.wait_for_selector("#changes", state="hidden")
+        check(f"changes {label}: Got it clears the list", page.locator("#changes").is_hidden())
+        visit = page.evaluate("Number(localStorage.getItem('homelab_last_visit_v1'))")
+        check(f"changes {label}: Got it moves the visit time to now", visit > time.time() * 1000 - 60000, str(visit))
+        page.reload()
+        page.wait_for_selector("#changes", state="visible")
+        check(f"changes {label}: a quiet check says nothing changed", "Nothing changed since" in page.locator("#changes").inner_text(), page.locator("#changes").inner_text()[:120])
+        check(f"changes {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        other = [e for e in errors if "503 (Service Unavailable)" not in e]
+        check(f"changes {label}: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
+        ctx.close()
+    ctx, page, errors = signed_in_page(site, browser, 1100, 900, theme="dark")
+    page.goto(site.url + "#metrics")
+    page.wait_for_selector("#changes", state="hidden")
+    check("changes first visit: nothing is listed on the first visit", page.locator("#changes").is_hidden())
+    check("changes first visit: the visit time is set", page.evaluate("Number(localStorage.getItem('homelab_last_visit_v1')) > 0"))
+    ctx.close()
+    # Go to: a VM line opens its section quietly (not saved as the viewer's choice); a service line goes to Services.
+    store.save({"vms": {}, "containers": {}, "backups": {}, "sources": {}}, time.time(), [
+        {"time": time.time() - 5, "kind": "service_down", "target": "#services", "subject": "nas-share", "detail": ""}])
+    ctx, page, errors = signed_in_page(site, browser, 1100, 900, theme="dark")
+    page.goto(site.url + "#metrics")
+    page.evaluate("localStorage.setItem('homelab_last_visit_v1', String(Date.now() - 3600000))")
+    page.reload()
+    page.wait_for_selector("#changes", state="visible")
+    page.locator("#changes li", has_text="vm_example_a").get_by_role("button", name="Go to VMs").click()
+    page.wait_for_selector("#vms", state="visible")
+    check("changes go to: a VM line opens Infrastructure with its VMs section showing", page.url.endswith("#infrastructure") and "collapsed" not in (page.locator("#vms").get_attribute("class") or ""))
+    check("changes go to: opening it does not save the viewer's choice", "vms" not in (page.evaluate("localStorage.getItem('homelab_sections_chosen_v1') || ''")))
+    page.goto(site.url + "#metrics")
+    page.evaluate("localStorage.setItem('homelab_last_visit_v1', String(Date.now() - 3600000))")
+    page.reload()
+    page.wait_for_selector("#changes", state="visible")
+    # Service lines inside ten minutes become one line ("2 services: offline"), which still has the Services jump.
+    check("changes go to: the service line is listed", page.locator("#changes li", has_text="services: offline").count() == 1, page.locator("#changes").inner_text()[:300])
+    page.locator("#changes li", has_text="services: offline").get_by_role("button", name="Go to services").click()
+    page.wait_for_selector("#tab-services[aria-current='page']")
+    check("changes go to: a service line opens the Services tab", page.url.endswith("#services") and page.locator("#tab-services").get_attribute("aria-current") == "page")
+    check("changes go to: no console errors from the jumps", not [e for e in errors if "503 (Service Unavailable)" not in e])
+    ctx.close()
     site.stop()
 
 
@@ -1303,7 +1383,7 @@ def smarthome_checks(browser, url):
           page.locator("nav.tabs a:visible").all_inner_texts() == ["Bookmarks", "Infrastructure", "Backups", "Services", "Smart home", "Family", "Settings"])
     for tail, view in (("", "#links-view"), ("#home", "#home-view"), ("#metrics", "#top")):
         page.goto(url + tail)
-        page.wait_for_selector(f"{view} *")
+        page.wait_for_selector(f"{view} *:visible")
         check(f"/{tail} opens the right tab", page.is_visible(view) and page.get_attribute("#tab-" + ("home" if tail == "#home" else "metrics" if tail == "#metrics" else "bookmarks"), "aria-current") == "page"
               and page.locator("nav.tabs [aria-current]").count() == 1)
     ctx.close()
@@ -2465,6 +2545,7 @@ def main():
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
             "alerts": lambda: alert_history_checks(browser, url),
+            "changes": lambda: changes_checks(browser, url),
             "container-width": lambda: container_width_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
