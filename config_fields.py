@@ -194,6 +194,19 @@ def check_ssh(text: str) -> str:
     return text
 
 
+def check_plan_mbps(text: str) -> str:
+    """An optional plan speed in Mbit/s. Empty means not set: the speed card then shows figures with no "of plan" text."""
+    if not text:
+        return ""
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError("Use a speed in Mbit/s, such as 100") from None
+    if not (1 <= value <= 100000):
+        raise ValueError("Use a speed from 1 to 100000 Mbit/s")
+    return f"{value:g}"
+
+
 def check_days(lo: float, hi: float) -> Callable[[str], str]:
     def check(text: str) -> str:
         try:
@@ -269,6 +282,8 @@ FIELDS: tuple[Field, ...] = (
     Field("NZBGET_URL", "NZBGet address", "Cards", "text", check_card_url, "Changing it needs the NZBGet password entered again"),
     Field("NZBGET_USERNAME", "NZBGet user name", "Cards", "text", check_plain_text, "The password is set in the secret field"),
     Field("SPEEDTEST_TRACKER_URL", "Speedtest Tracker address", "Cards", "text", check_card_url, "Changing it needs the Speedtest Tracker token entered again"),
+    Field("SPEED_PLAN_DOWN_MBPS", "Plan download speed (Mbit/s)", "Cards", "number", check_plan_mbps, "Optional. Empty shows the speeds with no comparison"),
+    Field("SPEED_PLAN_UP_MBPS", "Plan upload speed (Mbit/s)", "Cards", "number", check_plan_mbps, "Optional. Empty shows the speeds with no comparison"),
     Field("SONARR_URL", "Sonarr address", "Cards", "text", check_card_url, "Changing it needs the Sonarr API key entered again"),
     Field("RADARR_URL", "Radarr address", "Cards", "text", check_card_url, "Changing it needs the Radarr API key entered again"),
     Field("JELLYFIN_URL", "Jellyfin address", "Cards", "text", check_card_url, "Changing it needs the Jellyfin API key entered again"),
