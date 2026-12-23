@@ -1801,6 +1801,116 @@ def smarthome_checks(browser, url):
         ctx.close()
 
 
+def smarthome_dial_checks(browser, url):
+    """#145: the climate dials in all four states, +/- set point, switch words, not responding, Tab order, icons, phone width."""
+    home_url = url + "#home"
+    units = [
+        S._item("dial-idle", "Idle unit", "Dial room", "climate", "heat", ["set_mode", "set_temperature"], mode="heat", action="idle",
+                current=18.4, target=18.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        S._item("dial-heat", "Heating unit", "Dial room", "climate", "heat", ["set_mode", "set_temperature"], mode="heat", action="heating",
+                current=19.2, target=19.5, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        S._item("dial-cool", "Cooling unit", "Dial room", "climate", "cool", ["set_mode", "set_temperature"], mode="cool", action="cooling",
+                current=25.0, target=23.0, minimum=16, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        S._item("dial-off", "Off unit", "Dial room", "climate", "off", ["set_mode", "set_temperature"], mode="off", action=None,
+                current=17.0, target=16.0, minimum=5, maximum=30, step=0.5, modes=["off", "heat", "cool"]),
+        S._item("dial-dead", "Dead unit", "Dial room", "climate", "unavailable", ["set_mode", "set_temperature"], mode=None, action=None,
+                current=None, target=None, minimum=5, maximum=30, step=0.5, modes=["off", "heat"]),
+        S._item("dial-fan", "Office fan", "Dial room", "switch", "off", ["off", "on"], on=False),
+    ]
+    payload = {**S.SMART_HOME, "rooms": S.SMART_HOME["rooms"] + [{"name": "Dial room", "temperature": None, "humidity": None}],
+               "items": units}
+    reply = {"configured": True, "home": payload, "error": None}
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    actions = []
+    install_routes(page, overrides={"/api/smarthome": reply}, actions=actions)
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Dial room"] [data-sm-key="warmer:dial-heat"]')
+    info = page.evaluate("""() => {
+      const out = {};
+      for (const id of ["dial-idle", "dial-heat", "dial-cool", "dial-off"]) {
+        const wrap = document.querySelector(`[data-sm-key="warmer:${id}"]`).closest(".dialwrap");
+        out[id] = {
+          tint: wrap.className.split(" ").find(c => c.startsWith("t-")) || "",
+          word: wrap.querySelector(".dmeta span").textContent,
+          arc: !!wrap.querySelector(".dial-face svg path[class^='arc-']:not(.arc-track)"),
+          arcClass: (wrap.querySelector(".dial-face svg path[class^='arc-']:not(.arc-track)") || {}).className?.baseVal || "",
+          dot: !!wrap.querySelector(".dial-dot"),
+          label: wrap.querySelector(".dial-face svg").getAttribute("aria-label"),
+          target: wrap.querySelector("output").textContent,
+          minus: !!document.querySelector(`[data-sm-key="cooler:${id}"][aria-label="Lower ${id === "dial-idle" ? "Idle unit" : id === "dial-heat" ? "Heating unit" : id === "dial-cool" ? "Cooling unit" : "Off unit"} set point"]`),
+          plus: !!document.querySelector(`[data-sm-key="warmer:${id}"][aria-label^="Raise "]`),
+        };
+      }
+      return out;
+    }""")
+    check("dials: idle is a neutral tint with the word Idle", info["dial-idle"]["tint"] == "t-idle" and info["dial-idle"]["word"] == "Idle", str(info["dial-idle"]))
+    check("dials: heating is orange with the word Heating", info["dial-heat"]["tint"] == "t-heat" and info["dial-heat"]["word"] == "Heating"
+          and info["dial-heat"]["arcClass"] == "arc-heat", str(info["dial-heat"]))
+    check("dials: cooling is blue with the word Cooling", info["dial-cool"]["tint"] == "t-cool" and info["dial-cool"]["word"] == "Cooling"
+          and info["dial-cool"]["arcClass"] == "arc-cool", str(info["dial-cool"]))
+    check("dials: off is neutral (muted arc, no tint) and says Off", info["dial-off"]["tint"] == "t-off" and info["dial-off"]["word"] == "Off"
+          and info["dial-off"]["arcClass"] == "arc-off",
+          str(info["dial-off"]))
+    check("dials: each shows the set-point dot, a labelled face and both buttons",
+          all(info[k]["dot"] and info[k]["minus"] and info[k]["plus"] for k in info) and "set" in info["dial-heat"]["label"]
+          and "19.5" in info["dial-heat"]["target"], str(info["dial-heat"]))
+    check("dials: the dial face says the state in words for screen readers",
+          "Heating" in info["dial-heat"]["label"] and "now 19.2" in info["dial-heat"]["label"], info["dial-heat"]["label"])
+    check("dials: the reading comes with its word, not only colour",
+          page.locator('[data-room="Dial room"] .dialwrap .dmeta').all_inner_texts()[1].startswith("Heating"))
+
+    # +/- set point: one press each way, sent after the short pause
+    actions.clear()
+    page.click('[data-sm-key="warmer:dial-heat"]')
+    check("plus: the set point shows the next step at once", page.inner_text('[data-room="Dial room"] .dialwrap.t-heat output') == "20°",
+          page.inner_text('[data-room="Dial room"] .dialwrap.t-heat output'))
+    page.click('[data-sm-key="cooler:dial-idle"]')
+    page.click('[data-sm-key="cooler:dial-idle"]')
+    page.wait_for_timeout(900)
+    check("plus sends set_temperature with the new value", [a[2] for a in actions if a[1].endswith("dial-heat")] == [{"action": "set_temperature", "value": 20.0}], str(actions))
+    check("minus twice sends one final lower value", [a[2] for a in actions if a[1].endswith("dial-idle")] == [{"action": "set_temperature", "value": 17.5}], str(actions))
+    actions.clear()
+
+    # Switches: On/Off as words, with a labelled switch
+    check("switch: the fan reads Off in words with a labelled switch",
+          page.inner_text('[data-room="Dial room"] .swrow').startswith("Off")
+          and page.get_attribute('[data-sm-key="switch:dial-fan"]', "aria-label") == "Office fan, Off")
+    check("switch: is a real switch control", page.get_attribute('[data-sm-key="switch:dial-fan"]', "role") == "switch")
+
+    # Not responding: red word with an icon, no dial or buttons
+    dead = page.locator('[data-room="Dial room"] .st-bad')
+    check("not responding: a red word with an icon", dead.count() == 1 and "Not responding" in dead.inner_text() and dead.locator("svg").count() == 1,
+          dead.first.inner_text() if dead.count() else "missing")
+    check("not responding: no set-point buttons for that unit", page.locator('[data-sm-key="warmer:dial-dead"]').count() == 0)
+
+    # Icons: inline SVG on modes and the Home Assistant link
+    check("icons: each mode button has an inline icon",
+          page.locator('[data-sm-key="mode:dial-heat:heat"] svg').count() == 1 and page.locator('[data-sm-key="mode:dial-heat:cool"] svg').count() == 1)
+
+    # Tab order: minus, then plus, then the mode buttons of the same unit
+    page.focus('[data-sm-key="cooler:dial-heat"]')
+    order = []
+    for _ in range(3):
+        page.keyboard.press("Tab")
+        order.append(page.evaluate("() => document.activeElement.getAttribute('data-sm-key') || document.activeElement.id"))
+    check("tab order: minus, then plus, then the modes", order[0] == "warmer:dial-heat" and order[1] == "mode:dial-heat:off" and order[2] == "mode:dial-heat:heat", str(order))
+    check("dials: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Phone 390 wide: no sideways scroll and buttons at least 44px
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": reply})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Dial room"] [data-sm-key="warmer:dial-heat"]')
+    check("dials phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    small = page.evaluate("""() => [...document.querySelectorAll('[data-room="Dial room"] .dbtn')].map(b => b.getBoundingClientRect().width)""")
+    check("dials phone: the set-point buttons are at least 44px wide", small and min(small) >= 44, str(small))
+    page.screenshot(path=str(SHOTS / "smart-home-dials-phone-dark.png"), full_page=True)
+    check("dials phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def memory_gap(page, name):
     """Gap in px between the Memory label and its value on one VM card, and whether they share a line."""
     return page.evaluate("""(name) => {
@@ -2774,7 +2884,7 @@ def main():
             "dropdowns": lambda: select_checks(browser),
             "bookmarks": lambda: bookmarks_checks(browser, url),
             "compact": lambda: compact_checks(browser, url),
-            "smarthome": lambda: smarthome_checks(browser, url),
+            "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),

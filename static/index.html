@@ -387,6 +387,43 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .modes button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:var(--accent)}
 .ha-link{display:block;text-align:center;font-weight:600}
 .room-empty{padding:6px 0;color:var(--muted);font-size:13px}
+/* Home view cards (#145): icons, the heating and air con dial, and state words. */
+.ico{flex:none;width:18px;height:18px;vertical-align:middle;display:inline-block}
+.lbl{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.glance .k{display:flex;align-items:center;gap:6px}
+.legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
+.swrow{display:inline-flex;align-items:center;gap:6px}
+.swword{font-size:12px;color:var(--text2)}
+.st-bad{display:inline-flex;align-items:center;gap:4px;color:var(--bad);font-weight:600}
+.st-off{color:var(--text2);font-weight:700}
+.st-idle{color:var(--good);font-weight:700}
+.st-heat{color:var(--warn);font-weight:700}
+.st-cool{color:var(--accent);font-weight:700}
+.dialwrap{display:flex;justify-content:center;border-top:1px solid var(--border);padding:8px 6px;border-radius:14px}
+.dialwrap.t-off{background:transparent}
+.dialwrap.t-idle{background:rgba(242,154,84,.07)}
+.dialwrap.t-heat{background:rgba(242,154,84,.20)}
+.dialwrap.t-cool{background:rgba(106,168,245,.20)}
+.dstep{display:flex;align-items:center;gap:8px}
+.dial{display:flex;flex-direction:column;align-items:center}
+.dial-face{position:relative;width:120px;height:120px}
+.dial-face svg{position:absolute;inset:0;width:120px;height:120px}
+.dial-face .arc-track{stroke:var(--surface2)}
+.dial-face .arc-off{stroke:var(--muted);opacity:.55}
+.dial-face .arc-idle{stroke:var(--good)}
+.dial-face .arc-heat{stroke:var(--warn)}
+.dial-face .arc-cool{stroke:var(--accent)}
+.dial-face .dial-dot{fill:var(--warn);stroke:var(--surface);stroke-width:2}
+.dial-mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.dial-mid output{font-family:Sora,Inter,system-ui,sans-serif;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.dial-mid .sm{font-size:10px;color:var(--text2)}
+.dmeta{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:12px;color:var(--text2);margin-top:-2px}
+.dbtn{width:44px;height:44px;min-width:44px;padding:0;font-size:20px;font-weight:600;border-radius:12px;flex:none}
+.modes button{display:inline-flex;align-items:center;gap:5px}
+.modes .ico{width:14px;height:14px}
+.ln.hum b{display:flex;align-items:center;gap:8px}
+.ln.hum .bar{width:70px;margin-top:0;flex:none}
+
 /* The sticky header's real height is kept in --header-h (script at the end), so a jump never lands under it (#110). */
 @media (max-width:1400px){section.block{scroll-margin-top:calc(var(--header-h,172px) + 12px)}} /* five or six tabs put the tools on a second line */
 @media (max-width:1040px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}section.block{scroll-margin-top:calc(var(--header-h,172px) + 12px)}.glance{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{grid-template-columns:1fr}}
@@ -3440,9 +3477,64 @@ function smStep(item, action, delta, out, min, max, step, suffix = "°") {
   smartPending.set(key, entry);
 }
 
+/* Icons are inline SVG from ICON_PATHS; they sit beside a word, so the word is what a screen reader hears. */
+function smIco(name) { const svg = svgIcon(name); svg.classList.add("ico"); return svg; }
+function smIconName(item) {
+  if (item.power) return "tv";
+  if (item.type === "light") return item.on ? "bulb" : "bulbOff";
+  if (item.type === "climate") return "snow";
+  if (item.type === "media_player") return "speaker";
+  if (item.type === "switch") return "power";
+  if (item.type === "alarm_control_panel") return "shield";
+  if (item.type === "weather") return "cloud";
+  if (item.type === "scene") return /night/i.test(item.name) ? "moon" : "bulb";
+  return "sensor";
+}
+function smLabel(item) { return h("span", { class: "lbl" }, smIco(smIconName(item)), item.name); }
+/* On and Off are written out next to the switch, and the switch's name says which state it will set. */
 function smSwitch(item) {
-  return h("button", { type: "button", class: `sw${item.on ? " is" : ""}`, role: "switch", "aria-checked": String(!!item.on),
-    "aria-label": item.name, disabled: smBusy(item), "data-sm-key": `switch:${item.id}`, onclick: () => smAction(item, item.on ? "off" : "on") }, h("i", {}));
+  const on = !!item.on;
+  return h("span", { class: "swrow" }, h("span", { class: "swword" }, on ? "On" : "Off"),
+    h("button", { type: "button", class: `sw${on ? " is" : ""}`, role: "switch", "aria-checked": String(on),
+      "aria-label": `${item.name}, ${on ? "On" : "Off"}`, disabled: smBusy(item), "data-sm-key": `switch:${item.id}`, onclick: () => smAction(item, on ? "off" : "on") }, h("i", {})));
+}
+/* The dial's state is always a word; the colour only backs it up. */
+function smDialState(item) {
+  if (item.mode === "off" || item.action === "off") return { word: "Off", cls: "st-off", tint: "t-off", arc: "arc-off" };
+  if (item.action === "heating") return { word: "Heating", cls: "st-heat", tint: "t-heat", arc: "arc-heat" };
+  if (item.action === "cooling") return { word: "Cooling", cls: "st-cool", tint: "t-cool", arc: "arc-cool" };
+  return { word: "Idle", cls: "st-idle", tint: "t-idle", arc: "arc-idle" };
+}
+const DIAL_CX = 60, DIAL_R = 46;
+/* f from 0 (bottom left) to 1 (bottom right) round a 270 degree arc. */
+function dialPoint(f) { const a = (135 + 270 * f) * Math.PI / 180; return [DIAL_CX + DIAL_R * Math.cos(a), DIAL_CX + DIAL_R * Math.sin(a)]; }
+function svgNode(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+/* A heating or air con dial: the filled arc is the current temperature, the amber dot the set point, and − / + change the set point by one step. */
+function smDial(item, out) {
+  const lo = item.minimum ?? 5, hi = item.maximum ?? 35, span = hi > lo ? hi - lo : 1;
+  const frac = v => Math.max(0, Math.min(1, (v - lo) / span));
+  const st = smDialState(item);
+  const has = item.current !== null && item.current !== undefined;
+  const f = has ? frac(Number(item.current)) : 0;
+  const [x0, y0] = dialPoint(0), [xn, yn] = dialPoint(f), [tx, ty] = dialPoint(frac(Number(item.target)));
+  const face = svgNode("svg", { viewBox: "0 0 120 120", width: 120, height: 120, role: "img", "aria-label": `${item.name}: ${st.word}, now ${has ? fmtNum(item.current) : "not reported"}°, set to ${fmtNum(item.target)}°` });
+  face.append(svgNode("path", { d: `M${x0.toFixed(1)},${y0.toFixed(1)} A${DIAL_R},${DIAL_R} 0 1 1 ${dialPoint(1)[0].toFixed(1)},${dialPoint(1)[1].toFixed(1)}`, fill: "none", class: "arc-track", "stroke-width": 9, "stroke-linecap": "round" }));
+  if (f > 0) face.append(svgNode("path", { d: `M${x0.toFixed(1)},${y0.toFixed(1)} A${DIAL_R},${DIAL_R} 0 ${f * 270 > 180 ? 1 : 0} 1 ${xn.toFixed(1)},${yn.toFixed(1)}`, fill: "none", class: st.arc, "stroke-width": 9, "stroke-linecap": "round" }));
+  face.append(svgNode("circle", { cx: tx.toFixed(1), cy: ty.toFixed(1), r: 6, class: "dial-dot" }));
+  const step = item.step || 1;
+  return h("div", { class: `dialwrap ${st.tint}` },
+    h("div", { class: "dstep", role: "group", "aria-label": `${item.name} set point` },
+      h("button", { type: "button", class: "dbtn", "aria-label": `Lower ${item.name} set point`, disabled: smBusy(item), "data-sm-key": `cooler:${item.id}`,
+        onclick: () => smStep(item, "set_temperature", -step, out, item.minimum, item.maximum, item.step) }, "−"),
+      h("div", { class: "dial" },
+        h("div", { class: "dial-face" }, face, h("div", { class: "dial-mid" }, out, h("span", { class: "sm" }, "set"))),
+        h("div", { class: "dmeta" }, h("span", { class: st.cls }, st.word), h("span", {}, has ? `now ${fmtNum(item.current)}°` : "now not reported"))),
+      h("button", { type: "button", class: "dbtn", "aria-label": `Raise ${item.name} set point`, disabled: smBusy(item), "data-sm-key": `warmer:${item.id}`,
+        onclick: () => smStep(item, "set_temperature", step, out, item.minimum, item.maximum, item.step) }, "+")));
 }
 
 function smClimate(item) {
@@ -3451,35 +3543,31 @@ function smClimate(item) {
   if (item.target !== null && item.target !== undefined) bits.push(`set ${fmtNum(item.target)}°`);
   if (item.action) bits.push(ACTION_WORDS[item.action] || item.action);
   else if (item.current !== null && item.current !== undefined) bits.push(`${fmtNum(item.current)}° now`);
-  const lines = [h("div", { class: "ln" }, h("span", {}, item.name),
-    h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? smItemWord(item) : bits.join(", ") || "Unknown"))];
-  if (!smDead(item) && item.modes && item.modes.length) {
+  const lines = [h("div", { class: "ln" }, smLabel(item),
+    h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? h("span", { class: "st-bad" }, smIco("alert"), smItemWord(item)) : bits.join(", ") || "Unknown"))];
+  if (smDead(item)) return lines;
+  if (item.target !== null && item.target !== undefined) {
+    const out = h("output", { "data-value": item.target, "aria-label": `${item.name} target` }, `${fmtNum(item.target)}°`);
+    lines.push(smDial(item, out));
+  }
+  if (item.modes && item.modes.length) {
     lines.push(h("div", { class: "modes" }, item.modes.map(mode =>
       h("button", { type: "button", "aria-pressed": String(item.mode === mode), "aria-label": `${item.name} ${mode}`,
-        disabled: smBusy(item), "data-sm-key": `mode:${item.id}:${mode}`, onclick: () => smAction(item, "set_mode", mode) }, MODE_WORDS[mode] || mode))));
-  }
-  if (!smDead(item) && item.target !== null && item.target !== undefined) {
-    const out = h("output", { "data-value": item.target, "aria-label": `${item.name} target` }, `${fmtNum(item.target)}°`);
-    lines.push(h("div", { class: "ln" }, h("span", {}, "Change"),
-      h("b", {}, h("span", { class: "step" },
-        h("button", { type: "button", "aria-label": `${item.name} cooler`, disabled: smBusy(item), "data-sm-key": `cooler:${item.id}`,
-          onclick: () => smStep(item, "set_temperature", -(item.step || 1), out, item.minimum, item.maximum, item.step) }, "−"),
-        out,
-        h("button", { type: "button", "aria-label": `${item.name} warmer`, disabled: smBusy(item), "data-sm-key": `warmer:${item.id}`,
-          onclick: () => smStep(item, "set_temperature", item.step || 1, out, item.minimum, item.maximum, item.step) }, "+")))));
+        disabled: smBusy(item), "data-sm-key": `mode:${item.id}:${mode}`, onclick: () => smAction(item, "set_mode", mode) },
+        smIco(mode === "heat" ? "flame" : mode === "cool" ? "snow" : "power"), MODE_WORDS[mode] || mode))));
   }
   return lines;
 }
 
 function smMedia(item) {
   if (smDead(item)) {
-    return [h("div", { class: "ln" }, h("span", {}, item.name), h("b", { class: "bad" }, smItemWord(item) || "Not responding"))];
+    return [h("div", { class: "ln" }, smLabel(item), h("b", { class: "bad" }, smItemWord(item) || "Not responding"))];
   }
   const out = item.volume === null || item.volume === undefined ? null : h("output", { "data-value": item.volume, "aria-label": `${item.name} volume` }, `${item.volume}%`);
-  return [h("div", { class: "ln" }, h("span", {}, item.name),
+  return [h("div", { class: "ln" }, smLabel(item),
     h("b", {}, h("span", { class: "step" },
       h("button", { type: "button", "aria-label": `${item.playing ? "Pause" : "Play"} ${item.name}`, disabled: smBusy(item),
-        "data-sm-key": `play:${item.id}`, onclick: () => smAction(item, item.playing ? "pause" : "play") }, item.playing ? "❚❚" : "▶"),
+        "data-sm-key": `play:${item.id}`, onclick: () => smAction(item, item.playing ? "pause" : "play") }, smIco(item.playing ? "pause" : "play")),
       h("button", { type: "button", "aria-label": `${item.name} quieter`, disabled: smBusy(item) || !out,
         "data-sm-key": `quieter:${item.id}`, onclick: () => smStep(item, "volume", -5, out, 0, 100, 1, "%") }, "−"),
       out || h("span", { class: "sm" }, "Unknown"),
@@ -3498,27 +3586,27 @@ function smItemState(item) {
 function smPower(item) {
   const dead = smDead(item);
   const can = (item.actions || []).includes(item.on ? "off" : "on");
-  return [h("div", { class: "ln" }, h("span", {}, item.name),
+  return [h("div", { class: "ln" }, smLabel(item),
     h("b", { class: dead ? smClass(item) : "" }, dead ? smItemWord(item) : can ? smSwitch(item) : item.on ? "On" : "Off"))];
 }
 
 function smItemLines(item) {
   if (item.power) return smPower(item);
   if (item.type === "light" || item.type === "switch") {
-    return [h("div", { class: "ln" }, h("span", {}, item.name),
+    return [h("div", { class: "ln" }, smLabel(item),
       h("b", { class: smDead(item) ? smClass(item) : "" }, smDead(item) ? smItemWord(item) : smSwitch(item)))];
   }
   if (item.type === "climate") return smClimate(item);
   if (item.type === "media_player") return smMedia(item);
   // sensor, binary_sensor, alarm, person, weather: a read-only line, never silently dropped
-  return [h("div", { class: "ln" }, h("span", {}, item.name), h("b", { class: smDead(item) ? smClass(item) : "" }, smItemState(item)))];
+  return [h("div", { class: "ln" }, smLabel(item), h("b", { class: smDead(item) ? smClass(item) : "" }, smItemState(item)))];
 }
 
 function smScenes(items) {
   if (!items.length) return null;
   return h("div", { class: "scenes" }, items.map(item =>
     h("button", { type: "button", disabled: smBusy(item) || smDead(item), "data-sm-key": `scene:${item.id}`,
-      onclick: () => smAction(item, "activate") }, item.name)));
+      onclick: () => smAction(item, "activate") }, smIco(smIconName(item)), item.name)));
 }
 
 function smGlance() {
@@ -3529,16 +3617,16 @@ function smGlance() {
   const known = home.people.filter(p => p.known);
   const everyoneOut = home.people.length && known.length === home.people.length && !inHome.length;
   return h("div", { class: "glance" },
-    h("div", { class: "box" }, h("div", { class: "k" }, "Needs a look"),
+    h("div", { class: "box" }, h("div", { class: "k" }, smIco("alert"), "Needs a look"),
       h("div", { class: `v${bad.length ? " on" : " ok"}` }, bad.length ? `${bad.length} thing${bad.length === 1 ? "" : "s"}` : "All well"),
       h("div", { class: "s" }, bad.length ? bad.slice(0, 4).map(i => `${i.name} (${i.room})`).join(", ") : "Everything answers")),
-    h("div", { class: "box" }, h("div", { class: "k" }, "Home"),
+    h("div", { class: "box" }, h("div", { class: "k" }, smIco("home"), "Home"),
       h("div", { class: "v" }, home.people.length ? (inHome.length ? inHome.join(", ") : everyoneOut ? "Nobody" : "Unknown") : "Not set"),
       h("div", { class: "s" }, home.people.length ? (inHome.length ? "Is in" : everyoneOut ? "Everyone is out" : known.length ? "Some locations unknown" : "Location unknown") : "No people in smarthome.json")),
-    h("div", { class: "box" }, h("div", { class: "k" }, "Alarm"),
+    h("div", { class: "box" }, h("div", { class: "k" }, smIco("shield"), "Alarm"),
       h("div", { class: "v" }, home.alarm ? (home.alarm.responding === false ? "Not responding" : !home.alarm.known ? "Unknown" : ALARM_WORDS[home.alarm.state] || home.alarm.state) : "Not set"),
       h("div", { class: "s" }, home.alarm ? "Shown only, no button" : "No alarm in smarthome.json")),
-    h("div", { class: "box" }, h("div", { class: "k" }, "Outside"),
+    h("div", { class: "box" }, h("div", { class: "k" }, smIco("cloud"), "Outside"),
       h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${fmtNum(outside.temperature)}°` : outside ? smValue(outside) : "Not set"),
       h("div", { class: "s" }, outside ? [smValue(outside), outside.humidity !== undefined && outside.humidity !== null ? `humidity ${outside.humidity}%` : ""].filter(Boolean).join(", ") : "No weather in smarthome.json")));
 }
@@ -3554,8 +3642,11 @@ function smRooms() {
     if (q && !shown.length && !roomMatch) return null;
     const lines = shown.filter(i => i.type !== "scene").flatMap(smItemLines);
     const scenes = smScenes(shown.filter(i => i.type === "scene"));
-    if (room.humidity) lines.push(h("div", { class: "ln" }, h("span", {}, "Humidity"),
-      h("b", { class: room.humidity.responding === false ? "bad" : "" }, smPercent(room.humidity))));
+    if (room.humidity) {
+      const pct = Number(room.humidity.state), show = room.humidity.responding !== false && room.humidity.known && Number.isFinite(pct);
+      lines.push(h("div", { class: "ln hum" }, h("span", {}, "Humidity"),
+        h("b", { class: room.humidity.responding === false ? "bad" : "" }, smPercent(room.humidity), show ? bar(pct, "plain") : null)));
+    }
     const temp = room.temperature ? smTemp(room.temperature) : "";
     return h("div", { class: `box${foundClass(`room:${room.name}`)}`, "data-room": room.name, "data-find": `room:${room.name}` },
       h("h3", {}, room.name, h("span", {}, temp)),
@@ -3574,7 +3665,7 @@ function smWhole() {
   }
   const boxes = [...groups].map(([name, readings]) => h("div", { class: "box" }, h("h3", {}, name),
     readings.map(r => h("div", { class: "ln" }, h("span", {}, r.name), h("b", { class: r.responding === false ? "bad" : "" }, smValue(r))))));
-  if (home.ha_link) boxes.push(h("a", { class: "box ha-link", href: home.ha_link, target: "_blank", rel: "noopener noreferrer" }, "Open Home Assistant ↗"));
+  if (home.ha_link) boxes.push(h("a", { class: "box ha-link", href: home.ha_link, target: "_blank", rel: "noopener noreferrer" }, smIco("external"), "Open Home Assistant"));
   return h("div", { class: "stack" }, h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Whole house"))), ...boxes);
 }
 
@@ -3602,6 +3693,11 @@ function renderSmartHome() {
     h("div", { class: "cols" },
       h("div", { class: "stack" },
         h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Rooms")), h("span", { class: "sm" }, "From Home Assistant")),
+        h("div", { class: "legend-states" },
+          h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
+          h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),
+          h("span", {}, h("b", { class: "st-heat" }, "Heating"), ": warming to set point"),
+          h("span", {}, h("b", { class: "st-cool" }, "Cooling"), ": cooling to set point")),
         h("div", { class: "rooms" }, smRooms())),
       smWhole()));
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
@@ -3736,6 +3832,22 @@ function initSections() {
 /* Services cards (#111): small icon buttons in the corner, named after the service. A hidden card keeps only its name and a show icon. */
 /* Icon paths, drawn with DOM calls (no raw HTML). */
 const ICON_PATHS = {
+  alert: ["M12 3l10 18H2z", "M12 10v5M12 18h.01"],
+  home: ["M3 11l9-7 9 7v9H3z", "M9 20v-6h6v6"],
+  shield: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", "M9 12l2 2 4-4"],
+  cloud: ["M7 18a5 5 0 0 1-.6-10 6 6 0 0 1 11.6 1.5A4 4 0 0 1 17 18z"],
+  bulb: ["M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"],
+  bulbOff: ["M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z", "M3 3l18 18"],
+  moon: ["M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"],
+  power: ["M12 3v8", "M6.3 6.3a8 8 0 1 0 11.4 0"],
+  flame: ["M12 22c4 0 6-3 6-6.5 0-3-2-4.5-3-7-1 2-2 2.5-3 2.5 0-3-1-6-3-8 0 3-2 4.5-2 8 0 1 .2 2 .7 2.8C6.5 12.5 6 13.5 6 15.5 6 19 8 22 12 22z"],
+  snow: ["M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7", "M9 4l3 2 3-2M9 20l3-2 3 2"],
+  speaker: ["M4 9h4l5-4v14l-5-4H4z", "M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"],
+  tv: ["M3 5h18v12H3z", "M8 21h8M12 17v4"],
+  play: ["M7 5v14l12-7z"],
+  pause: ["M8 5v14M16 5v14"],
+  sensor: ["M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z", "M12 3v3M12 18v3M3 12h3M18 12h3"],
+  external: ["M14 4h6v6", "M20 4l-9 9", "M18 14v6H4V6h6"],
   refresh: ["M21 12a9 9 0 1 1-2.6-6.4", "M21 4v5h-5"],
   hide: ["M3 3l18 18", "M10.6 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-2.4 3.4", "M6.4 6.5C3.8 8.3 2.5 12 2.5 12s3.5 7 9.5 7a9.5 9.5 0 0 0 4.1-.9", "M9.9 9.9a3 3 0 0 0 4.2 4.2"],
   show: ["M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
