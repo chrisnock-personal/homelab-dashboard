@@ -63,6 +63,7 @@ import arr
 import plex
 import media
 import service_history
+import internet_outages
 import causes
 import cleanup
 from container_cache import ContainerCache, change_inputs
@@ -105,6 +106,7 @@ EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
 SERVICE_HISTORY_FILE = BASE_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
+INTERNET_OUTAGES_FILE = BASE_DIR / "internet-outages.db"  # times of outages only, for the Services card (#167)
 CHANGES_FILE = BASE_DIR / "changes.json"
 CHANGES_INTERVAL = 120.0  # seconds between change checks
 SESSION_COOKIE = "homelab_session"
@@ -759,6 +761,7 @@ def create_app(
     activity_file: Path = ACTIVITY_FILE,
     alert_history_file: Path = ALERT_HISTORY_FILE,
     service_history_file: Path = SERVICE_HISTORY_FILE,
+    internet_outages_file: Path = INTERNET_OUTAGES_FILE,
     changes_file: Path = CHANGES_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
@@ -879,6 +882,8 @@ def create_app(
 
     alert_log = AlertHistory(alert_history_file)
     trend_log = service_history.ServiceHistory(service_history_file)
+    outage_log = internet_outages.OutageLog(internet_outages_file)
+    outage_monitor: dict = {}  # the monitor for the current addresses, rebuilt when they change
 
     async def send_alert(address: str, state: str) -> None:
         alerts = alerts_now()
@@ -934,6 +939,7 @@ def create_app(
     async def lifespan(_: FastAPI):
         tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
         tasks.append(asyncio.create_task(history_sampler()))
+        tasks.append(asyncio.create_task(internet_sampler()))
         yield
         for task in tasks:
             task.cancel()
@@ -1876,6 +1882,44 @@ def create_app(
             except Exception:
                 log.warning("service history sample failed; trying again")
             await asyncio.sleep(service_history.SAMPLE_SECONDS)
+
+    async def internet_sampler() -> None:
+        """Every minute, when addresses are set: one connection attempt each, and only changes are kept."""
+        while True:
+            try:
+                try:
+                    targets = internet_outages.parse_targets(card_env().get("INTERNET_CHECK_TARGETS", ""))
+                except ValueError:
+                    targets = []
+                    log.warning("internet check addresses are not valid; no checks until they are fixed")
+                if not targets:
+                    # Checks are off: an open outage can no longer be followed, so it is dropped (#167 review).
+                    await run_in_threadpool(outage_log.drop_open)
+                    outage_monitor.clear()
+                else:
+                    if outage_monitor and outage_monitor.get("targets") != targets:
+                        await run_in_threadpool(outage_log.drop_open)  # the addresses changed: that outage is not known to be the same
+                    if outage_monitor.get("targets") != targets:
+                        outage_monitor.update(targets=targets, monitor=internet_outages.Monitor(outage_log, targets))
+                    monitor = outage_monitor["monitor"]
+                    await run_in_threadpool(monitor.run, int(time.time()))
+                    await run_in_threadpool(outage_log.prune, time.time())
+            except Exception:
+                log.warning("internet check failed; trying again")
+            await asyncio.sleep(60)
+
+    @app.get("/api/internet-outages")
+    async def get_internet_outages():
+        """Read-only, needs sign-in (not in PUBLIC_API). Whether the line is up or down, and the outages of the last 30 days."""
+        now = time.time()
+        try:
+            targets = internet_outages.parse_targets(card_env().get("INTERNET_CHECK_TARGETS", ""))
+        except ValueError:
+            return {"configured": False, "error": "The internet check addresses in Settings are not valid.", **internet_outages.state_of(outage_log, now, None)}
+        monitor = outage_monitor.get("monitor")
+        last = monitor.last_check if monitor and outage_monitor.get("targets") == targets else None
+        data = await run_in_threadpool(internet_outages.state_of, outage_log, now, last)
+        return {"configured": bool(targets), "targets": targets, "error": None, **data}
 
     @app.get("/api/service-history")
     async def get_service_history():

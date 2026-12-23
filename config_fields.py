@@ -31,6 +31,12 @@ def check_plain_text(text: str) -> str:
     return text
 
 
+def check_internet_targets(text: str) -> str:
+    from internet_outages import parse_targets
+    parse_targets(text)  # raises ValueError with a plain message
+    return ", ".join(parse_targets(text))
+
+
 def check_url(text: str, schemes: tuple[str, ...]) -> str:
     if not text:
         return ""
@@ -278,6 +284,8 @@ FIELDS: tuple[Field, ...] = (
     Field("CERT_SILENT", "Certificates not to warn about", "Certificates", "text", check_names, "Certificate names, comma separated, as the page shows them"),
     Field("ALLOWED_HOSTS", "Names you open the dashboard by", "Access", "text", check_allowed_hosts, "Comma separated. IP addresses always work"),
     Field("HA_URL", "Home Assistant address", "Smart home", "text", check_http_url, "Empty hides the Smart home tab"),
+    Field("INTERNET_CHECK_TARGETS", "Internet check addresses", "Services", "text", check_internet_targets,
+          "Up to 5 host names or IPv4 addresses, comma separated. Empty turns checks off. While set, the server contacts these addresses every minute (a connection to port 443)."),
     Field("PLEX_URL", "Plex address", "Cards", "text", check_card_url, "Changing it needs the Plex token entered again"),
     Field("NZBGET_URL", "NZBGet address", "Cards", "text", check_card_url, "Changing it needs the NZBGet password entered again"),
     Field("NZBGET_USERNAME", "NZBGet user name", "Cards", "text", check_plain_text, "The password is set in the secret field"),
