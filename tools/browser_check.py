@@ -2119,6 +2119,57 @@ def smarthome_dial_checks(browser, url):
     ctx.close()
 
 
+def home_layout_checks(browser, url):
+    """#163: phone order and legend, one-line states, room cards keep their own height, no sideways scroll."""
+    home_url = url + "#home"
+    items = [
+        S._item("lay-up", "Upstairs light", "Hall", "light", "unavailable", ["on", "off"], on=False),
+        S._item("lay-down", "Downstairs light", "Hall", "light", "on", ["on", "off"], on=True),
+        S._item("lay-hall", "Hall lamp", "Hall", "light", "off", ["on", "off"], on=False),
+        S._item("lay-bed", "Bedside lamp", "Bedroom", "light", "off", ["on", "off"], on=False),
+    ]
+    payload = {**S.SMART_HOME, "rooms": [{"name": "Hall", "temperature": None, "humidity": None},
+                                         {"name": "Bedroom", "temperature": None, "humidity": None}],
+               "items": items}
+    reply = {"configured": True, "home": payload, "error": None}
+
+    ctx, page, errors = new_page(browser, 1100, 900, theme="light")
+    install_routes(page, overrides={"/api/smarthome": reply})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Bedroom"]')
+    check("layout desktop: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    info = page.evaluate("""() => {
+      const pill = [...document.querySelectorAll('[data-room="Hall"] .ln b')].find(b => b.textContent.includes('Not responding'));
+      const hall = document.querySelector('[data-room="Hall"]').getBoundingClientRect();
+      const bed = document.querySelector('[data-room="Bedroom"]').getBoundingClientRect();
+      return {pillHeight: pill ? pill.getBoundingClientRect().height : -1, hallH: hall.height, bedH: bed.height,
+              sameRow: Math.abs(hall.top - bed.top) < 4};
+    }""")
+    check("layout desktop: the Not responding label stays on one line", 0 < info["pillHeight"] < 26, str(info))
+    check("layout desktop: a short room card does not stretch to the tall one beside it",
+          info["sameRow"] and info["bedH"] < info["hallH"] - 20, str(info))
+    check("layout desktop: the legend is one tap away, not four lines",
+          page.evaluate("() => !document.querySelector('.legend-help').open && document.querySelector('.legend-help summary').textContent === 'What do these words mean?'"))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/smarthome": reply})
+    page.goto(home_url)
+    page.wait_for_selector('[data-room="Bedroom"]')
+    check("layout phone: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    order = page.evaluate("""() => ({
+      whole: document.querySelector('.cols > .stack:last-child').getBoundingClientRect().top,
+      rooms: document.querySelector('.rooms').getBoundingClientRect().top})""")
+    check("layout phone: whole-house cards (with Updates) come before the rooms", order["whole"] < order["rooms"], str(order))
+    legend = page.evaluate("""() => {
+      const s = document.querySelector('.legend-help summary');
+      return {open: document.querySelector('.legend-help').open, h: s.getBoundingClientRect().height};
+    }""")
+    check("layout phone: the legend is a single closed line", not legend["open"] and 0 < legend["h"] < 40, str(legend))
+    check("layout phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def memory_gap(page, name):
     """Gap in px between the Memory label and its value on one VM card, and whether they share a line."""
     return page.evaluate("""(name) => {
@@ -3280,6 +3331,7 @@ def main():
             "bookmarks": lambda: bookmarks_checks(browser, url),
             "compact": lambda: compact_checks(browser, url),
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
+            "home-layout": lambda: home_layout_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),

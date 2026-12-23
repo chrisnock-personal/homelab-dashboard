@@ -361,12 +361,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .glance .s.bad{color:var(--bad)}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
-.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.rooms{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;align-items:start}
 .rooms .box h3{display:flex;justify-content:space-between;gap:8px;font-size:15px;margin-bottom:4px}
 .rooms .box h3 span{color:var(--muted);font-weight:500;font-size:13px}
 .ln{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:13px}
 .ln > span:first-child{min-width:0;flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ln b{font-weight:600;text-align:right}
+.ln b{font-weight:600;text-align:right;white-space:nowrap}
 .ln b.no{color:var(--muted);font-weight:500}
 .ln b.bad{color:var(--bad);font-weight:600}
 .sw{flex:none;width:40px;height:22px;border-radius:99px;padding:0;position:relative;background:var(--surface2);border:1px solid var(--border)}
@@ -410,6 +410,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
+.legend-help{margin:0 0 10px;font-size:12px;color:var(--text2)}
+.legend-help summary{cursor:pointer;min-height:24px;display:flex;align-items:center}
+.legend-help .legend-states{margin:6px 0 0}
 .swrow{display:inline-flex;align-items:center;gap:6px}
 .swword{font-size:12px;color:var(--text2)}
 .st-bad{display:inline-flex;align-items:center;gap:4px;color:var(--bad);font-weight:600}
@@ -474,6 +477,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .glance{grid-template-columns:repeat(2,minmax(0,1fr))}
   .glance .box:last-child:nth-child(odd){grid-column:1/-1}
   .rooms{grid-template-columns:1fr;gap:8px}
+  .cols>.stack:last-child{order:-1}
   .grid{grid-template-columns:1fr}
   .sort-pick{display:flex;gap:8px;align-items:center;margin:0 0 10px}
   .sort-pick select,.ct-more{min-height:44px}
@@ -3866,11 +3870,12 @@ function renderSmartHome() {
     h("div", { class: "cols" },
       h("div", { class: "stack" },
         h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Rooms")), h("span", { class: "sm" }, "From Home Assistant")),
-        h("div", { class: "legend-states" },
-          h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
-          h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),
-          h("span", {}, h("b", { class: "st-heat" }, "Heating"), ": warming to set point"),
-          h("span", {}, h("b", { class: "st-cool" }, "Cooling"), ": cooling to set point")),
+        h("details", { class: "legend-help" }, h("summary", {}, "What do these words mean?"),
+          h("div", { class: "legend-states" },
+            h("span", {}, h("b", { class: "st-off" }, "Off"), ": not heating or cooling"),
+            h("span", {}, h("b", { class: "st-idle" }, "Idle"), ": at set point"),
+            h("span", {}, h("b", { class: "st-heat" }, "Heating"), ": warming to set point"),
+            h("span", {}, h("b", { class: "st-cool" }, "Cooling"), ": cooling to set point"))),
         h("div", { class: "rooms" }, smRooms())),
       smWhole()));
   if (keep) { const next = view.querySelector(`[data-sm-key="${CSS.escape(keep)}"]`); if (next) next.focus(); }
