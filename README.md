@@ -31,7 +31,18 @@ Each data source loads and fails on its own. If one fails, the others still show
 
 The Backups tab lists what you write in `backup_jobs.json` on the server (copy `backup_jobs.example.json`; the file is not committed). Each job has a `name`, a `kind` (`backup` or `automation`), and optionally `what`, `runs_on`, `schedule`, `destination`, `note` and `items` (grouped automations, each with `name`, `schedule` and `note`). Use host and share names: IP addresses are refused.
 
-Only a job with `"source": "proxmox-vm-backups"` has a result. It is read from Proxmox with the existing token (`Sys.Audit`): the result per VM, the schedule, retention, next run and last run. Every other job shows "Not checked", never OK. Missed runs are not detected yet, and no alerts are sent.
+A job with `"source": "proxmox-vm-backups"` is read from Proxmox with the existing token (`Sys.Audit`): the result per VM, the schedule, retention, next run and last run.
+
+Jobs without a `source` take their result from `job-status.json` next to `app.py` (not committed), written about hourly by whatever can see those jobs:
+
+```json
+{"generated": 1798000000, "jobs": {
+  "Proxy config backup": {"last_run": 1797990000, "ok": true, "words": "1 file copied", "max_age_hours": 26},
+  "Health checks and clean-up/Image clean-up": {"last_run": 1797400000, "ok": true, "words": "done", "max_age_hours": 170}
+}}
+```
+
+Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`. `ok: false` is Failed, a run older than `max_age_hours` is Missed, and a group shows its worst item. A job that is switched off or has not had its first run can be written as `{"ok": null, "state": "off", "words": "Turned off by owner"}` (or `"waiting"`): the words are shown in a neutral badge and it is not under Needs attention. A job that is not in the file, or a file that is missing, unreadable or more than 3 hours old, is "Not checked", never OK. Failed and missed jobs, and a file that has gone old or cannot be read, show under Needs attention. No alerts are sent.
 
 ## Bookmarks
 ![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)

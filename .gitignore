@@ -10,6 +10,7 @@ bookmarks.damaged.json
 .bookmarks*.json.*
 smarthome.json
 backup_jobs.json
+job-status.json
 people.json
 people.json.bak
 people.json.tmp

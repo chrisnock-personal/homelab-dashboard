@@ -1,10 +1,12 @@
 """The Backups tab: the list of backup jobs and automations from backup_jobs.json, with what is known about each.
 
-The list is written by hand. A job's result is only shown when the dashboard can really read it, which today
-means Proxmox's VM backups: their results, schedule, retention and next run. Every other job is "not checked", never OK. Nothing is changed anywhere.
+The list is written by hand. A job's result is only shown when the dashboard can really read it: Proxmox's VM backups
+(results, schedule, retention and next run) and, for jobs without a source, job-status.json, which another program
+writes about hourly. Without a good, fresh entry a job is "not checked", never OK. Nothing is changed anywhere.
 """
 import json
 import re
+import stat
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,6 +18,10 @@ PROXMOX = "proxmox-vm-backups"
 TEXT_FIELDS = ("what", "runs_on", "schedule", "destination", "note")
 IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 DAY = 86400
+STATUS_MAX_AGE = 3 * 3600  # an older status file says nothing about today
+CLOCK_SLACK = 300
+STATE_WORDS = {"failed": "Failed", "missed": "Missed", "not_checked": "Not checked", "waiting": "Waiting", "ok": "OK", "off": "Off"}  # worst first
+QUIET = ("off", "waiting")  # said by the file with "ok": null; neither good nor bad
 
 
 class JobsError(Exception):
@@ -136,3 +142,73 @@ def proxmox_status(rows: Optional[list[dict[str, Any]]]) -> dict[str, Any]:
     if old:
         return result("old", f"Old backup: {old} of {total} VMs", newest)
     return result("ok", f"OK: {total} of {total} VMs", newest)
+
+
+def _time(value: Any) -> bool:
+    return type(value) in (int, float) and 0 < value < 1e11  # also refuses NaN and infinity
+
+
+def load_status(path: Path, now: float) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """The entries of job-status.json, or what is wrong with it. Both None means there is no file.
+
+    The file comes from another program, so nothing in it is trusted to be there or to have the right type.
+    """
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):  # a pipe would hang the read
+            return None, "The job status file could not be read"
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_FILE_BYTES + 1)
+        data = json.loads(raw) if len(raw) <= MAX_FILE_BYTES else None
+    except FileNotFoundError:
+        return None, None
+    except (OSError, ValueError, RecursionError):
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), dict) or not _time(data.get("generated")):
+        return None, "The job status file could not be read"
+    age = now - data["generated"]
+    if age < -CLOCK_SLACK:
+        return None, "The job status file has a time in the future"
+    if age > STATUS_MAX_AGE:
+        return None, f"The job status file is old: last written {int(age // 3600)} hours ago"
+    return data["jobs"], None
+
+
+def _clean(words: Any) -> str:
+    return "".join(c for c in words[:MAX_TEXT] if c.isprintable()).strip() if isinstance(words, str) else ""
+
+
+def entry_status(entry: Any, now: float) -> dict[str, Any]:
+    """One job or item from the status file: state, its label, the file's short result, and seconds since the run."""
+    state, age, result = "not_checked", None, ""
+    if isinstance(entry, dict) and entry.get("ok", 0) is None and entry.get("state") in QUIET:
+        words = _clean(entry.get("words"))
+        return {"state": entry["state"], "words": words or STATE_WORDS[entry["state"]], "result": "", "age": None}
+    if isinstance(entry, dict):
+        last, limit, words = entry.get("last_run"), entry.get("max_age_hours"), entry.get("words")
+        if _time(last) and last <= now + CLOCK_SLACK:
+            age = max(0, round(now - last))
+        if entry.get("ok") is False:  # a failure counts even when the rest of the entry is wrong
+            state = "failed"
+        elif entry.get("ok") is True and age is not None and _time(limit):
+            state = "ok" if age <= limit * 3600 else "missed"
+        if state != "not_checked":
+            result = _clean(words)
+    return {"state": state, "words": STATE_WORDS[state], "result": result, "age": age}
+
+
+def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
+    """A job without a source, with what the status file says. A grouped job takes its worst item."""
+    entries = entries or {}
+    if not job["items"]:
+        return {**job, **entry_status(entries.get(job["name"]), now)}
+    items = [{**item, **entry_status(entries.get(f"{job['name']}/{item['name']}"), now)} for item in job["items"]]
+    state = min((item["state"] for item in items), key=list(STATE_WORDS).index)
+    worst = [item for item in items if item["state"] == state]
+    ages = [item["age"] for item in worst if item["age"] is not None]
+    words = f"{STATE_WORDS[state]}: {len(worst)} of {len(items)}"
+    if state in QUIET and len(worst) == 1:
+        words = worst[0]["words"]
+    elif state == "not_checked" and len(worst) == len(items):
+        words = STATE_WORDS[state]
+    # The oldest run of them, so "ran in the last 24 hours" is only said when all of them did.
+    return {**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}

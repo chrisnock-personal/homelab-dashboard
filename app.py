@@ -94,6 +94,7 @@ EVENTS_FILE = BASE_DIR / "events.json"
 SESSION_COOKIE = "homelab_session"
 SMARTHOME_FILE = BASE_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
+JOB_STATUS_FILE = BASE_DIR / "job-status.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -684,6 +685,7 @@ def create_app(
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
     jobs_file: Path = BACKUP_JOBS_FILE,
+    job_status_file: Path = JOB_STATUS_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -1578,21 +1580,23 @@ def create_app(
                 vm_rows = list_backups()["items"]
             except HTTPException:
                 pass  # shown as old data
-        unread = {"state": "not_checked", "words": "Not checked", "age": None}
+        now = time.time()
+        entries, status_problem = jobs.load_status(job_status_file, now)
         live = {}
         if any(job["source"] == jobs.PROXMOX for job in listed):
             live = {**jobs.proxmox_status(vm_rows), **proxmox_runs(vm_rows is not None)}
         out = []
         for job in listed:
             if job["source"] != jobs.PROXMOX:
-                out.append({**job, **unread})
+                out.append(jobs.with_status(job, entries, now))
                 continue
             # A schedule Proxmox refuses to give is said to be unread; the hand-written one is not passed off as it.
             schedule = live["schedule"]
             if schedule is None:
                 schedule = f"Not read (listed: {job['schedule']})" if job["schedule"] else "Not read"
             out.append({**job, **live, "schedule": schedule})
-        return {"configured": True, "error": None, "jobs": out}
+        return {"configured": True, "error": None, "jobs": out,
+                "status_read": entries is not None, "status_problem": status_problem}
 
     def proxmox_runs(tasks_allowed: bool) -> dict[str, Any]:
         """Schedule, retention, next and last run of the VM backups. Read-only; what is refused is left out."""
