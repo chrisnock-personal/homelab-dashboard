@@ -80,6 +80,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/pihole": {"hosts": []},  # the four cards, not set up
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/nzbget": {"configured": False, "row": None},
+        "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
         "/api/plex": {"configured": False, "row": None},
         "/api/jellyfin": {"configured": False, "row": None},
@@ -876,6 +877,55 @@ def container_refresh_loop_checks(browser, url):
     page.wait_for_timeout(6000)
     check("containers refresh loop: the page stops asking for containers once the refresh has ended", reads["n"] == settled and settled <= 3, f"reads at settle {settled}, after 6 s {reads['n']}")
     check("containers refresh loop: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def speedtracker_checks(browser, url):
+    """Issue #147: the Speedtest Tracker card on the Services tab. Sample data and example addresses only.
+    A missing figure shows as not measured, never 0; a failed run and an old result are said so; the Home Assistant
+    speed card waits while the tracker is set up."""
+    addr = "https://192.0.2.70"
+    now = time.time()
+    good = {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 912.4, "upload_mbps": 44.1,
+            "ping_ms": 9.8, "ran_at": "2026-12-23 06:00:00", "status": "completed", "old": False, "at": now}
+    def reply(row):
+        return {"configured": True, "url": addr, "row": row}
+    cases = [
+        ("configured", reply(good), "912.4 Mbps", None),
+        ("no result", reply({**good, "state": "none", "download_mbps": None, "upload_mbps": None, "ping_ms": None, "ran_at": None}), "No result yet", None),
+        ("not measured", reply({**good, "state": "not-measured", "download_mbps": None, "upload_mbps": None, "ping_ms": None}), "Download not measured", "0 Mbps"),
+        ("failed run", reply({**good, "state": "not-finished", "status": "failed", "download_mbps": None, "upload_mbps": None, "ping_ms": None}), "did not finish (failed)", "Mbps"),
+        ("error", reply({**good, "ok": False, "stale": False, "state": "error", "error": "could not reach the tracker", "download_mbps": None, "upload_mbps": None, "ping_ms": None, "ran_at": None, "status": None, "at": None}), "Could not be read: could not reach the tracker", "Mbps"),
+        ("old data", reply({**good, "ok": False, "stale": True, "error": "could not reach the tracker"}), "Old data", None),
+        ("old result", reply({**good, "old": True, "ran_at": "2026-12-10 06:00:00"}), "over two days old", None),
+    ]
+    for name, body, expect, absent in cases:
+        for label, width, height in (("", 1280, 900), (" phone", 390, 844)):
+            if label and name not in ("configured", "error"):
+                continue
+            ctx, page, errors = new_page(browser, width, height, theme="dark")
+            install_routes(page, overrides={"/api/speedtest-tracker": body, "/api/smarthome": SMART_REPLY})
+            page.goto(url + "#services")
+            page.wait_for_selector("#speedtracker:visible")
+            card = page.inner_text("#speedtracker-body")
+            check(f"speedtracker {name}{label}: the card shows what the tracker reported", expect in card, card[:120])
+            if absent:
+                check(f"speedtracker {name}{label}: nothing is shown as a figure it does not have", absent not in card, card[:120])
+            if name == "configured":
+                check("speedtracker: the Home Assistant speed card waits while the tracker is set up", not page.is_visible("#speed") and not page.is_visible("#jump-speed"))
+                check("speedtracker: the card links to the tracker", page.get_attribute("#speedtracker a", "href") == addr)
+                check("speedtracker: the card and its jump link show", page.is_visible("#jump-speedtracker") and not page.is_visible("#services-empty"))
+            check(f"speedtracker {name}{label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            check(f"speedtracker {name}{label}: no console errors", not errors, "; ".join(errors[:2]))
+            ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/speedtest-tracker": {"configured": False, "url": "", "row": None}, "/api/smarthome": SMART_REPLY})
+    page.goto(url + "#services")
+    page.wait_for_selector("#speed:visible")
+    check("speedtracker not set up: the card is hidden", not page.is_visible("#speedtracker") and not page.is_visible("#jump-speedtracker"))
+    check("speedtracker not set up: the Home Assistant speed card still shows", page.is_visible("#speed"))
+    check("speedtracker not set up: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -2733,6 +2783,7 @@ def main():
             "container-width": lambda: container_width_checks(browser, url),
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
+            "speedtracker": lambda: speedtracker_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),

@@ -268,6 +268,7 @@ FIELDS: tuple[Field, ...] = (
     Field("PLEX_URL", "Plex address", "Cards", "text", check_card_url, "Changing it needs the Plex token entered again"),
     Field("NZBGET_URL", "NZBGet address", "Cards", "text", check_card_url, "Changing it needs the NZBGet password entered again"),
     Field("NZBGET_USERNAME", "NZBGet user name", "Cards", "text", check_plain_text, "The password is set in the secret field"),
+    Field("SPEEDTEST_TRACKER_URL", "Speedtest Tracker address", "Cards", "text", check_card_url, "Changing it needs the Speedtest Tracker token entered again"),
     Field("SONARR_URL", "Sonarr address", "Cards", "text", check_card_url, "Changing it needs the Sonarr API key entered again"),
     Field("RADARR_URL", "Radarr address", "Cards", "text", check_card_url, "Changing it needs the Radarr API key entered again"),
     Field("JELLYFIN_URL", "Jellyfin address", "Cards", "text", check_card_url, "Changing it needs the Jellyfin API key entered again"),
