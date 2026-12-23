@@ -68,7 +68,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -1418,7 +1418,8 @@ def overview_checks(browser, url):
     page.wait_for_selector("#disks-body tbody tr")
     page.locator("#disks-body tbody tr").first.click()
     check("disk drawer opens", page.is_visible("#disk-drawer"))
-    check("disk drawer shows Serial and PHASE 2 note", "EX-0001" in page.inner_text("#disk-drawer") and "PHASE 2" in page.inner_text("#disk-drawer"))
+    check("disk drawer shows Serial and says SMART details are not read", "EX-0001" in page.inner_text("#disk-drawer") and "are not read" in page.inner_text("#disk-drawer"))
+    check("disk forecast: the system disk says when it will be full", "Full in about 90 days, from the last 14 days" in page.text_content("body"))
     page.screenshot(path=str(SHOTS / "disk-detail-dark.png"))
     page.keyboard.press("Escape")
     check("disk drawer closes with Escape", not page.is_visible("#disk-drawer"))

@@ -678,6 +678,7 @@ const SOURCES = {
   vms: { url: "/api/vms", draw: () => { renderKpis(); renderVms(); } },
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
+  forecast: { url: "/api/disks/forecast", wait: 120000, draw: () => { renderDisks(); renderStorage(); } },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
   pihole: { url: "/api/pihole", draw: () => { renderPihole(); renderServicesEmpty(); paintServiceStates(); } },
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
@@ -741,7 +742,7 @@ function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
   CARD_SOURCES.forEach(refresh); // nor these
-  return Promise.all([...MAIN_SOURCES, "certs", "thresholds"].map(refresh));
+  return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast"].map(refresh));
 }
 
 /* ---------- how old each section is ---------- */
@@ -1059,11 +1060,22 @@ function renderKpis() {
 
 /* Disks */
 let diskRows = [];
+/* "Full in about 40 days, from the last 14 days", or why there is no number. */
+function forecastText(f) {
+  if (!f || f.state === "not_checked") return "Not checked";
+  if (f.state === "short") return "Not enough history";
+  if (f.state === "not_growing") return `Not growing, from the last ${f.basis_days} days`;
+  const when = f.days > 365 ? "Full in more than a year" : f.days < 1 ? "Full within a day" : `Full in about ${f.days} day${f.days === 1 ? "" : "s"}`;
+  return `${when}, from the last ${f.basis_days} days`;
+}
+function forecastData() { return store.forecast && store.forecast.data || null; }
 function renderDisks() {
   const entry = store.disks;
   clear($("disks-notice"), errorNotice(entry, "Disk list"));
   const items = entry && entry.data ? entry.data.items : null;
-  $("disks-sub").textContent = items ? `${items.length} disk${items.length === 1 ? "" : "s"} reported by Proxmox` : "Read-only, from Proxmox";
+  const ahead = forecastData();
+  $("disks-sub").textContent = (items ? `${items.length} disk${items.length === 1 ? "" : "s"} reported by Proxmox` : "Read-only, from Proxmox")
+    + (ahead ? `. System disk: ${forecastText(ahead.system)}` : "");
   if (!items) { clear($("disks-body"), entry && entry.error ? null : h("div", { class: "empty" }, "Loading disks…")); return; }
   if (!items.length) { clear($("disks-body"), h("div", { class: "empty" }, "Proxmox reported no disks for this node.")); return; }
   diskRows = items;
@@ -1079,11 +1091,12 @@ function renderDisks() {
       h("td", { "data-label": "Size" }, d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
       h("td", { "data-label": "Used for" }, orNR(d.used)),
       h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, health || "not reported")),
-      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`));
+      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`),
+      h("td", { "data-label": "Temperature" }, h("span", { class: "sm" }, "Not reported")));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
     h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Wear"].map(t => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Wear", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
       h("tbody", {}, rows))));
   if (drawerDisk) {
     // Keep the open panel in step with the latest data; close it if the disk is gone.
@@ -1103,7 +1116,8 @@ function openDisk(i, silent) {
     kv("Device", orNR(d.device)), kv("Model", orNR(d.model)), kv("Serial", orNR(d.serial)),
     kv("Connection", orNR(d.type)), kv("Size", d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
     kv("Used for", orNR(d.used)), kv("Health", orNR(d.health)), kv("Wear", orNR(d.wear)),
-    h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "Temperature and SMART details"), h("span", { class: "tag" }, "PHASE 2")), "Not shown yet. Temperature, power-on hours and error counts come in a later release."));
+    kv("Temperature", "Not reported"),
+    h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")), "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given."));
   drawer.hidden = false;
   if (!silent) drawer.querySelector("button").focus();
 }
@@ -1127,7 +1141,8 @@ function renderStorage() {
       h("div", { class: "row" }, h("h3", { style: "font-size:16px" }, s.storage), h("span", { class: "badge" }, s.active ? (s.type || "active") : "inactive")),
       h("div", { class: "row sm", style: "margin-top:9px" }, h("span", {}, s.content ? `holds ${s.content}` : "content not reported"), h("span", {}, s.used_pct === null ? "not reported" : `${p}%`)),
       bar(p),
-      h("div", { class: "sm", style: "margin-top:6px" }, s.total_gb === null ? "size not reported" : `${orNR(s.used_gb)} / ${s.total_gb} GB`));
+      h("div", { class: "sm", style: "margin-top:6px" }, s.total_gb === null ? "size not reported" : `${orNR(s.used_gb)} / ${s.total_gb} GB`),
+      forecastData() && forecastData().pools[s.storage] ? h("div", { class: "sm" }, forecastText(forecastData().pools[s.storage])) : null);
   }));
 }
 
