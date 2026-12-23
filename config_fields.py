@@ -136,6 +136,21 @@ def check_morning_time(text: str) -> str:
     if morning.parse_time(value) is None:
         raise ValueError("Use the time as HH:MM, for example 07:30")
     return value
+def check_wake_macs(text: str) -> str:
+    """LINUX_WAKE_MACS: name=MAC, comma separated. Refuses the whole value if any entry has a bad form.
+    Whether a name is a Linux machine is checked by the card when it reads the value."""
+    import linux_machines
+    import wake
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, sep, mac_text = part.partition("=")
+        if not sep or not linux_machines.NAME_RE.match(name.strip()):
+            raise ValueError(f"'{part}' is not name=MAC (for example lab-box-02=00:00:5E:00:53:01)")
+        if wake.parse_mac(mac_text) is None:
+            raise ValueError(f"'{mac_text.strip()}' is not a MAC address (six pairs, for example 00:00:5E:00:53:01)")
+    return text.strip()
 
 
 def check_pihole_hosts(text: str) -> str:
@@ -321,6 +336,7 @@ FIELDS: tuple[Field, ...] = (
     Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
     Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
     Field("LINUX_MACHINES", "Linux machines", "Cards", "text", check_linux_machines, "name|user@address, comma separated. Each machine runs the lab-report command; see docs/linux-machines.md"),
+    Field("LINUX_WAKE_MACS", "Wake-on-LAN MAC addresses", "Cards", "text", check_wake_macs, "name=MAC, comma separated, for machines in Linux machines. Empty turns Wake off"),
     Field("PIHOLE_CA_FILE", "Pi-hole CA file", "Cards", "text", check_file, "Full path on the server, or empty"),
     Field("CLEANUP_OLD_DAYS", "Clean-up: days before an item is flagged", "Clean-up", "number", check_int_days),
     Field("CLEANUP_KEEP", "Clean-up: names to keep", "Clean-up", "text", check_names, "Comma separated, as the tables show them"),

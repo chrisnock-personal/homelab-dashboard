@@ -255,7 +255,7 @@ def test_linux_route_needs_sign_in(client_factory):
     sign_in_admin(c)  # the gate applies once an admin exists
     anon = TestClient(c.app, base_url=SITE)
     assert anon.get("/api/linux-machines").status_code == 401
-    assert c.get("/api/linux-machines").json() == {"machines": [], "problems": []}  # no machines: no SSH at all
+    assert c.get("/api/linux-machines").json() == {"machines": [], "problems": [], "wakeable": []}  # no machines: no SSH at all
 
 
 

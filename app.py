@@ -70,6 +70,7 @@ from container_cache import ContainerCache, change_inputs
 import config_fields
 import linux_machines
 import morning
+import wake
 import config_store
 import diskforecast
 import history
@@ -558,6 +559,16 @@ def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _is_ip_text(text: str) -> bool:
+    """True for an IP address, which must never appear in the morning message."""
+    import ipaddress
+    try:
+        ipaddress.ip_address(str(text).strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def normalize_storage(s: dict[str, Any]) -> Optional[dict[str, Any]]:
     total = s.get("total")
     used = s.get("used")
@@ -755,6 +766,7 @@ def create_app(
     settings: Optional[Settings] = None,
     *,
     ssh_runner: Optional[Callable[..., str]] = None,
+    wake_sender: Optional[wake.Sender] = None,
     pve_transport: Optional[httpx.BaseTransport] = None,
     bookmarks_file: Path = BOOKMARKS_FILE,
     people_file: Path = PEOPLE_FILE,
@@ -1708,14 +1720,18 @@ def create_app(
 
     async def morning_items() -> list[str]:
         """The server's own attention list (#166): certificates, storage over the warning level, and services that are down.
-        Names and numbers only. A source that cannot be read adds nothing; the others still count."""
+        Names and numbers only; no addresses. A source that cannot be read is named in the list as 'Could not check ...',
+        so it counts as attention and never reads as all clear."""
         items: list[str] = []
         try:
             for row in certs.rows(settings.cert_warn_days, settings.cert_bad_days):
                 if row["state"] in ("warn", "bad") and row["days_left"] is not None:
-                    items.append("Certificate has expired" if row["days_left"] < 0 else f"Certificate ends in {row['days_left']} days")
+                    name = next((n for n in row["names"] if not _is_ip_text(n)), None)
+                    label = f"Certificate for {name}" if name else "Certificate"
+                    items.append(f"{label} has expired" if row["days_left"] < 0 else f"{label} ends in {row['days_left']} days")
         except Exception:
             log.warning("morning summary: certificates could not be read")
+            items.append("Could not check certificates")
         try:
             data = await run_in_threadpool(pve_call, "GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
             for store in [n for n in (normalize_storage(s) for s in data if isinstance(s, dict)) if n]:
@@ -1723,14 +1739,24 @@ def create_app(
                     items.append(f'Disk "{store["storage"]}" at {round(store["used_pct"])}%')
         except Exception:
             log.warning("morning summary: storage could not be read")
+            items.append("Could not check storage")
         try:
             view = load_bookmarks(bookmarks_file)
+            unchecked = False
             for item in [link for group in view["groups"] for link in group["links"]] + view["services"]:
                 key = status_key(item)
-                if key and checker.status(key) == "down" and f"{item['name']} is not answering" not in items:
+                if not key:
+                    continue
+                state = checker.status(key)
+                if state == "down" and f"{item['name']} is not answering" not in items:
                     items.append(f"{item['name']} is not answering")
+                elif state == "unchecked":
+                    unchecked = True
+            if unchecked:
+                items.append("Could not check services yet (no check has finished since the start)")
         except Exception:
             log.warning("morning summary: services could not be read")
+            items.append("Could not check services")
         return items
 
     async def morning_job() -> None:
@@ -1844,9 +1870,33 @@ def create_app(
     async def get_linux_machines():
         """Read-only. Standalone Linux machines over SSH (forced lab-report command): status, figures, age. Not available is null."""
         reader, problems = linux_now()
+        wakeable = sorted(wake_macs_now(reader)[0])
         if not reader.machines:
-            return {"machines": [], "problems": problems}
-        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems}
+            return {"machines": [], "problems": problems, "wakeable": wakeable}
+        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems, "wakeable": wakeable}
+
+    def wake_macs_now(reader: linux_machines.LinuxMachineReader) -> tuple[dict[str, bytes], list[str]]:
+        names = {name for name, _ in reader.machines}
+        return wake.parse_wake_macs(card_env().get("LINUX_WAKE_MACS", ""), names)
+
+    @app.post("/api/linux-machines/{name}/wake")
+    def wake_linux_machine(name: str, request: Request) -> dict[str, Any]:
+        """Admin only (#168). Sends one magic packet to the machine's MAC. 'sent' is not 'awake': the packet is not
+        checked. Logged with who pressed it (#22)."""
+        require_admin(request)
+        reader, _ = linux_now()
+        macs, _ = wake_macs_now(reader)
+        if name not in macs:
+            raise HTTPException(status_code=400, detail="No MAC address is set for this machine. Add one under Settings, Services.")
+
+        def run() -> dict[str, Any]:
+            try:
+                wake.send_wake(macs[name], wake_sender)
+            except OSError as exc:
+                raise HTTPException(status_code=502, detail=f"The wake packet could not be sent: {exc.strerror or 'network error'}.")
+            return {"ok": True, "name": name, "result": "sent"}
+
+        return logged(request, f"Linux machine {name}", "wake", run)
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()
