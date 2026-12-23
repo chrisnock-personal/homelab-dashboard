@@ -3903,16 +3903,24 @@ async function loadAlertStrip() {
    A quiet check moves it on, so the "Nothing changed since" time stays true. */
 const VISIT_KEY = "homelab_last_visit_v1";
 const CHANGES_TOP = 5;
-const CHANGE_TARGETS = { "#vms": "VMs", "#containers": "containers", "#top": "services" };
+const CHANGE_TARGETS = { "#vms": "VMs", "#containers": "containers", "#services": "services" };
+const CHANGE_VIEWS = { "#vms": "#infrastructure", "#containers": "#infrastructure", "#services": "#services" };
 let changesAll = false;
 function lastVisit() { const v = Number(localStorage.getItem(VISIT_KEY)); return v > 0 ? v : null; }
 function setVisit(ms) { try { localStorage.setItem(VISIT_KEY, String(ms)); } catch (_) { /* private mode: the list simply starts again */ } }
 function clockTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+/* Goes to a change line's place: its tab, then its section opened quietly (not saved as the viewer's choice). */
 function jumpToSection(target) {
-  const el = target && document.querySelector(target);
+  const view = CHANGE_VIEWS[target];
+  if (!view) return;
+  if (location.hash !== view) history.pushState(null, "", view);
+  showView();
+  const el = document.querySelector(target);
   if (!el) return;
-  if (el.classList.contains("collapsed")) { const btn = el.querySelector(".collapse-btn"); if (btn) btn.click(); }
+  forcedOpen.add(el.id);
+  openQuietly(el);
   el.scrollIntoView({ block: "start" });
+  setTimeout(() => forcedOpen.delete(el.id), FOUND_MS);
 }
 function hideChanges() { const box = $("changes"); box.hidden = true; clear(box); }
 function gotIt() { setVisit(Date.now()); changesAll = false; hideChanges(); }

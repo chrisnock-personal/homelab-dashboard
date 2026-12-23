@@ -44,7 +44,7 @@ KINDS = {
     "service_up": ("Back online", "good"),
 }
 
-TARGETS = {"vm": "#vms", "container": "#containers", "backup": "#vms", "service": "#top"}
+TARGETS = {"vm": "#vms", "container": "#containers", "backup": "#vms", "service": "#services"}
 
 
 def _clip(value: Any) -> str:
@@ -59,12 +59,15 @@ def _when(t: float) -> str:
 
 def build_snapshot(prev: Optional[dict[str, Any]], vms: Iterable[dict[str, Any]], containers: Iterable[dict[str, Any]],
                    backups: Optional[Iterable[dict[str, Any]]], sources: dict[str, bool]) -> dict[str, Any]:
-    """The state now. vms: rows with host, vmid, name, status, uptime. containers: rows with host, name, status.
+    """The state now. vms: rows with host, vmid, name, status, uptime, type ("lxc" or qemu). containers: rows with host, name, status.
     backups: rows with vmid, state, failed (None when the backup list could not be read this time).
-    sources: {"pve:<host>": True/False, "podman:<host>": True/False}. A False source keeps its previous items."""
+    sources: {"pve:<host>": True/False, "lxc:<host>": True/False, "podman:<host>": True/False}. QEMU VMs and LXC
+    containers are separate sources, so an unreadable LXC list does not hide VM changes. A False source keeps its
+    previous items. `read` lists the sources that have been readable at least once; nothing is "new" for the others."""
     prev = prev or {}
     vm_now = {f"{v['host']}/{v['vmid']}": {"host": v["host"], "name": _clip(v.get("name")), "running": v.get("status") == "running",
-                                          "uptime": int(v.get("uptime") or 0), "src": f"pve:{v['host']}"} for v in vms}
+                                          "uptime": int(v.get("uptime") or 0),
+                                          "src": f"lxc:{v['host']}" if v.get("type") == "lxc" else f"pve:{v['host']}"} for v in vms}
     ct_now = {f"{c['host']}/{c['name']}": {"host": c["host"], "name": _clip(c["name"]), "running": c.get("status") == "running",
                                           "src": f"podman:{c['host']}"} for c in containers}
     if backups is None:
@@ -76,12 +79,21 @@ def build_snapshot(prev: Optional[dict[str, Any]], vms: Iterable[dict[str, Any]]
         for k, item in prev.get(key, {}).items():
             if not sources.get(item["src"], True) and k not in src_state:
                 src_state[k] = item
-    return {"vms": vm_now, "containers": ct_now, "backups": bk_now, "sources": dict(sources)}
+    read = set(_read_before(prev)) | {src for src, ok in sources.items() if ok}
+    return {"vms": vm_now, "containers": ct_now, "backups": bk_now, "sources": dict(sources), "read": sorted(read)}
+
+
+def _read_before(snapshot: dict[str, Any]) -> set[str]:
+    """Sources readable in an earlier snapshot. Snapshots from before `read` existed count the ones read then."""
+    if "read" in snapshot:
+        return set(snapshot["read"])
+    return {src for src, ok in (snapshot.get("sources") or {}).items() if ok}
 
 
 def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, Any]]:
     """The changes between two snapshots. Items of a source that is unreadable now write nothing."""
     out: list[dict[str, Any]] = []
+    read_before = _read_before(prev)
 
     def add(kind: str, target_kind: str, subject: str, detail: str = "") -> None:
         out.append({"time": t, "kind": kind, "target": TARGETS[target_kind], "subject": _clip(subject), "detail": _clip(detail)})
@@ -89,14 +101,20 @@ def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, 
     for src, ok in now["sources"].items():
         if src in prev["sources"] and prev["sources"][src] != ok:
             kind, label = src.split(":", 1)
-            add("source_up" if ok else "source_down", "vm" if kind == "pve" else "container", label, "")
+            if ok and src not in read_before:
+                continue  # first answer from a source never read: nothing was lost, so no "Answers again"
+            if kind == "podman":
+                subject, target_kind = label, "container"
+            else:
+                subject, target_kind = (f"{label} LXC containers" if kind == "lxc" else label), "vm"
+            add("source_up" if ok else "source_down", target_kind, subject, "")
 
     for key, item in now["vms"].items():
         if not now["sources"].get(item["src"], True):
             continue
         before = prev["vms"].get(key)
         if before is None:
-            if prev["vms"] or prev["containers"]:
+            if item["src"] in read_before:  # a source never read before has no "new" items yet
                 add("new", "vm", item["name"])
             continue
         if before["running"] and not item["running"]:
@@ -114,7 +132,7 @@ def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, 
             continue
         before = prev["containers"].get(key)
         if before is None:
-            if prev["containers"] or prev["vms"]:
+            if item["src"] in read_before:
                 add("new", "container", item["name"])
             continue
         if before["running"] and not item["running"]:
@@ -207,16 +225,17 @@ class ChangeWatcher:
         data = self._collect()
         t = self._clock()
         state = self.store.state()
-        prev, last = state["snapshot"], state["last_poll"]
+        last_snapshot, last = state["snapshot"], state["last_poll"]
+        prev = last_snapshot
+        events: list[dict[str, Any]] = []
         if prev is None:
-            events: list[dict[str, Any]] = []
+            pass  # first snapshot: record the starting state only
         elif last is not None and t - last > self._gap:
             events = [{"time": t, "kind": "gap", "target": None, "subject": "",
                        "detail": f"The dashboard was not checking from {_when(last)} to {_when(t)}. Changes in that time are not shown."}]
-            prev = None
-        else:
-            events = []
-        snapshot = build_snapshot(prev, data.get("vms", []), data.get("containers", []), data.get("backups"), data["sources"])
+            prev = None  # no item changes are guessed across the gap
+        # Items of an unreadable source are carried over from the last snapshot even across a gap.
+        snapshot = build_snapshot(last_snapshot, data.get("vms", []), data.get("containers", []), data.get("backups"), data["sources"])
         if prev is not None:
             events = diff(prev, snapshot, t)
         self.store.save(snapshot, t, events)

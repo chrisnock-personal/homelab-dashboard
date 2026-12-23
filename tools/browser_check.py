@@ -762,6 +762,29 @@ def changes_checks(browser, url):
     check("changes first visit: nothing is listed on the first visit", page.locator("#changes").is_hidden())
     check("changes first visit: the visit time is set", page.evaluate("Number(localStorage.getItem('homelab_last_visit_v1')) > 0"))
     ctx.close()
+    # Go to: a VM line opens its section quietly (not saved as the viewer's choice); a service line goes to Services.
+    store.save({"vms": {}, "containers": {}, "backups": {}, "sources": {}}, time.time(), [
+        {"time": time.time() - 5, "kind": "service_down", "target": "#services", "subject": "nas-share", "detail": ""}])
+    ctx, page, errors = signed_in_page(site, browser, 1100, 900, theme="dark")
+    page.goto(site.url + "#metrics")
+    page.evaluate("localStorage.setItem('homelab_last_visit_v1', String(Date.now() - 3600000))")
+    page.reload()
+    page.wait_for_selector("#changes", state="visible")
+    page.locator("#changes li", has_text="vm_example_a").get_by_role("button", name="Go to VMs").click()
+    page.wait_for_selector("#vms", state="visible")
+    check("changes go to: a VM line opens Infrastructure with its VMs section showing", page.url.endswith("#infrastructure") and "collapsed" not in (page.locator("#vms").get_attribute("class") or ""))
+    check("changes go to: opening it does not save the viewer's choice", "vms" not in (page.evaluate("localStorage.getItem('homelab_sections_chosen_v1') || ''")))
+    page.goto(site.url + "#metrics")
+    page.evaluate("localStorage.setItem('homelab_last_visit_v1', String(Date.now() - 3600000))")
+    page.reload()
+    page.wait_for_selector("#changes", state="visible")
+    # Service lines inside ten minutes become one line ("2 services: offline"), which still has the Services jump.
+    check("changes go to: the service line is listed", page.locator("#changes li", has_text="services: offline").count() == 1, page.locator("#changes").inner_text()[:300])
+    page.locator("#changes li", has_text="services: offline").get_by_role("button", name="Go to services").click()
+    page.wait_for_selector("#tab-services[aria-current='page']")
+    check("changes go to: a service line opens the Services tab", page.url.endswith("#services") and page.locator("#tab-services").get_attribute("aria-current") == "page")
+    check("changes go to: no console errors from the jumps", not [e for e in errors if "503 (Service Unavailable)" not in e])
+    ctx.close()
     site.stop()
 
 

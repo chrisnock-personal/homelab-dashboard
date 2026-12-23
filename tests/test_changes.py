@@ -239,3 +239,60 @@ def test_a_failed_poll_writes_nothing(tmp_path):
     with pytest.raises(RuntimeError):
         watcher.poll_once()
     assert store.state()["last_poll"] is None
+
+
+# ---- review of #131: LXC and QEMU readable separately, gaps, sources never read ---------------
+
+def lxc(vmid, name, status="running", uptime=3600, host="pve-a"):
+    return {**vm(vmid, name, status=status, uptime=uptime, host=host), "type": "lxc"}
+
+
+LXC_DOWN = {"pve:pve-a": True, "lxc:pve-a": False, "podman:pod-a": True}
+ALL_UP = {"pve:pve-a": True, "lxc:pve-a": True, "podman:pod-a": True}
+
+
+def test_an_lxc_only_error_does_not_hide_a_qemu_stop():
+    prev = snap(vms=[vm(101, "web"), lxc(201, "box")], sources=ALL_UP)
+    # The token can list QEMU VMs but not LXC containers on pve-a.
+    now = snap(prev, vms=[vm(101, "web", status="stopped", uptime=0)], sources=LXC_DOWN)
+    events = kinds(diff(prev, now, 1))
+    assert ("stopped", "web") in events
+    assert ("source_down", "pve-a LXC containers") in events
+    assert not any(kind in ("stopped", "removed") and subject == "box" for kind, subject in events)
+
+
+def test_an_lxc_source_is_recorded_separately_from_qemu():
+    rows = snap(vms=[{**lxc(201, "box"), "host": "pve-a"}], sources=LXC_DOWN)
+    assert rows["vms"]["pve-a/201"]["src"] == "lxc:pve-a"
+    assert snap(vms=[vm(101, "web")], sources=ALL_UP)["vms"]["pve-a/101"]["src"] == "pve:pve-a"
+
+
+def test_gap_keeps_items_of_an_unreadable_source_so_they_are_not_new_later(tmp_path):
+    clock = Clock()
+    store = ChangeStore(tmp_path / "changes.json", clock)
+    ChangeWatcher(store, lambda: {"vms": [lxc(201, "box")], "containers": [], "backups": [], "sources": ALL_UP}, clock).poll_once()
+    clock.t += 3600  # a gap, and the LXC list cannot be read at the first poll after it
+    gap = ChangeWatcher(store, lambda: {"vms": [], "containers": [], "backups": [], "sources": LXC_DOWN}, clock).poll_once()
+    assert [e["kind"] for e in gap] == ["gap"]
+    assert "pve-a/201" in store.state()["snapshot"]["vms"]
+    clock.t += 120  # the LXC list answers again: the container is not "new", only the source is back
+    again = ChangeWatcher(store, lambda: {"vms": [lxc(201, "box")], "containers": [], "backups": [], "sources": ALL_UP}, clock).poll_once()
+    assert kinds(again) == [("source_up", "pve-a LXC containers")]
+
+
+def test_a_source_never_read_gives_no_new_items_and_no_answers_again():
+    prev = snap(vms=[vm(101, "web")], sources=LXC_DOWN)
+    now = snap(prev, vms=[vm(101, "web"), lxc(201, "box")], sources=ALL_UP)
+    assert diff(prev, now, 1) == []
+    assert "lxc:pve-a" in now["read"]
+
+
+def test_a_readable_lxc_source_still_reports_new_containers():
+    prev = snap(vms=[lxc(201, "box")], sources=ALL_UP)
+    now = snap(prev, vms=[lxc(201, "box"), lxc(202, "shed")], sources=ALL_UP)
+    assert kinds(diff(prev, now, 1)) == [("new", "shed")]
+
+
+def test_service_lines_point_at_the_services_tab():
+    lines = from_alerts([{"time": 100, "event": "down", "service": "nas"}])
+    assert lines[0]["target"] == "#services"

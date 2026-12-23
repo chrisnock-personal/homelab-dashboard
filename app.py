@@ -878,10 +878,16 @@ def create_app(
         pve_names = [DEFAULT_PVE_HOST] + [h.name for h in settings.extra_pve_hosts]
         try:
             vm_rows = list_vms()  # also records which Proxmox hosts could not be read
-            unreadable = {e["host"] for e in last_host_errors} | {e["host"] for e in last_lxc_errors}
+            qemu_bad = {e["host"] for e in last_host_errors}
+            lxc_bad = qemu_bad | {e["host"] for e in last_lxc_errors}  # a failed host list also hides its LXC list
         except HTTPException:  # Proxmox is not set up or cannot be reached: every Proxmox source is unreadable
-            vm_rows, unreadable = [], set(pve_names)
-        sources = {f"pve:{name}": name not in unreadable for name in pve_names}
+            vm_rows, qemu_bad, lxc_bad = [], set(pve_names), set(pve_names)
+        # QEMU VMs and LXC containers are separate sources: a token that cannot list LXC containers
+        # must not hide VM stops on the same host.
+        sources = {}
+        for name in pve_names:
+            sources[f"pve:{name}"] = name not in qemu_bad
+            sources[f"lxc:{name}"] = name not in lxc_bad
         containers = []
         for host in list_containers()["hosts"]:
             sources[f"podman:{host['host']}"] = bool(host.get("ok"))
