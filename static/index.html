@@ -71,20 +71,25 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .notice{padding:9px 13px;border-radius:10px;font-size:13px;background:var(--surface2);color:var(--text2);border:1px solid var(--border)}
 .notice.err{background:var(--badbg);color:var(--text);border-color:transparent}
 .notice.warn{background:var(--warnbg);color:var(--text);border-color:transparent}
-.cfg-row{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--border)}
-.cfg-row input,.cfg-row select{max-width:420px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
-.cfg-label{display:grid;gap:2px}
+.cfg-row{display:grid;grid-template-columns:170px minmax(0,1fr) 120px;gap:4px 12px;align-items:center;padding:7px 0;border-top:1px solid var(--border)}
+.cfg-row>b{overflow-wrap:anywhere}
+.cfg-field{display:grid;gap:4px;min-width:0;grid-column:2;grid-row:1}
+.cfg-state{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;grid-column:3;grid-row:1}
+.cfg-state button{padding:2px 8px;font-size:12px}
+.card-acts{border-top:1px solid var(--border);padding-top:8px}
+.set-note{display:block;margin-bottom:12px}
+.cfg-row input,.cfg-row select{width:100%;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
 .set-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:18px;align-items:start}
 .set-nav{display:flex;flex-direction:column;gap:4px;position:sticky;top:120px}
 .set-nav .group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 2px}
 .set-nav button{min-height:44px;text-align:left;padding:8px 12px;border-radius:8px;border:2px solid transparent;background:none;color:var(--text);font:inherit;cursor:pointer}
 .set-nav button[aria-current=page]{border-color:var(--accent);background:var(--surface2)}
-.set-layout .block.service{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px 16px;margin-bottom:14px}
+.set-layout .block.service{gap:4px;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px 16px;margin-bottom:14px}
 .svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
 .svc-state.bad{color:var(--bad);border-color:var(--bad)}
-@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row .acts{flex-direction:column;align-items:stretch}.set-layout .cfg-row .acts button{min-height:44px}}
+@media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;overflow-x:auto;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row{grid-template-columns:minmax(0,1fr) auto}.set-layout .cfg-row>b{grid-column:1;grid-row:1}.set-layout .cfg-state{grid-column:2}.set-layout .cfg-field{grid-column:1/-1;grid-row:auto}.set-layout .cfg-state button{min-height:44px}.set-layout .card-acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-layout .card-acts button{min-height:44px}.set-layout .card-acts:has(button:nth-child(3):last-child) .primary{grid-column:1/-1}.set-layout .card-acts button:only-child,.set-layout .card-acts:not(:has(button:nth-child(3):last-child)) button:last-child:nth-child(odd){grid-column:1/-1}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 .pihole-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
@@ -1785,10 +1790,14 @@ async function secretRemove(item) {
   renderSettings();
 }
 const secretOpen = new Set();
-function secretRow(item, usable) {
+/* The row of one token, and its buttons for the action row of the card. */
+function secretRow(item, usable, alone) {
   const when = item.updated_at ? `, changed by ${item.updated_by} on ${item.updated_at.replace("T", " ").slice(0, 16)}` : "";
   const extra = item.also_in_env ? ". Also still in .env: remove that line there" : "";
-  const status = item.set ? `Set (${item.source}${when})${extra}` : "Not set";
+  const who = item.updated_at ? `changed by ${item.updated_by} on ${item.updated_at.replace("T", " ").slice(0, 16)}` : "never shown";
+  const status = item.set ? `Stored secret, ${who}${item.also_in_env ? ". Also still in .env: remove that line there" : ""}` : "";
+  // With one token on the card a short name is enough; several are told apart by their full names.
+  const noun = !alone ? item.label : /key$/i.test(item.label) ? "API key" : /password$/i.test(item.label) ? "password" : /secret$/i.test(item.label) ? "token secret" : "token";
   const open = usable && (secretOpen.has(item.key) || !!secretDrafts[item.key]);
   const input = h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", "aria-label": `New ${item.label}`,
     oninput: (e) => { secretDrafts[item.key] = e.target.value; } });
@@ -1796,34 +1805,53 @@ function secretRow(item, usable) {
   const testable = item.key === "HA_TOKEN" || item.key === "PVE_TOKEN_SECRET" || item.key.startsWith("PVE_TOKEN_SECRET:");
   const toggle = (on) => { if (on) secretOpen.add(item.key); else { secretOpen.delete(item.key); delete secretDrafts[item.key]; } renderSettings(); focusOn(on ? `secret-input:${item.key}` : `secret-open:${item.key}`); };
   input.dataset.key = `secret-input:${item.key}`;
-  return h("div", { class: "cfg-row secret-row" },
-    h("div", { class: "cfg-label" }, h("b", {}, item.label), h("span", { class: "sm" }, item.help)),
-    h("span", { class: "sm secret-status" }, status),
-    open ? input : null,
-    h("div", { class: "acts" }, open
-      ? [testable ? button("Test", `Test ${item.label}`, () => secretTest(item, input), null, `secret-test:${item.key}`) : null,
-         button("Save", `Save ${item.label}`, () => secretSave(item, input), "primary", `secret-save:${item.key}`),
-         button("Cancel", `Cancel ${item.label}`, () => toggle(false))]
-      : [h("button", { type: "button", "aria-label": `${item.set ? "Replace" : "Set"} ${item.label}`, "data-key": `secret-open:${item.key}`, disabled: !usable, onclick: () => toggle(true) }, item.set ? "Replace" : "Set"),
-         usable && item.source === "set here" ? button("Clear", `Clear saved ${item.label}`, () => openConfirm(`Clear ${item.label}?`, "The saved value is removed. A value in .env applies again, if there is one.", "Clear", "btn-stop", () => secretRemove(item)), "btn-stop", `secret-remove:${item.key}`) : null]));
+  const row = h("div", { class: "cfg-row secret-row" },
+    h("b", {}, item.label),
+    h("div", { class: "cfg-field" },
+      status ? h("span", { class: "sm secret-status" }, status) : null,
+      open ? input : null,
+      open && item.help ? h("span", { class: "sm" }, item.help) : null),
+    h("div", { class: "cfg-state" }, h("span", { class: item.set ? "svc-state good" : "svc-state" }, item.set ? "Set" : "Not set")));
+  const acts = open
+    ? [testable ? button(`Test ${noun}`, `Test ${item.label}`, () => secretTest(item, input), null, `secret-test:${item.key}`) : null,
+       button(`Save ${noun}`, `Save ${item.label}`, () => secretSave(item, input), "primary", `secret-save:${item.key}`),
+       button("Cancel", `Cancel ${item.label}`, () => toggle(false))]
+    : [h("button", { type: "button", "aria-label": `${item.set ? "Replace" : "Set"} ${item.label}`, "data-key": `secret-open:${item.key}`, disabled: !usable, onclick: () => toggle(true) }, `${item.set ? "Replace" : "Set"} ${noun}`),
+       usable && item.source === "set here" ? button(`Clear ${noun}`, `Clear saved ${item.label}`, () => openConfirm(`Clear ${item.label}?`, "The saved value is removed. A value in .env applies again, if there is one.", "Clear", "btn-stop", () => secretRemove(item)), "btn-stop", `secret-remove:${item.key}`) : null];
+  return { row, acts: acts.filter(Boolean) };
 }
 function configReplace(item) {
   configSettings.items = configSettings.items.map(i => (i.key === item.key ? item : i));
 }
-async function configSave(item, input, secretInput) {
+/* What was typed and not saved yet, so that it survives the page being drawn again. */
+const configDrafts = {}, addressSecretDrafts = {};
+function forgetDraft(key) { delete configDrafts[key]; delete addressSecretDrafts[key]; }
+/* One Save for a card: every field that was changed, one after the other. */
+async function configSave(items) {
+  const changed = items.filter(i => Object.hasOwn(configDrafts, i.key)), saved = [];
+  let restart = false;
   try {
-    const body = { value: input.value };
-    if (secretInput && secretInput.value) body.secret = secretInput.value;
-    const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, sendJson("PUT", body));
-    configReplace(reply.item);
-    configNote = { ok: true, text: reply.restart ? `${item.label}: saved. Restart the dashboard for it to take effect.` : `${item.label}: saved.` };
-  } catch (err) { configNote = { ok: false, text: err.message }; }
+    for (const item of changed) {
+      const body = { value: configDrafts[item.key] };
+      if (addressSecretDrafts[item.key]) body.secret = addressSecretDrafts[item.key];
+      const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, sendJson("PUT", body));
+      configReplace(reply.item);
+      forgetDraft(item.key);
+      saved.push(item.label);
+      restart = restart || reply.restart;
+    }
+    configNote = { ok: true, text: !saved.length ? "Nothing to save: no field was changed."
+      : `${saved.join(", ")}: saved.${restart ? " Restart the dashboard for it to take effect." : ""}` };
+  } catch (err) {
+    configNote = { ok: false, text: `${saved.length ? `${saved.join(", ")}: saved. ` : ""}${changed[saved.length].label}: ${err.message}` };
+  }
   renderSettings();
 }
 async function configReset(item) {
   try {
     const reply = await getJson(`/api/config/settings/${encodeURIComponent(item.key)}`, { method: "DELETE" });
     configReplace(reply.item);
+    forgetDraft(item.key);
     configNote = { ok: true, text: `${item.label}: back to the .env value.` };
   } catch (err) { configNote = { ok: false, text: err.message }; }
   renderSettings();
@@ -1833,25 +1861,41 @@ function configRow(item, storeOk) {
     ? h("select", { "aria-label": item.label, disabled: !storeOk },
         h("option", { value: "true" }, "true"), h("option", { value: "false" }, "false"))
     : h("input", { type: item.kind === "number" ? "number" : "text", step: "any", "aria-label": item.label, disabled: !storeOk });
-  input.value = item.value;
+  input.value = Object.hasOwn(configDrafts, item.key) ? configDrafts[item.key] : item.value;
+  input.dataset.key = `cfg-input:${item.key}`;
   // A card address comes with its token field: a new address needs the token entered again.
   const secretNote = item.secret_label ? h("div", { class: "notice", hidden: true }, `Changing the address needs the ${item.secret_label} entered again, if one is set.`) : null;
   const secretInput = item.secret_label
     ? h("input", { type: "password", autocomplete: "new-password", spellcheck: "false", disabled: !storeOk,
-        hidden: true, placeholder: item.secret_label,
-        "aria-label": `${item.secret_label} for the new address` })
+        hidden: true, placeholder: item.secret_label, "aria-label": `${item.secret_label} for the new address`,
+        oninput: (e) => { addressSecretDrafts[item.key] = e.target.value; } })
     : null;
-  if (secretInput) input.addEventListener("input", () => { secretInput.hidden = secretNote.hidden = input.value.trim() === item.value; });
+  const showSecret = () => { if (secretInput) secretInput.hidden = secretNote.hidden = input.value.trim() === item.value; };
+  if (secretInput) secretInput.value = addressSecretDrafts[item.key] || "";
+  showSecret();
+  input.addEventListener(item.kind === "bool" ? "change" : "input", () => {
+    if (input.value === item.value) forgetDraft(item.key); else configDrafts[item.key] = input.value;
+    showSecret();
+  });
+  // Help is for filling in an empty field; the address warning above already says when the token is needed.
+  const help = !item.value && item.help && !item.secret_label ? item.help : "";
+  const extra = [help, item.restart ? "Restart needed after a change" : ""].filter(Boolean).join(". ");
+  const from = item.source === "changed here" ? "Saved" : item.source === "not set" ? "" : "From .env";
   return h("div", { class: "cfg-row" },
-    h("div", { class: "cfg-label" }, h("b", {}, item.label), item.help ? h("span", { class: "sm" }, item.help) : null),
-    input,
-    secretNote,
-    secretInput,
-    h("span", { class: "sm" }, `Source: ${item.source}${item.restart ? " · restart needed after a change" : ""}`),
-    h("div", { class: "acts" },
-      button("Save", `Save ${item.label}`, () => configSave(item, input, secretInput), "primary", `cfg-save:${item.key}`),
-      button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`)));
+    h("b", {}, item.label),
+    h("div", { class: "cfg-field" }, input, secretNote, secretInput, extra ? h("span", { class: "sm" }, extra) : null),
+    h("div", { class: "cfg-state" }, from ? h("span", { class: "svc-state" }, from) : null,
+      item.source === "changed here" ? button("Reset to .env", `Reset ${item.label} to the .env value`, () => configReset(item), null, `cfg-reset:${item.key}`) : null));
 }
+/* The rows of one card, followed by its one row of buttons. */
+function configCard(items, secrets, storeOk, usable, saveText, key) {
+  const tokens = secrets.map(i => secretRow(i, usable, secrets.length === 1));
+  return [...items.map(i => configRow(i, storeOk)), ...tokens.map(t => t.row),
+    h("div", { class: "acts card-acts" },
+      items.length ? button(saveText, `${saveText} (${key})`, () => configSave(items), "primary", `cfg-save:${key}`) : null,
+      tokens.flatMap(t => t.acts))];
+}
+
 /* One group on screen at a time. A setting that is not listed here shows under Clean-up and backups. */
 const SETTINGS_PAGES = [
   ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"]]],
@@ -1905,7 +1949,7 @@ function storeNotices(withSecrets) {
   if (!configSecrets) return [h("div", { class: "notice err" }, "Tokens could not be loaded.")];
   if (!secretsAllowed()) out.push(h("div", { class: "notice err", role: "alert" }, "Tokens can only be changed over HTTPS or from a LAN address. Open the dashboard that way to change them."));
   if (!configSecrets.store_ok) out.push(h("div", { class: "notice err", role: "alert" }, configSecrets.error));
-  out.push(h("span", { class: "sm" }, configSecrets.encrypted
+  out.push(h("span", { class: "sm set-note" }, configSecrets.encrypted
     ? "Secrets are never shown again after saving. Saved ones are encrypted: keep a copy of the key file."
     : "Secrets are never shown again after saving. Saved ones are not encrypted: no secrets key is set (see the README)."));
   return out;
@@ -1918,21 +1962,22 @@ function configPages() {
   const byKey = Object.fromEntries(configSettings.items.map(i => [i.key, i]));
   const secrets = configSecrets ? configSecrets.items : [];
   const placed = new Set();
-  const rows = (keys) => keys.filter(k => byKey[k]).map(k => { placed.add(k); return configRow(byKey[k], storeOk); });
-  const tokens = (match) => secrets.filter(i => match(i.key)).map(i => secretRow(i, usable));
-  const block = (title, ...body) => h("section", { class: "block" }, settingsHead(title, []), ...body);
+  const rows = (keys) => keys.filter(k => byKey[k]).map(k => { placed.add(k); return byKey[k]; });
+  const tokens = (match) => secrets.filter(i => match(i.key));
+  const block = (title, items, secretItems = []) => h("section", { class: "block" }, settingsHead(title, []),
+    ...configCard(items, secretItems, storeOk, usable, "Save", title));
   const pages = {};
   pages.services = [...storeNotices(true), ...SERVICES.map(svc => h("section", { class: "block service", "data-card": svc.id },
     h("div", { class: "svc-head" }, h("h2", {}, svc.name), h("span", { class: "svc-state", "data-service": svc.id })),
     h("span", { class: "sm" }, `Drives: ${svc.drives}`),
-    ...rows(svc.keys),
-    ...tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret)))];
-  pages.proxmox = [...storeNotices(true), block("Proxmox hosts", ...rows(PAGE_KEYS.proxmox),
-    ...tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
-  pages.thresholds = [block("Thresholds", ...rows(PAGE_KEYS.thresholds))];
-  pages.access = [block("Access and names", ...rows(PAGE_KEYS.access))];
+    ...configCard(rows(svc.keys), tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret), storeOk, usable,
+      svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name)))];
+  pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
+    tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
+  pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
+  pages.access = [block("Access and names", rows(PAGE_KEYS.access))];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
-  pages.advanced = [block("Clean-up and backups", ...rows(rest))];
+  pages.advanced = [block("Clean-up and backups", rows(rest))];
   return pages;
 }
 const bookmarkSettings = (text) => h("a", { href: "#settings", onclick: () => { settingsPage = "bookmarks"; if (settings) renderSettings(); } }, text);
