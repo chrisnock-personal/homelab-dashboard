@@ -164,6 +164,13 @@ table.tbl{width:100%;border-collapse:collapse}
 .tbl tr.clickable{cursor:pointer}
 .tbl tr.clickable:hover td{background:var(--surface2)}
 .tbl tr.old td{opacity:.75}
+.tbl .sort-btn{font:inherit;font-weight:600;color:var(--muted);background:none;border:0;padding:4px 0;cursor:pointer;white-space:nowrap}
+.tbl .sort-btn:hover,.tbl .sort-btn:focus-visible{color:var(--text)}
+.tbl tr.group-row td{background:var(--surface2);font-weight:600}
+.sort-pick{display:none}
+.ct-more{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+button.ct-more{display:inline-block;margin:6px 0}
+.sort-pick select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
 .cell-sub{font-size:12px;color:var(--muted)}
 .actions-cell{white-space:nowrap}
 .actions-cell button{padding:4px 9px;font-size:12px;margin-left:4px}
@@ -371,6 +378,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .glance .box:last-child:nth-child(odd){grid-column:1/-1}
   .rooms{grid-template-columns:1fr;gap:8px}
   .grid{grid-template-columns:1fr}
+  .sort-pick{display:flex;gap:8px;align-items:center;margin:0 0 10px}
+  .sort-pick select,.ct-more{min-height:44px}
+  table.tbl tr.group-row td{display:block}
   table.tbl thead{display:none}
   table.tbl,table.tbl tbody,table.tbl tr,table.tbl td{display:block;width:100%}
   table.tbl tr{padding:12px 14px;border-top:1px solid var(--border)}
@@ -1012,6 +1022,77 @@ function certNotes(c) {
   if (!c.name_ok) notes.push("The name or address you open is not in the certificate, so your browser will warn you.");
   return notes;
 }
+/* ---------- sorting (#125): a column header or the "Sort by" picker on phones; the choice is kept in this browser ---------- */
+/* No default column when `none` is true: the list keeps the order it arrives in until a header is clicked. */
+function sortState(id, cols, none = false) {
+  const first = cols.find(c => c.value);
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(`homelab_sort_${id}`) || "null"); } catch (_) { st = null; }
+  if (!st || !cols.some(c => c.key === st.key && c.value)) st = none ? { key: null, dir: "asc" } : { key: first.key, dir: first.first || "asc" };
+  return st;
+}
+function setSort(id, st) { localStorage.setItem(`homelab_sort_${id}`, JSON.stringify(st)); }
+function sortedBy(items, cols, st) {
+  const col = cols.find(c => c.key === st.key && c.value);
+  const dir = st.dir === "desc" ? -1 : 1;
+  const name = (x) => String(x.name || (x.names && x.names[0]) || "");
+  if (!col) return [...items];
+  return [...items].sort((a, b) => {
+    const va = col.value(a), vb = col.value(b);
+    if (va == null || vb == null) return ((va == null) - (vb == null)) || name(a).localeCompare(name(b)); // no reading: last in both directions
+    const r = (typeof va === "number" ? va - vb : String(va).localeCompare(String(vb))) * dir;
+    return r || name(a).localeCompare(name(b));
+  });
+}
+function sortHeaders(id, cols, st, redraw) {
+  return cols.map(c => {
+    if (!c.value) return h("th", { scope: "col" }, c.label);
+    const on = st.key === c.key;
+    const up = on && st.dir === "asc";
+    return h("th", { scope: "col", "aria-sort": on ? (up ? "ascending" : "descending") : "none" },
+      h("button", { type: "button", class: "sort-btn", onclick: () => {
+        setSort(id, on ? { key: c.key, dir: up ? "desc" : "asc" } : { key: c.key, dir: c.first || "asc" });
+        redraw();
+      } }, c.label, on ? (up ? " ▲" : " ▼") : ""));
+  });
+}
+function sortPicker(id, cols, st, redraw) {
+  const sel = h("select", { "aria-label": "Sort by", onchange: (e) => {
+    const [key, dir] = e.target.value.split(":");
+    setSort(id, key ? { key, dir } : { key: null, dir: "asc" });
+    redraw();
+  } }, st.key ? [] : h("option", { value: ":" }, "As delivered"), cols.filter(c => c.value).flatMap(c => ["asc", "desc"].map(d =>
+    h("option", { value: `${c.key}:${d}` }, `${c.label}, ${c.words[d === "asc" ? 0 : 1]}`))));
+  sel.value = st.key ? `${st.key}:${st.dir}` : ":";
+  return h("label", { class: "sort-pick" }, "Sort by ", sel);
+}
+/* Sections on the Infrastructure tab that open by themselves only when they hold a problem. A choice the viewer made wins. */
+const CHOSEN_KEY = "homelab_sections_chosen_v1";
+function chosenSections() { try { return JSON.parse(localStorage.getItem(CHOSEN_KEY) || "[]"); } catch (_) { return []; } }
+function markChosen(id) { const all = chosenSections(); if (!all.includes(id)) localStorage.setItem(CHOSEN_KEY, JSON.stringify([...all, id])); }
+// Sections that search or a jump opened for one result. They stay open while that result is marked or a filter is typed,
+// so a refresh does not fold them again. Opening them does not count as the viewer's choice.
+const forcedOpen = new Set();
+function openQuietly(sec) {
+  if (!sec.classList.contains("collapsed")) return;
+  sec.classList.remove("collapsed");
+  const btn = sec.querySelector(".collapse-btn");
+  if (btn) { btn.textContent = "Hide"; btn.setAttribute("aria-expanded", "true"); }
+}
+function setDefaultOpen(id, open) {
+  if (chosenSections().includes(id)) return;
+  if (!open && (forcedOpen.has(id) || $("filter").value.trim() !== "")) return;
+  const sec = $(id);
+  if (!sec || sec.classList.contains("collapsed") === !open) return;
+  sec.classList.toggle("collapsed", !open);
+  const btn = sec.querySelector(".collapse-btn");
+  if (btn) { btn.textContent = open ? "Hide" : "Show"; btn.setAttribute("aria-expanded", String(open)); }
+}
+const CERT_COLS = [
+  { key: "page", label: "Page", words: ["A to Z", "Z to A"], first: "asc", value: c => String(c.names && c.names[0] || "").toLowerCase() },
+  { key: "left", label: "Time left", words: ["soonest first", "latest first"], first: "asc", value: c => c.not_after ?? null },
+  { key: "ends", label: "Ends", words: ["soonest first", "latest first"], first: "asc", value: c => c.not_after ?? null },
+];
 function renderCerts() {
   const entry = store.certs, items = entry && entry.data ? entry.data.items : [];
   const show = items.length > 0 || !!(entry && entry.error);
@@ -1019,17 +1100,24 @@ function renderCerts() {
   if (!show) return;
   clear($("certs-notice"), errorNotice(entry, "Certificate list"));
   const old = !!entry.error, day = (sec) => new Date(sec * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-  const rows = items.map(c => h("tr", {},
+  const problems = items.filter(c => c.state === "bad" || c.state === "warn").length;
+  $("certs-sub").textContent = items.length ? `${items.length} page${items.length === 1 ? "" : "s"} · ${problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "all good for now"}` : "";
+  setDefaultOpen("certificates", problems > 0 || !!entry.error);
+  const sort = sortState("certs", CERT_COLS, true);
+  const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
     h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono" }, c.address))),
     h("td", { "data-label": "Time left" }, h("span", { class: `cert backup ${old || c.state === "unknown" || c.state === "pending" ? "u" : c.state}` }, certDays(c))),
     h("td", { "data-label": "Ends" }, c.not_after === null ? h("span", { class: "sm" }, "unknown") : h("span", { class: "cert-day" }, day(c.not_after))),
     h("td", { "data-label": "Good to know" }, h("div", { class: "cert-notes" },
       c.changed_at === null ? null : h("b", { class: "backup warn" }, `Changed around ${day(c.changed_at)}. If nobody renewed it, find out why before you sign in there.`),
       certNotes(c).map(n => h("div", {}, n))))));
-  clear($("certs-body"), items.length ? h("div", { class: "table-wrap" },
-    h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Page", "Time left", "Ends", "Good to know"].map(t => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, rows))) : null);
+  clear($("certs-body"), items.length ? [
+    h("p", { class: "sm" }, "Read about once a day. An end date does not mean the page can be trusted."),
+    sortPicker("certs", CERT_COLS, sort, renderCerts),
+    h("div", { class: "table-wrap" },
+      h("table", { class: "tbl" },
+        h("thead", {}, h("tr", {}, sortHeaders("certs", CERT_COLS, sort, renderCerts), h("th", { scope: "col" }, "Good to know"))),
+        h("tbody", {}, rows)))] : null);
 }
 
 /* What the Services tab says when no card is on it. */
@@ -1351,11 +1439,14 @@ function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
 /* Storage */
 function renderStorage() {
   const entry = store.storage;
+  setDefaultOpen("storage", !!(entry && entry.error)); // folded while loading or when all is well
   clear($("storage-notice"), errorNotice(entry, "Storage list"));
   if (!entry || (!entry.data && !entry.error)) { clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
   if (!entry.data) { clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
   const items = entry.data.items || [];
-  $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} this token can see` : "Read-only, from Proxmox";
+  const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
+  setDefaultOpen("storage", nearlyFull > 0 || !items.length); // a pool at 85% or more needs a look
+  $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
     return;
@@ -1385,6 +1476,7 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
 function renderVms() {
   const entry = store.vms;
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
+  setDefaultOpen("vms", !!(entry && entry.error) || notes.length > 0); // folded unless something failed
   clear($("vms-notice"), errorNotice(entry, "VM list"), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
   if (!all) { clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
@@ -1393,7 +1485,7 @@ function renderVms() {
   if (!anyLxc) vmShow = "all";
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
-  $("vm-sub").textContent = `${running} of ${all.length} running`;
+  $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
   if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
   clear($("vms-body"), list.map(vm => {
     const isRunning = vm.status === "running";
@@ -1639,7 +1731,8 @@ async function loadCleanup() {
   $("cu-sub").textContent = "Reading the hosts…";
   try {
     const data = await getJson("/api/cleanup");
-    $("cu-sub").textContent = `Read ${fmtTime(Date.parse(data.generated_at))}. Old means ${data.old_days}+ days.`;
+    const candidates = data.hosts.filter(host => host.ok).reduce((n, host) => n + [...host.images, ...host.containers, ...host.volumes].filter(x => x.candidate).length, 0);
+    $("cu-sub").textContent = `${candidates} candidate${candidates === 1 ? "" : "s"} · Read ${fmtTime(Date.parse(data.generated_at))}. Old means ${data.old_days}+ days.`;
     const parts = [];
     if (data.prune_note) parts.push(h("p", { class: "sm" }, data.prune_note));
     parts.push(h("p", { class: "sm" }, data.keep.length ? `Keep list: ${data.keep.join(", ")}` : "Keep list is empty. Set CLEANUP_KEEP in .env to protect names."));
@@ -1649,6 +1742,7 @@ async function loadCleanup() {
     clear($("cu-body"), parts);
   } catch (e) {
     $("cu-sub").textContent = "";
+    setDefaultOpen("cleanup", true);
     clear($("cu-body"), h("div", { class: "notice warn", role: "alert" }, "The clean-up list could not be read. Press Check to try again."));
   } finally {
     btn.disabled = false;
@@ -1657,6 +1751,30 @@ async function loadCleanup() {
 $("cu-check")?.addEventListener("click", loadCleanup);
 
 /* Containers */
+/* Containers (#124, #125): only the ones that need attention are rows; the running ones are a count with Show all.
+   The full list is grouped by host (the data has no app name to group by). */
+const CT_STATE_RANK = (c) => c.status === "running" ? 3 : c.status === "restarting" ? 2 : (c.status === "paused" || c.status === "error" || c.status === "unhealthy") ? 1 : 0;
+const CT_UNITS = { b: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4 };
+function memUsedBytes(c) {
+  const m = /^\s*([\d.]+)\s*([KMGT]?i?B)\b/i.exec(String(c.mem_usage || ""));
+  return m ? Number(m[1]) * (CT_UNITS[m[2].toLowerCase()] || 1) : null;
+}
+const CT_COLS = [
+  { key: "name", label: "Name", words: ["A to Z", "Z to A"], first: "asc", value: c => String(c.name || "").toLowerCase() },
+  { key: "host", label: "Runs on", words: ["A to Z", "Z to A"], first: "asc", value: c => String(c.host || "").toLowerCase() },
+  { key: "state", label: "State", words: ["problems first", "running first"], first: "asc", value: CT_STATE_RANK },
+  { key: "cpu", label: "CPU", words: ["lowest first", "highest first"], first: "desc", value: c => c.cpu == null ? null : Number(c.cpu) },
+  { key: "mem", label: "Memory", words: ["least used first", "most used first"], first: "desc", value: memUsedBytes },
+  { label: "Open" },
+  { label: "Actions" },
+];
+let ctShowAll = false;
+function groupedByHost(rows, sort) {
+  return [...new Set(rows.map(c => c.host))].sort().flatMap(host => {
+    const mine = sortedBy(rows.filter(c => c.host === host), CT_COLS, sort);
+    return [h("tr", { class: "group-row" }, h("td", { colspan: String(CT_COLS.length), "data-label": "" }, h("b", {}, host || "Unknown host"), h("span", { class: "sm" }, ` · ${mine.length} ${mine.length === 1 ? "container" : "containers"}`))), ...mine.map(c => containerRow(c))];
+  });
+}
 function renderContainers() {
   const entry = store.containers;
   clear($("ct-notice"), entry && entry.error ? errorNotice(entry, "Container list") : null);
@@ -1669,14 +1787,30 @@ function renderContainers() {
   const listFailed = !!entry.error;
   const all = hostNames.flatMap(n => (store.hosts[n].containers || []).map(c => ({ ...c, _old: listFailed || !store.hosts[n].ok })));
   const running = all.filter(c => c.status === "running").length;
-  $("ct-sub").textContent = hostNames.length ? `${running} of ${all.length} running · ${hostNames.length} host${hostNames.length === 1 ? "" : "s"}` : "No container hosts configured";
+  const restarting = all.filter(c => c.status === "restarting").length;
+  const attention = all.length - running - restarting;
+  $("ct-sub").textContent = !hostNames.length ? "No container hosts configured"
+    : `${running} running · ${restarting} restarting · ${attention ? `${attention} need attention` : "nothing needs attention"}`;
+  setDefaultOpen("containers", attention + restarting > 0 || listFailed || hostNames.some(n => !store.hosts[n].ok)); // a host that cannot be read is a problem too
   const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
+  const searching = $("filter").value.trim() !== "";
+  const jumpingToHealthy = !!foundKey && list.some(c => ctKey(c) === foundKey && c.status === "running");
+  const full = ctShowAll || searching || jumpingToHealthy;
+  const healthyShown = list.filter(c => c.status === "running").length;
+  const sort = sortState("containers", CT_COLS);
+  const shown = full ? list : list.filter(c => c.status !== "running");
   const body = [];
   if (!list.length) body.push(h("div", { class: "empty" }, all.length ? "No matching containers." : (hostNames.length ? "No containers found." : "No container hosts configured.")));
-  else body.push(h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
-    h("thead", {}, h("tr", {}, ["Name", "Runs on", "State", "CPU", "Memory", "Open", "Actions"].map(t => h("th", { scope: "col" }, t)))),
-    h("tbody", {}, list.map(c => containerRow(c)))
-  )));
+  else if (!shown.length) body.push(h("div", { class: "empty" }, "Nothing needs attention. Every container is running."));
+  else {
+    body.push(sortPicker("containers", CT_COLS, sort, renderContainers));
+    body.push(h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, sortHeaders("containers", CT_COLS, sort, renderContainers))),
+      h("tbody", {}, full ? groupedByHost(shown, sort) : sortedBy(shown, CT_COLS, sort).map(c => containerRow(c))))));
+  }
+  if (!full && healthyShown) body.push(h("p", { class: "sm ct-more" }, `${healthyShown} running ${healthyShown === 1 ? "container is" : "containers are"} not listed. `,
+    h("button", { type: "button", onclick: () => { ctShowAll = true; renderContainers(); } }, `Show all ${list.length}`)));
+  if (ctShowAll && !searching && !jumpingToHealthy) body.push(h("button", { type: "button", class: "ct-more", onclick: () => { ctShowAll = false; renderContainers(); } }, "Show only the ones needing attention"));
   clear($("ct-body"), hostBanners, body);
 }
 function containerRow(c) {
@@ -3459,6 +3593,7 @@ function initSections() {
     if (!head || head.querySelector(".collapse-btn")) return;
     const btn = h("button", { type: "button", class: "collapse-btn", "aria-expanded": "true" }, "Hide");
     btn.addEventListener("click", () => {
+      markChosen(sec.id);
       const nowCollapsed = !sec.classList.contains("collapsed");
       sec.classList.toggle("collapsed", nowCollapsed);
       btn.textContent = nowCollapsed ? "Show" : "Hide";
@@ -3541,7 +3676,7 @@ function goTo(hash, sectionId, key, redraw) {
   if (location.hash !== hash) history.pushState(null, "", hash);
   showView();
   const section = sectionId && $(sectionId);
-  if (section && section.classList.contains("collapsed")) section.querySelector(".collapse-btn").click();
+  if (section) { forcedOpen.add(section.id); openQuietly(section); }
   redraw();
   const el = document.querySelector(`[data-find="${CSS.escape(key)}"]`);
   if (el) {
@@ -3549,7 +3684,7 @@ function goTo(hash, sectionId, key, redraw) {
     el.scrollIntoView({ block: "center" });
     el.focus({ preventScroll: true });
   }
-  foundTimer = setTimeout(() => { foundKey = null; document.querySelectorAll(".found").forEach(x => x.classList.remove("found")); }, FOUND_MS);
+  foundTimer = setTimeout(() => { foundKey = null; forcedOpen.clear(); document.querySelectorAll(".found").forEach(x => x.classList.remove("found")); }, FOUND_MS);
 }
 function searchIndex() {
   const out = [];
@@ -3723,6 +3858,7 @@ document.addEventListener("keydown", (e) => {
 initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
+setDefaultOpen("cleanup", false); // folded until the viewer opens it
 checkConfigStore();
 const firstLoad = loadSession().then(() => refreshAll()); // protected sources wait for the session (#108)
 loadSmartHome();
