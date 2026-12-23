@@ -48,6 +48,7 @@ from bookmarks import (
     load_bookmarks,
     parse_json,
     status_key,
+    suggest_address,
 )
 import backups
 import certificates
@@ -1147,8 +1148,17 @@ def create_app(
         require_admin(request)
         rows = stored_rows()
         error = settings.config_store_error or ("" if rows is not None else config_store.PUBLIC_ERROR)
-        return {"store_ok": not error, "error": error,
-                "items": [setting_item(field, rows) for field in config_fields.FIELDS]}
+        try:
+            view = load_bookmarks(bookmarks_file)
+        except BookmarksError:
+            view = None  # a damaged bookmarks file just means no suggestions
+        items = []
+        for field in config_fields.FIELDS:
+            item = setting_item(field, rows)
+            # Only for an empty address: a set value is never replaced by a suggestion.
+            item["suggested"] = suggest_address(view, field.key) if view and not item["value"] else ""
+            items.append(item)
+        return {"store_ok": not error, "error": error, "items": items}
 
     def check_writable(key: str) -> config_fields.Field:
         field = config_fields.BY_KEY.get(key)
