@@ -54,6 +54,7 @@ import certificates
 import pihole
 import ntfy
 from alert_history import AlertHistory, summary as alert_summary
+from changes import ChangeStore, ChangeWatcher, from_alerts as change_lines, summary as changes_summary
 import nzbget
 import arr
 import plex
@@ -98,6 +99,8 @@ CHORES_FILE = BASE_DIR / "chores.json"
 EVENTS_FILE = BASE_DIR / "events.json"
 ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
 ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
+CHANGES_FILE = BASE_DIR / "changes.json"
+CHANGES_INTERVAL = 120.0  # seconds between change checks
 SESSION_COOKIE = "homelab_session"
 
 # Every /api/ route needs a signed-in person unless it is listed here (issue #118). The list is short and is
@@ -739,6 +742,7 @@ def create_app(
     events_file: Path = EVENTS_FILE,
     activity_file: Path = ACTIVITY_FILE,
     alert_history_file: Path = ALERT_HISTORY_FILE,
+    changes_file: Path = CHANGES_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
@@ -867,6 +871,30 @@ def create_app(
         names = {status_key(link): link["name"] for group in view["groups"] for link in group["links"] if status_key(link)}
         alert_log.record(names.get(address, address), state, sent, reason)  # never raises: the checks go on
 
+    change_store = ChangeStore(changes_file)
+
+    def collect_changes() -> dict[str, Any]:
+        """One read of VMs, containers and backups for the change log (#21). A source that cannot be read is marked so."""
+        pve_names = [DEFAULT_PVE_HOST] + [h.name for h in settings.extra_pve_hosts]
+        try:
+            vm_rows = list_vms()  # also records which Proxmox hosts could not be read
+            unreadable = {e["host"] for e in last_host_errors} | {e["host"] for e in last_lxc_errors}
+        except HTTPException:  # Proxmox is not set up or cannot be reached: every Proxmox source is unreadable
+            vm_rows, unreadable = [], set(pve_names)
+        sources = {f"pve:{name}": name not in unreadable for name in pve_names}
+        containers = []
+        for host in list_containers()["hosts"]:
+            sources[f"podman:{host['host']}"] = bool(host.get("ok"))
+            containers += [{"host": host["host"], "name": c["name"], "status": c.get("status")} for c in host.get("containers", [])]
+        try:
+            backup_rows = [{"vmid": b["vmid"], "state": b["state"], "failed": b.get("failed_age") is not None}
+                           for b in list_backups()["items"]]
+        except HTTPException:
+            backup_rows = None  # the backup list could not be read this time: keep the last known
+        return {"vms": vm_rows, "containers": containers, "backups": backup_rows, "sources": sources}
+
+    change_watcher = ChangeWatcher(change_store, collect_changes, interval=CHANGES_INTERVAL, gap_seconds=3 * CHANGES_INTERVAL)
+
     checker = status_checker or StatusChecker(addresses_to_check, on_change=send_alert)
 
     def certificates_to_check() -> list[tuple[str, str]]:
@@ -880,7 +908,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        tasks = [asyncio.create_task(job.run()) for job in (checker, certs)]
+        tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
         yield
         for task in tasks:
             task.cancel()
@@ -900,6 +928,7 @@ def create_app(
     people = PeopleStore(people_file)
     app.state.people = people  # tests sign in through this store (tests/conftest.py sign_in_admin)
     app.state.send_alert = send_alert  # tests drive the alert path without waiting for the checker
+    app.state.change_watcher = change_watcher  # tests take one change check without waiting
     sessions = Sessions(Path(people_file).with_name("sessions.json"))
     guard = SignInGuard()
     try:
@@ -1604,6 +1633,21 @@ def create_app(
         except (OSError, UnicodeError):
             raise HTTPException(status_code=503, detail="The alert history file cannot be read. Check that it exists and that the dashboard's user can read it.")
         return {"keep_days": 30, "entries": entries, "summary": alert_summary(entries, live_states())}
+
+    @app.get("/api/changes")
+    async def get_changes(since: Optional[int] = Query(None, ge=0, description="Your last visit, in milliseconds since 1970.")):
+        """Read-only. What changed since the visit: VMs and containers, backups, sources that could not be read, service alerts.
+        Newest first. Needs sign-in (default-deny). Times are in seconds."""
+        now = time.time()
+        since_t = since / 1000 if since is not None else now - 86400
+        try:
+            alerts = change_lines(alert_log.entries())
+        except (OSError, UnicodeError):
+            alerts = []  # the alert history is shown on its own; the other changes still list
+        events = [e for e in change_store.events(since_t, now) + alerts if e["time"] > since_t]
+        out = changes_summary(events, since_t, now)
+        out["items"] = out["items"][:100]
+        return out
 
     @app.post("/api/ntfy/test")
     async def send_ntfy_test(request: Request):
