@@ -35,7 +35,8 @@ def sign_in(app, person_id, pin):
 
 def test_pin_is_hashed_and_checked():
     stored = hash_pin("4821")
-    assert stored.startswith("scrypt:") and "4821" not in stored
+    assert stored.startswith("scrypt:") and stored != "4821"
+    assert hash_pin("4821") != stored  # salted: the same PIN gives a different stored value each time
     assert check_pin("4821", stored) and not check_pin("4822", stored) and not check_pin("4821", "garbage")
 
 

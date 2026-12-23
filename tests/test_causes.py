@@ -10,6 +10,11 @@ import pytest
 
 import app as app_module
 import causes
+
+try:  # Python 3.11 and newer have ExceptionGroup built in; 3.10 uses the backport (requirements-dev.txt)
+    ExceptionGroup
+except NameError:
+    from exceptiongroup import ExceptionGroup  # noqa: F811
 from conftest import PODMAN_OK, fake_ssh, make_pve_transport, pve_settings
 from smarthome import HomeAssistant, HomeAssistantError
 
