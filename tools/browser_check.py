@@ -555,7 +555,7 @@ def search_checks(browser, url):
         posts = []
         page.on("request", lambda request: posts.append(request.url) if request.method != "GET" else None)
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#vms-body .card", state="attached")  # VMs are folded by default now
+        page.wait_for_selector("#vms-body .card", state="attached")  # VMs start open now (#140)
         page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
         # running containers are not rows by default, so this section starts folded; fold it if it opened
         if "collapsed" not in (page.locator("#containers").get_attribute("class") or ""):
@@ -919,7 +919,12 @@ def infra_layout_checks(browser, url):
     storage_sub = page.locator("#storage-sub").inner_text()
     check("summary: storage says how many pools and how many are nearly full", re.fullmatch(r"\d+ pools? · (all below 85%|\d+ at 85% or more)", storage_sub) is not None, storage_sub)
     folded = lambda sid: "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or "")
-    check("folded: VMs & LXCs starts folded with its summary showing", folded("vms") and page.locator("#vm-sub").is_visible())
+    check("open default: VMs & LXCs starts open", not folded("vms") and page.is_visible("#vms-body"))
+    page.locator("#vms .collapse-btn").click()  # the viewer chooses Hide
+    page.reload()
+    page.wait_for_selector("#vms", state="attached")
+    page.wait_for_function("document.querySelector('#vm-sub').textContent.trim() !== ''")
+    check("open default: a saved Hide stays folded after reload", folded("vms") and page.locator("#vm-sub").is_visible())
     check("folded: storage starts folded when no pool is nearly full", folded("storage") and page.locator("#storage-sub").is_visible())
     check("folded: clean-up starts folded before it is read", folded("cleanup") and page.locator("#cu-sub").is_visible())
     page.locator("#cleanup .collapse-btn").click()
@@ -1009,7 +1014,7 @@ def services_checks(browser, url):
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         page.click("#tab-metrics")
         page.wait_for_selector("#vms-body .card", state="attached")
-        open_folded(page, "vms")
+        page.wait_for_selector("#vms", state="visible")  # VMs start open (#140), so wait for the section to settle
         check(f"{name}: Infrastructure has no service cards", page.is_visible("#vms") and not page.is_visible("#plex"))
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()

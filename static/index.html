@@ -1493,7 +1493,7 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
 function renderVms() {
   const entry = store.vms;
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
-  setDefaultOpen("vms", !!(entry && entry.error) || notes.length > 0); // folded unless something failed
+  setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
   clear($("vms-notice"), errorNotice(entry, "VM list"), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
   if (!all) { clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
