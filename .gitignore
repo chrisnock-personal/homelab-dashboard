@@ -34,3 +34,6 @@ changes.json.tmp
 service-history.db
 service-history.db-wal
 service-history.db-shm
+internet-outages.db
+internet-outages.db-wal
+internet-outages.db-shm
