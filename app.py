@@ -61,6 +61,7 @@ import plex
 import media
 import causes
 import cleanup
+from container_cache import ContainerCache, change_inputs
 import config_fields
 import linux_machines
 import config_store
@@ -615,6 +616,7 @@ def parse_podman_output(out: str, host_ip: str, source: str, meter: CpuMeter) ->
                 "cpu": None if status == "running" else 0.0,  # None: not measured yet
                 "mem_pct": parse_pct(st.get("mem_percent") or st.get("MemPerc")),
                 "mem_usage": st.get("mem_usage") or st.get("MemUsage") or "",
+                "auto_remove": bool(c.get("AutoRemove")),  # started with --rm: a throwaway, kept out of the change log (#139)
             }
         )
     measured = meter.update(source, parse_uptime(uptime_raw), totals)
@@ -888,10 +890,9 @@ def create_app(
         for name in pve_names:
             sources[f"pve:{name}"] = name not in qemu_bad
             sources[f"lxc:{name}"] = name not in lxc_bad
-        containers = []
-        for host in list_containers()["hosts"]:
-            sources[f"podman:{host['host']}"] = bool(host.get("ok"))
-            containers += [{"host": host["host"], "name": c["name"], "status": c.get("status")} for c in host.get("containers", [])]
+        # A host counts as unreadable only after two failed reads in a row; --rm throwaways are left out (#139).
+        containers, host_sources = change_inputs(container_cache.read(settings.podman_hosts, wait_all=True)["hosts"])
+        sources.update(host_sources)
         try:
             backup_rows = [{"vmid": b["vmid"], "state": b["state"], "failed": b.get("failed_age") is not None}
                            for b in list_backups()["items"]]
@@ -1590,6 +1591,8 @@ def create_app(
     backup_reader = backups.BackupReader(lambda path: pve_call("GET", path, HINT_SYS_AUDIT))
     backup_lock = threading.Lock()
     cpu_meter = CpuMeter()
+    container_cache = ContainerCache(lambda name, target: query_container_host(name, target, run_ssh, cpu_meter),
+                                     timeout=HOST_QUERY_TIMEOUT)
     backup_cache: dict[str, Any] = {}
 
     @app.get("/api/thresholds")
@@ -1943,28 +1946,14 @@ def create_app(
         return logged(request, f"VM {vmid} on {host}", action, run)
 
     @app.get("/api/containers")
-    def list_containers():
-        """Queries every container host in parallel. A slow or dead host reports its own error."""
+    def list_containers(fresh: bool = False):
+        """Each container host's last good list at once, refreshed in the background (#139). `fresh=1` reads every
+        host before answering. A host that cannot be read keeps its last list and says so."""
         hosts = settings.podman_hosts
         if not hosts:
-            return {"hosts": [], "generated_at": _now()}
-        executor = ThreadPoolExecutor(max_workers=min(8, len(hosts)))
-        futures = {
-            name: executor.submit(query_container_host, name, target, run_ssh, cpu_meter) for name, target in hosts.items()
-        }
-        done, _ = wait(list(futures.values()), timeout=HOST_QUERY_TIMEOUT + 1.0)
-        executor.shutdown(wait=False, cancel_futures=True)
-        results = []
-        for name, target in hosts.items():
-            future = futures[name]
-            if future in done and not future.cancelled():
-                results.append(future.result())
-            else:
-                host_ip = target.split("@", 1)[1] if "@" in target else target
-                results.append(
-                    {"host": name, "host_ip": host_ip, "ok": False, "error": causes.SLOW_HOST.text, "containers": []}
-                )
-        return {"hosts": results, "generated_at": _now()}
+            return {"hosts": [], "generated_at": _now(), "refreshing": False}
+        data = container_cache.read(hosts, wait_all=fresh)
+        return {"hosts": data["hosts"], "refreshing": data["refreshing"], "generated_at": _now()}
 
     @app.get("/api/cleanup")
     def list_cleanup():
@@ -2015,6 +2004,7 @@ def create_app(
                 run_ssh(target, f"podman {action} {container_name}", 20, merge_stderr=True)
             except SshError as exc:
                 raise HTTPException(status_code=504 if exc.timed_out else 500, detail=str(exc))
+            container_cache.invalidate(host_name)  # the next list for this host waits for a fresh read (#139)
             return {"ok": True, "host": host_name, "container": container_name, "action": action}
         return logged(request, f"Container {container_name} on {host_name}", action, run)
 

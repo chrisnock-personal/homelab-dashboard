@@ -818,6 +818,40 @@ def container_width_checks(browser, url):
         ctx.close()
 
 
+def container_cache_checks(browser, url):
+    """Issue #139: the last good list shows at once with its read time while a refresh runs; a stopped rollback copy
+    (name ends -prev or -old) is shown as stopped and is not counted as needing attention. Sample data only."""
+    def ct(name, status):
+        return {"id": name, "name": name, "image": "registry.example.test/" + name, "status": status, "ports": [], "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
+    def reply(refreshing):
+        host = {"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "failures": 0,
+                "read_at": time.time() - 600, "fresh": not refreshing,
+                "containers": [ct("web", "running"), ct("app-prev", "exited"), ct("db", "exited")]}
+        return {**S.HOSTS, "hosts": [host], "refreshing": refreshing}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": reply(True)})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+    page.wait_for_selector("#ct-notice .notice", state="attached")
+    notice = page.locator("#ct-notice").inner_text()
+    check("containers while refreshing: the last list shows at once with a checking note", "Checking now" in notice and "as last read at" in notice, notice[:80])
+    rows = page.locator("#ct-body tbody tr:not(.group-row)")
+    names = rows.all_inner_texts() if rows.count() else []
+    check("containers while refreshing: the stopped copy is shown as a stopped row", any("app-prev" in n and "exited" in n for n in names), "; ".join(n[:40] for n in names))
+    summary = page.locator("#ct-sub").inner_text()
+    check("containers: a stopped rollback copy is not counted as needing attention", "1 need attention" in summary, summary)
+    check("containers while refreshing: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/containers": reply(False)})
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+    page.wait_for_timeout(500)
+    check("containers when the refresh is done: the checking note is gone", "Checking now" not in page.locator("#ct-notice").inner_text())
+    ctx.close()
+
+
 def infra_layout_checks(browser, url):
     """Issues #124 and #125: Containers and Certificates fold with a summary, only problems are rows, Show all groups by host,
     sorting by header (desktop) or Sort by (phone), search opens the full list. Sample data only."""
@@ -2547,6 +2581,7 @@ def main():
             "alerts": lambda: alert_history_checks(browser, url),
             "changes": lambda: changes_checks(browser, url),
             "container-width": lambda: container_width_checks(browser, url),
+            "container-cache": lambda: container_cache_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
