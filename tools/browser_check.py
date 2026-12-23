@@ -649,6 +649,33 @@ def backups_checks(browser, url):
     ctx.close()
 
 
+def container_width_checks(browser, url):
+    """Issue #121: a 120-character image and a long name never push Actions out of the table, at four widths."""
+    long_image = "registry.example.test/" + "a" * 98  # 120 characters, no spaces
+    long_name = "container-" + "n" * 60
+    rows = [
+        {"id": "c1", "name": long_name, "image": long_image, "status": "running", "ports": [{"host_port": 8080, "container_port": 80, "protocol": "tcp"}], "cpu": 1, "mem_pct": 5, "mem_usage": "100MB / 8GB"},
+        {"id": "c2", "name": "short-one", "image": long_image, "status": "exited", "ports": [], "cpu": None, "mem_pct": 0, "mem_usage": ""},
+    ]
+    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "containers": [{**r, "host": "container-host-a", "host_ip": "192.0.2.10"} for r in rows]}]}
+    for width in (1456, 1280, 1040, 900):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": hosts})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#ct-body tbody tr")
+        page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
+        wrap = page.locator("#ct-body .table-wrap").bounding_box()
+        buttons = page.locator("#ct-body tbody tr").first.locator("td.actions-cell button")
+        boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
+        inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
+        check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
+        check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        name_box = page.locator("#ct-body tbody tr").first.locator("td.name-cell").bounding_box()
+        check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
+        check(f"containers {width}px: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def services_checks(browser, url):
     """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -2190,6 +2217,7 @@ def main():
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
+            "container-width": lambda: container_width_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
