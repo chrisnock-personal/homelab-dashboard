@@ -59,6 +59,7 @@ import causes
 import cleanup
 import config_fields
 import config_store
+import diskforecast
 import history
 import secrets_store
 import jobs
@@ -1634,6 +1635,39 @@ def create_app(
         """Read-only. Lists every disk Proxmox returns; nothing is hard-coded."""
         data = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
         return {"items": [normalize_disk(d) for d in data if isinstance(d, dict)]}
+
+    forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+    def forecast_of(path: str, hint: str, used_key: str, total_key: str) -> dict[str, Any]:
+        """One forecast, or "not_checked" with the reason when the history cannot be read."""
+        try:
+            rows = pve_call("GET", f"{path}?timeframe=month&cf=AVERAGE", hint)
+        except HTTPException as exc:
+            return {"state": "not_checked", "days": None, "basis_days": 0, "reason": str(exc.detail)}
+        return diskforecast.forecast(diskforecast.points(rows if isinstance(rows, list) else [], used_key, total_key))
+
+    @app.get("/api/disks/forecast")
+    def disk_forecast():
+        """Read-only. When the system disk and each pool will be full, kept for 30 minutes."""
+        target = (settings.pve_host, settings.pve_node)
+        cached = forecast_cache.get(target)
+        if cached and time.monotonic() - cached[0] < 1800:
+            return cached[1]
+        system = forecast_of("/nodes/{node}/rrddata", HINT_SYS_AUDIT, "rootused", "roottotal")
+        pools: dict[str, dict[str, Any]] = {}
+        try:
+            listed = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
+        except HTTPException:
+            listed = []
+        for item in listed:
+            name = str(item.get("storage") or "") if isinstance(item, dict) else ""
+            if name and item.get("active"):
+                pools[name] = forecast_of(f"/nodes/{{node}}/storage/{quote(name, safe='')}/rrddata",
+                                          HINT_DATASTORE, "used", "total")
+        result = {"system": system, "pools": pools}
+        if system["state"] != "not_checked":  # a failed read is tried again next time
+            forecast_cache[target] = (time.monotonic(), result)
+        return result
 
     @app.get("/api/storage")
     def list_storage():

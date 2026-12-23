@@ -15,7 +15,8 @@ The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infr
 - **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
 - **Host overview**: CPU, memory, system disk, VM and container counts.
 - **LXC containers** appear in the VM list, labelled **LXC** (read only: no start, stop or restart), with memory, disk, backup age, history and an All / VMs / LXC / Stopped filter. The token needs `VM.Audit` on `/vms` (the PVEAuditor role there; with privilege separation, on both the token and its user). Proxmox sends an empty list without it, so the page then says **LXC containers not checked**.
-- **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported".
+- **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported". Temperature always shows **Not reported** for now.
+- **Full in about N days** (system disk and each storage pool): the trend over the last 14 days of Proxmox's own history, kept for 30 minutes. A single large write is left out, and a size change or a big clean-up starts again. No number with under 7 days (**Not enough history**) or without growth (**Not growing**); **Not checked** if Proxmox refuses the history. It is an estimate, not a promise.
 - **Storage space**: every storage pool the token can audit.
 - **Virtual machines**: start, reboot and shut down, each with a confirm dialog.
 - **Backups**: each VM shows how old its last good backup is, for example "Backed up 14 h ago". It turns amber after 2 days and red after 7 (`BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS`), or red with "No backup found". The dates come from Proxmox's backup tasks and their logs, so one failed VM in a job of several is noticed and shown as "Last try failed". A failed or running backup never counts. If something cannot be read, the line says "Backup state unknown". List VMs you leave out on purpose in `BACKUP_SKIP_VMS`.
@@ -292,6 +293,8 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading to Clean-up candidates:** copy the new `cleanup.py` and `static/index.html` as well, and restart. Nothing else must be installed. Without `LIBVIRT_HOST` the nested VM part stays hidden.
 
+**Upgrading to the disk forecast:** copy the new `diskforecast.py` as well, or the dashboard will not start.
+
 ## Rollback
 1. Keep the previous `app.py` and `static/` copied aside before deploying.
 2. Put them back, then `systemctl restart homelab-dashboard`.
@@ -305,13 +308,13 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 - PIN sign-in only separates admins from members. There are no passwords and no HTTPS in the app. Put it behind a trusted network or a reverse proxy with authentication if you ever need it wider.
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
 - The Smart home tab has no PIN gate: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
-- Temperature and SMART details are phase 2 (the panel shows a placeholder).
+- Temperature and SMART details are not read: Proxmox needs a wider permission than this dashboard has. The disk forecast was tested on sample figures only, not on a real Proxmox.
 - **Clean-up candidates:** volume size and snapshot size are not reported (they need extra reads that v1 leaves out), so the host totals come from podman. Last use is not known; ages are build or exit times. A stopped VM's off time is the last change to its QEMU log (`/var/log/libvirt/qemu/NAME.log`), which needs read access and is an approximation. Last start is not read. An orphan volume can be a backing file of another disk, so check snapshot chains before any delete. Podman's JSON fields were checked against podman 5.7 on one machine only, and nothing was run on lab-services or dev-services.
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `config_store.py`: the settings database (`config.db`) and the copy from `.env`. `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `app.py`: API (FastAPI). `config_store.py`: the settings database (`config.db`) and the copy from `.env`. `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `diskforecast.py`: when disks and pools will be full. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
 - `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
 - `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.
