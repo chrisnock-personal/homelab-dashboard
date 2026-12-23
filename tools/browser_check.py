@@ -1294,7 +1294,7 @@ def services_chart_checks(browser, url):
               page.locator("#arr .pihole-card", has_text="Radarr").locator(".svc-pill.warn", has_text="2 health warning").count() == 1)
         check(f"{name}: Calibre shows the library count in large figures and no book spines",
               page.locator("#calibre .svc-big", has_text="515 books").count() == 1 and page.locator("#calibre .spines").count() == 0
-              and page.locator("#calibre .svc-pill", has_text="Up to date").count() == 1)
+              and page.locator("#calibre .svc-pill", has_text="Library read").count() == 1)
         check(f"{name}: speed bars compare with the plan only where a plan is set",
               page.locator('#speedtracker [aria-label="Download 32.75 of 100 Mbps plan"]').count() == 1
               and "33% of the 100 Mbps plan" in page.inner_text("#speedtracker")
@@ -1304,7 +1304,6 @@ def services_chart_checks(browser, url):
               and all(t.strip() for t in page.locator(".svc-pill").all_inner_texts()))
         check(f"{name}: no Linux machine rings on the Services tab", page.locator("#services svg circle").count() == 0)
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
@@ -1332,6 +1331,27 @@ def services_chart_checks(browser, url):
           page.locator("#speedtracker .svc-pill.none", has_text="No test").count() == 1)
     check("problem: the failed cards carry a red border class", page.locator(".pihole-card.svc.bad").count() >= 2)
     check("problem: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Stale: the server stopped answering. Old figures stay visible, but no card says "fine" any more.
+    stale = {"/api/nzbget": {"configured": True, "row": {**nzb, "ok": False, "stale": True, "error": "timed out", "at": now - 900}},
+             "/api/arr": {"configured": True, "rows": [{**r, "ok": False, "stale": True, "error": "timed out", "at": now - 900} for r in arr_rows]},
+             "/api/calibre": {"configured": True, "row": {**calibre, "ok": False, "stale": True, "error": "timed out", "at": now - 900}},
+             "/api/speedtest-tracker": speed}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=stale)
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget:visible")
+    page.wait_for_selector("#calibre:visible")
+    for area in ("#nzbget", "#arr", "#calibre"):
+        check(f"stale {area}: the card says Not answering in a warning word, not a fine one", page.locator(f"{area} .svc-pill.warn", has_text="Not answering").count() >= 1
+              and page.locator(f"{area} .svc-pill.good").count() == 0)
+    check("stale: NZBGet keeps its old figures and says when they were taken", "12.5 MB/s" in page.inner_text("#nzbget") and "Figures at" in page.inner_text("#nzbget"))
+    check("stale: Sonarr and Radarr keep their old counts under warning words", page.locator("#arr .svc-pill.warn", has_text="Not answering").count() == 2
+          and "10 stuck" in page.inner_text("#arr"))
+    check("stale: Calibre keeps its count with a warning word, and does not say Library read", "515 books" in page.inner_text("#calibre")
+          and page.locator("#calibre .svc-pill", has_text="Library read").count() == 0)
+    check("stale: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
 

@@ -1397,6 +1397,8 @@ function renderNzbget() {
       done === null ? null : h("div", {}, svcBar(done, "g", `Queue ${done} percent done`), h("div", { class: "sm" }, `${done}% of the queue done`)),
       h("div", {}, r.paused ? "Downloads are paused" : (r.time_left_s === null ? "Time left: —" : `Time left: about ${formatDuration(r.time_left_s)}`)));
   }
+  // Old figures are kept, but the card must not say the service is fine now.
+  if (r.stale) { level = "warn"; word = "Not answering"; }
   clear($("nzbget-body"), h("div", { class: "pihole-grid" },
     svcCard("NZBGet", level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
@@ -1475,6 +1477,7 @@ function renderArr() {
         h("div", {}, `${r.missing} missing`),
         h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
     }
+    if (r.stale) { level = "warn"; word = "Not answering"; }
     return svcCard(r.name, level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null]);
   });
@@ -1498,12 +1501,13 @@ function renderCalibre() {
     level = "none"; word = "Empty";
     figures = h("span", { class: "sm" }, "No books found. The library folder is empty.");
   } else {
-    level = "good"; word = "Up to date";
+    level = "good"; word = "Library read";
     figures = h("div", {},
       h("div", { class: "svc-big" }, h("b", {}, `${r.books}`), " books"),
       r.recent.length ? h("div", {}, "Recently added:") : null,
       r.recent.map(b => h("div", { class: "sm" }, b.authors ? `${b.title}, ${b.authors}` : b.title)));
   }
+  if (r.stale) { level = "warn"; word = "Not answering"; }
   clear($("calibre-body"), h("div", { class: "pihole-grid" },
     svcCard("Calibre", level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
