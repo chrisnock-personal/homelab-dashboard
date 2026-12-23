@@ -67,6 +67,57 @@ def serve_static():
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/index.html"
 
 
+def wake_checks(browser, url):
+    """Wake-on-LAN (#168): admin only, on an unreachable card with a MAC set. Confirm first, then one POST.
+    The browser never sends a packet; the route is answered by the mock. Sample data only (192.0.2.x, example MAC)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3, "security": 0, "lists_stale": False, "os": "debian 12"}
+    machines = [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "old-box", "status": "unreachable", "reasons": [], "figures": None, "at": now - 7200, "stale": True, "error": "not answering"},
+        {"name": "spare-01", "status": "unreachable", "reasons": [], "figures": None, "at": now - 7200, "stale": True, "error": "not answering"},
+    ]
+    admin = {"setup_needed": False, "person": {"id": "p1", "name": "Owner", "admin": True}}
+    member = {"setup_needed": False, "person": {"id": "p2", "name": "Guest", "admin": False}}
+    linux = {"machines": machines, "problems": [], "wakeable": ["old-box"]}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    actions = []
+    install_routes(page, overrides={"/api/linux-machines": linux, "/api/session": admin}, actions=actions)
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    if not page.is_visible("#linux-body"):
+        page.locator("#linux .collapse-btn").click()
+    card = page.locator("#linux .linux-card[aria-label='old-box']")
+    check("wake: an admin sees Send wake packet on an unreachable card with a MAC", card.locator("button", has_text="Send wake packet").count() == 1)
+    check("wake: a card with no MAC says how to enable it, with no button", page.locator("#linux .linux-card[aria-label='spare-01']").locator("button", has_text="Send wake packet").count() == 0
+          and "Not set: add a MAC address" in page.inner_text("#linux .linux-card[aria-label='spare-01']"))
+    check("wake: a reachable machine has no Wake button", page.locator("#linux .linux-card[aria-label='pi-01']").locator("button", has_text="Send wake packet").count() == 0)
+    card.locator("button", has_text="Send wake packet").click()
+    page.wait_for_selector("#confirm-modal:not([hidden])")
+    check("wake: the confirm step says no packet is checked", "It does not check that the machine wakes up" in page.inner_text("#confirm-message"))
+    check("wake: nothing is sent before the confirm", actions == [], str(actions))
+    page.click("#confirm-cancel")
+    check("wake: cancel sends nothing", actions == [], str(actions))
+    card.locator("button", has_text="Send wake packet").click()
+    page.wait_for_selector("#confirm-modal:not([hidden])")
+    page.click("#confirm-ok")
+    page.wait_for_function("document.body.innerText.includes('Wake packet sent to old-box')")
+    check("wake: one POST to the wake route, nothing else", [a[:2] for a in actions] == [("POST", "/api/linux-machines/old-box/wake")], str(actions))
+    card_text = page.inner_text("#linux .linux-card[aria-label='old-box']")
+    check("wake: the card then says sent, not awake", "Wake packet sent" in card_text and "the card shows \"sent\", not \"awake\"" in card_text and "Unreachable" in card_text, card_text[:160])
+    check("wake: no console errors (admin)", not errors, "; ".join(errors)[:200])
+    ctx.close()
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": linux, "/api/session": member})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    if not page.is_visible("#linux-body"):
+        page.locator("#linux .collapse-btn").click()
+    check("wake: a member does not see the Wake button", page.locator("#linux .linux-card", has_text="old-box").locator("button", has_text="Send wake packet").count() == 0)
+    check("wake: member: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
@@ -3629,6 +3680,7 @@ def main():
             "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
+            "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),

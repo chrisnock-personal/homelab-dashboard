@@ -1387,8 +1387,35 @@ function renderLinux() {
       ...figRows,
       linuxTrends(m.name),
       f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
-      m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
+      m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null,
+      linuxWakeBlock(m, up || m.status === "warning"));
   }));
+}
+/* Wake-on-LAN (#168). Admin only, on an unreachable card that has a MAC address. "Sent" is not "awake". */
+const wakeSentAt = {};
+function linuxWakeBlock(m, reachable) {
+  const entry = store.linux, wakeable = entry && entry.data && entry.data.wakeable ? entry.data.wakeable : [];
+  if (reachable || !isAdmin()) return null;
+  const sent = wakeSentAt[m.name];
+  const note = sent ? h("div", { class: "sm pihole-note", role: "status" }, `Wake packet sent ${shortAge(Date.now() - sent)} ago. Not checked: the card shows "sent", not "awake".`) : null;
+  if (!wakeable.includes(m.name)) return h("div", { class: "sm pihole-note" }, "Not set: add a MAC address in Settings, Services to enable Wake.");
+  const btn = h("button", { class: "btn", type: "button" }, "Send wake packet");
+  btn.addEventListener("click", () => openConfirm(`Send a wake packet to "${m.name}"?`, "This sends one Wake-on-LAN packet on the local network. It does not check that the machine wakes up.", "Send packet", "btn-restart", () => linuxWake(m.name, btn)));
+  return h("div", { class: "row" }, btn, note);
+}
+async function linuxWake(name, btn) {
+  btn.disabled = true;
+  try {
+    await getJson(`/api/linux-machines/${encodeURIComponent(name)}/wake`, { method: "POST" });
+    wakeSentAt[name] = Date.now();
+    renderLinux();
+    toast(`Wake packet sent to ${name}. Not checked yet.`);
+    setTimeout(refreshAll, 1500);
+  } catch (err) {
+    toast(`Wake failed for ${name}: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+  }
 }
 /* Pair check: does each Pi-hole answer DNS, and do the configured pair agree? Read only. */
 function pihole_pairBlock(pair, rows) {
@@ -2774,7 +2801,7 @@ const SERVICES = [
   { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
   { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
-  { id: "linux", name: "Linux machines", drives: "the Linux machines section on the Infrastructure tab, next to the VMs (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES"] },
+  { id: "linux", name: "Linux machines", drives: "the Linux machines section on the Infrastructure tab, next to the VMs (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES", "LINUX_WAKE_MACS"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC"], secret: "NTFY_TOKEN" },
