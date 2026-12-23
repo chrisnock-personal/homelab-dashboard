@@ -98,3 +98,47 @@ def test_route_is_public_read_only_and_lists_the_kept_numbers(tmp_path):
     assert [v for _, v in body["series"]["calibre_books"]["points"]] == [40, 42]
     assert body["series"]["nzbget_mbps"]["points"] == []
     assert client.post("/api/service-history", json={}).status_code == 405
+
+
+def _linux_row(name, status="up", stale=False, cpu=12.5, mem=62.0):
+    figures = {"cpu_pct": cpu, "mem_pct": mem} if status != "unreachable" else None
+    return {"name": name, "status": status, "reasons": [], "figures": figures, "stale": stale}
+
+
+def test_linux_cpu_and_memory_are_kept_per_machine_for_a_day(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    now = time.time()
+    sh.record_readings(history, now, linux_rows=[_linux_row("pi-01", cpu=10.0, mem=50.0),
+                                                 _linux_row("nas-01", status="warning", cpu=40.0, mem=70.0)])
+    sh.record_readings(history, now + 3600, linux_rows=[_linux_row("pi-01", cpu=11.0, mem=51.0)])
+    history.record("linux_cpu:pi-01", 9.0, at=now - 2 * sh.DAY)  # older than a day: not in the window
+    assert [v for _, v in history.points("linux_cpu:pi-01", now + 3600)] == [10.0, 11.0]
+    assert [v for _, v in history.points("linux_mem:nas-01", now + 3600)] == [70.0]
+    history.close()
+
+
+def test_linux_rows_that_are_down_stale_or_bad_names_are_not_kept(tmp_path):
+    history = sh.ServiceHistory(tmp_path / "h.db")
+    now = time.time()
+    sh.record_readings(history, now, linux_rows=[
+        _linux_row("old-box", status="unreachable"),
+        _linux_row("pi-02", stale=True),
+        _linux_row("pi-03", cpu=None, mem=None),
+    ])
+    assert history.points("linux_cpu:old-box", now) == []
+    assert history.points("linux_cpu:pi-02", now) == []
+    assert history.points("linux_mem:pi-03", now) == []
+    assert sh.linux_series("cpu", "bad name") is None
+    assert sh.linux_series("cpu", "x" * 60) is None
+    assert history.record("linux_disk:pi-01", 5, now=now) is False
+    history.close()
+
+
+def test_linux_history_route_needs_sign_in(tmp_path):
+    app = create_app(pve_settings(), service_history_file=tmp_path / "h.db", bookmarks_file=tmp_path / "bookmarks.json")
+    client = TestClient(app, base_url=SITE)
+    assert client.get("/api/linux-history").status_code == 401
+    from conftest import sign_in_admin
+    sign_in_admin(client)
+    body = client.get("/api/linux-history").json()
+    assert body["window_hours"] == 24 and body["machines"] == {}  # no LINUX_MACHINES configured in the test

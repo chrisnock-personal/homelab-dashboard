@@ -916,6 +916,8 @@ const SOURCES = {
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
   // Kept numbers for the trend lines (#144). Not in CARD_SOURCES: the cards are drawn again when it arrives.
   history: { url: "/api/service-history", draw: () => { renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); } },
+  // Kept CPU and memory per Linux machine (#161). Signed-in only. Drawn again when it arrives.
+  linuxHistory: { url: "/api/linux-history", draw: () => renderLinux() },
   calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
@@ -992,6 +994,7 @@ function refreshAll() {
   loadChanges(); // what changed since the last visit (#21), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
   refresh("history"); // the dashed trend lines, not waited for
+  refresh("linuxHistory"); // the Linux trend lines, not waited for
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
 
@@ -1336,6 +1339,7 @@ function renderLinux() {
       m.status === "warning" && m.reasons && m.reasons.length ? h("div", { class: "sm" }, `Warning: ${m.reasons.join(", ")}`) : null,
       !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
       ...figRows,
+      linuxTrends(m.name),
       f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
       m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
   }));
@@ -1397,7 +1401,7 @@ function initTrendSwitch() {
   btn.addEventListener("click", () => {
     try { localStorage.setItem(TREND_KEY, trendsOn() ? "0" : "1"); } catch (_) { /* private mode: it applies to this visit only */ }
     paintTrendSwitch(btn);
-    renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre();
+    renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); renderLinux();
   });
 }
 function paintTrendSwitch(btn) {
@@ -1411,6 +1415,20 @@ function svcTrend(series, label) {
   const found = data && data.series && data.series[series];
   const pts = found ? found.points : [];
   if (pts.length < 2) return h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`);
+  return trendBlock(pts, label);
+}
+/* Linux machine trends (#161): CPU and memory over the kept day. Nothing is drawn until there are two readings. */
+function linuxTrends(name) {
+  if (!trendsOn()) return null;
+  const entry = store.linuxHistory, found = entry && entry.data && entry.data.machines && entry.data.machines[name];
+  if (!found) return null;
+  const cpu = found.cpu || [], mem = found.mem || [];
+  if (cpu.length < 2 && mem.length < 2) return h("div", { class: "sm svc-trend-none" }, "Needs stored history: CPU and memory. Shown after 2 saved readings.");
+  return h("div", { class: "linux-trends" },
+    cpu.length >= 2 ? trendBlock(cpu, `CPU, last ${entry.data.window_hours} h`) : null,
+    mem.length >= 2 ? trendBlock(mem, `Memory, last ${entry.data.window_hours} h`) : null);
+}
+function trendBlock(pts, label) {
   const w = 300, ht = 48, t0 = pts[0][0], t1 = pts[pts.length - 1][0];
   const vals = pts.map(p => p[1]), lo = Math.min(...vals), span = Math.max(...vals) - lo || 1;
   const xy = pts.map(([t, v]) => `${(t1 === t0 ? 0 : (t - t0) / (t1 - t0) * w).toFixed(1)},${(ht - 3 - (v - lo) / span * (ht - 6)).toFixed(1)}`).join(" ");
