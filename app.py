@@ -206,6 +206,15 @@ class SshError(Exception):
         self.timed_out = timed_out
 
 
+def _plan_speed(text: str) -> Optional[float]:
+    """An optional plan speed in Mbit/s from .env or Settings. Anything not a positive number counts as not set."""
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if 0 < value <= 100000 else None
+
+
 def _find_env_file(env: dict[str, str]) -> Optional[Path]:
     for candidate in (env.get("HOMELAB_ENV_FILE"), BASE_DIR / ".env", SYSTEM_ENV_FILE):
         if candidate and Path(candidate).is_file():
@@ -1725,9 +1734,11 @@ def create_app(
     async def get_speedtest_tracker():
         """Read-only. The newest internet speed test from Speedtest Tracker. Old figures are marked stale."""
         reader = speedtracker_now()
+        plan = {"down_mbps": _plan_speed(card_env().get("SPEED_PLAN_DOWN_MBPS", "")),
+                "up_mbps": _plan_speed(card_env().get("SPEED_PLAN_UP_MBPS", ""))}
         if not reader.configured:
-            return {"configured": False, "url": "", "row": None}
-        return {"configured": True, "url": reader.url, "row": await reader.read()}
+            return {"configured": False, "url": "", "row": None, "plan": plan}
+        return {"configured": True, "url": reader.url, "row": await reader.read(), "plan": plan}
 
     def arr_now() -> arr.ArrReader:
         env = card_env()

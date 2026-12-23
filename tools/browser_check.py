@@ -934,7 +934,7 @@ def speedtracker_checks(browser, url):
     cases = [
         ("configured", reply(good), "912.4 Mbps", None),
         ("no result", reply({**good, "state": "none", "download_mbps": None, "upload_mbps": None, "ping_ms": None, "ran_at": None}), "No result yet", None),
-        ("not measured", reply({**good, "state": "not-measured", "download_mbps": None, "upload_mbps": None, "ping_ms": None}), "Download not measured", "0 Mbps"),
+        ("not measured", reply({**good, "state": "not-measured", "download_mbps": None, "upload_mbps": None, "ping_ms": None}), "Not measured", "0 Mbps"),
         ("failed run", reply({**good, "state": "not-finished", "status": "failed", "download_mbps": None, "upload_mbps": None, "ping_ms": None}), "did not finish (failed)", "Mbps"),
         ("error", reply({**good, "ok": False, "stale": False, "state": "error", "error": "could not reach the tracker", "download_mbps": None, "upload_mbps": None, "ping_ms": None, "ran_at": None, "status": None, "at": None}), "Could not be read: could not reach the tracker", "Mbps"),
         ("old data", reply({**good, "ok": False, "stale": True, "error": "could not reach the tracker"}), "Old data", None),
@@ -1257,6 +1257,103 @@ def infra_layout_checks(browser, url):
             check("certs phone: Sort by ends, soonest first", order() == by_end, str(order()))
         check(f"certs {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         ctx.close()
+
+def services_chart_checks(browser, url):
+    """Services charts (#143): NZBGet queue bar, Sonarr and Radarr queue split, Calibre count, speed bars against an optional plan.
+    Words sit beside every colour; a missing value is never drawn as 0; no rings for Linux machines. Sample data only (192.0.2.x)."""
+    now = int(time.time())
+    nzb = {"ok": True, "stale": False, "error": None, "download_mbps": 12.5, "queue_items": 3, "remaining_mb": 1200,
+           "total_mb": 2000, "time_left_s": 96, "paused": False, "at": now}
+    arr_rows = [
+        {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
+        {"name": "Radarr", "ok": True, "stale": False, "error": None, "queued": 0, "stuck": 0, "imported_recent": 5, "missing": 62, "warnings": 2, "at": now},
+    ]
+    calibre = {"ok": True, "stale": False, "error": None, "books": 515, "at": now,
+               "recent": [{"title": "The Missing Golden Ticket (Sample)", "authors": "Roald Dahl"}]}
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": 100, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    normal = {"/api/nzbget": {"configured": True, "row": nzb}, "/api/arr": {"configured": True, "rows": arr_rows},
+              "/api/calibre": {"configured": True, "row": calibre}, "/api/speedtest-tracker": speed}
+    for name, width, height, theme in (("services-charts", 1280, 900, "dark"), ("services-charts-light", 900, 900, "light"),
+                                       ("services-charts-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides=normal)
+        page.goto(url + "#services")
+        page.wait_for_selector("#nzbget:visible")
+        page.wait_for_selector("#speedtracker:visible")
+        body = page.inner_text("#services-view")
+        check(f"{name}: NZBGet shows speed, queue and a queue bar with its words",
+              page.locator("#nzbget .svc-pill", has_text="Downloading").count() == 1 and "12.5 MB/s" in page.inner_text("#nzbget")
+              and page.locator('#nzbget [aria-label="Queue 40 percent done"]').count() == 1 and "40% of the queue done" in page.inner_text("#nzbget"))
+        check(f"{name}: Sonarr shows its stuck count as a red word, with a split bar and a legend",
+              page.locator("#arr .pihole-card", has_text="Sonarr").locator(".svc-pill.bad", has_text="10 stuck").count() == 1
+              and page.locator('#arr [aria-label="Sonarr queue: 1 running, 10 stuck"] i').count() == 2
+              and "running 1" in page.inner_text("#arr") and "stuck 10" in page.inner_text("#arr"))
+        check(f"{name}: Radarr shows health warnings in amber words",
+              page.locator("#arr .pihole-card", has_text="Radarr").locator(".svc-pill.warn", has_text="2 health warning").count() == 1)
+        check(f"{name}: Calibre shows the library count in large figures and no book spines",
+              page.locator("#calibre .svc-big", has_text="515 books").count() == 1 and page.locator("#calibre .spines").count() == 0
+              and page.locator("#calibre .svc-pill", has_text="Library read").count() == 1)
+        check(f"{name}: speed bars compare with the plan only where a plan is set",
+              page.locator('#speedtracker [aria-label="Download 32.75 of 100 Mbps plan"]').count() == 1
+              and "33% of the 100 Mbps plan" in page.inner_text("#speedtracker")
+              and page.locator('#speedtracker [aria-label^="Upload "]').count() == 0
+              and page.inner_text("#speedtracker").count("plan") == 1)
+        check(f"{name}: every colour has a word next to it", page.locator(".svc-pill").count() >= 4
+              and all(t.strip() for t in page.locator(".svc-pill").all_inner_texts()))
+        check(f"{name}: no Linux machine rings on the Services tab", page.locator("#services svg circle").count() == 0)
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+    # Problem and no-data states: words, colour classes and nothing drawn as 0
+    problem = {"/api/nzbget": {"configured": True, "row": {"ok": False, "stale": False, "error": "the login was refused", "download_mbps": None,
+                                                           "queue_items": None, "remaining_mb": None, "total_mb": None,
+                                                           "time_left_s": None, "paused": None, "at": None}},
+               "/api/arr": {"configured": True, "rows": [{"name": "Sonarr", "ok": False, "stale": False, "error": "the API key was refused",
+                                                          "queued": None, "stuck": None, "imported_recent": None, "missing": None, "warnings": None, "at": None}]},
+               "/api/calibre": {"configured": True, "row": {"ok": True, "stale": False, "error": None, "books": 0, "recent": [], "at": now}},
+               "/api/speedtest-tracker": {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": None, "up_mbps": None},
+                                          "row": {"ok": True, "stale": False, "error": None, "state": "none", "download_mbps": None,
+                                                  "upload_mbps": None, "ping_ms": None, "ran_at": None, "status": None, "old": False, "at": now}}}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=problem)
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget:visible")
+    check("problem: NZBGet down is a red word that says what to check",
+          page.locator("#nzbget .svc-pill.bad", has_text="Down").count() == 1 and "Check that the service is running" in page.inner_text("#nzbget"))
+    check("problem: Sonarr that cannot be read is red and shows no figures as 0",
+          page.locator("#arr .svc-pill.bad", has_text="Could not be read").count() == 1 and page.locator("#arr .svc-stack").count() == 0)
+    check("problem: an empty Calibre folder is grey Empty, not an error",
+          page.locator("#calibre .svc-pill.none", has_text="Empty").count() == 1 and page.locator("#calibre .svc-pill.bad").count() == 0)
+    check("problem: no speed test yet is grey and says so",
+          page.locator("#speedtracker .svc-pill.none", has_text="No test").count() == 1)
+    check("problem: the failed cards carry a red border class", page.locator(".pihole-card.svc.bad").count() >= 2)
+    check("problem: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Stale: the server stopped answering. Old figures stay visible, but no card says "fine" any more.
+    stale = {"/api/nzbget": {"configured": True, "row": {**nzb, "ok": False, "stale": True, "error": "timed out", "at": now - 900}},
+             "/api/arr": {"configured": True, "rows": [{**r, "ok": False, "stale": True, "error": "timed out", "at": now - 900} for r in arr_rows]},
+             "/api/calibre": {"configured": True, "row": {**calibre, "ok": False, "stale": True, "error": "timed out", "at": now - 900}},
+             "/api/speedtest-tracker": speed}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=stale)
+    page.goto(url + "#services")
+    page.wait_for_selector("#nzbget:visible")
+    page.wait_for_selector("#calibre:visible")
+    for area in ("#nzbget", "#arr", "#calibre"):
+        check(f"stale {area}: the card says Not answering in a warning word, not a fine one", page.locator(f"{area} .svc-pill.warn", has_text="Not answering").count() >= 1
+              and page.locator(f"{area} .svc-pill.good").count() == 0)
+    check("stale: NZBGet keeps its old figures and says when they were taken", "12.5 MB/s" in page.inner_text("#nzbget") and "Figures at" in page.inner_text("#nzbget"))
+    check("stale: Sonarr and Radarr keep their old counts under warning words", page.locator("#arr .svc-pill.warn", has_text="Not answering").count() == 2
+          and "10 stuck" in page.inner_text("#arr"))
+    check("stale: Calibre keeps its count with a warning word, and does not say Library read", "515 books" in page.inner_text("#calibre")
+          and page.locator("#calibre .svc-pill", has_text="Library read").count() == 0)
+    check("stale: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
 
 def services_checks(browser, url):
     """The Services tab: the four cards, old links to them, and what it says when none is set up. Sample data only."""
@@ -3071,6 +3168,7 @@ def main():
             "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
+            "service-charts": lambda: services_chart_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
             "family": lambda: family_checks(browser, url),

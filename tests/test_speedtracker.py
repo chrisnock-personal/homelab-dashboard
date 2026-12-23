@@ -124,7 +124,7 @@ def test_route_is_hidden_when_unset(monkeypatch, client_factory):
     monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
     resp = client_factory().get("/api/speedtest-tracker")
     assert resp.status_code == 200
-    assert resp.json() == {"configured": False, "url": "", "row": None}
+    assert resp.json() == {"configured": False, "url": "", "row": None, "plan": {"down_mbps": None, "up_mbps": None}}
 
 
 def test_route_reads_through_the_injected_transport(monkeypatch, pve_routes, people_file):

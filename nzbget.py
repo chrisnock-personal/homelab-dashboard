@@ -42,7 +42,7 @@ class NzbgetReader:
 
     def _failed(self, exc: NzbgetError) -> dict[str, Any]:
         log.warning("NZBGet could not be read: %s", exc)
-        base = self.last_good or {"download_mbps": None, "queue_items": None, "remaining_mb": None,
+        base = self.last_good or {"download_mbps": None, "queue_items": None, "remaining_mb": None, "total_mb": None,
                                   "time_left_s": None, "paused": None, "at": None}
         return {"ok": False, "stale": self.last_good is not None, "error": str(exc), **base}
 
@@ -50,7 +50,7 @@ class NzbgetReader:
         """One reading of the server. Returns a row for the card."""
         if not self.configured:
             return {"ok": False, "stale": False, "error": "NZBGet is not set up", "download_mbps": None,
-                    "queue_items": None, "remaining_mb": None, "time_left_s": None, "paused": None, "at": None}
+                    "queue_items": None, "remaining_mb": None, "total_mb": None, "time_left_s": None, "paused": None, "at": None}
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT, transport=self.transport) as client:
                 status = await self._call(client, "status")
@@ -90,11 +90,15 @@ def _figures(status: Any, groups: Any) -> dict[str, Any]:
         raise NzbgetError("the status reply was not in the expected shape")
     # NZBGet reports the rate in bytes per second; time left is remaining data divided by that rate.
     mbps = round(rate / MB, 2)
+    # The whole queue's size, so the card can show how much is done. None when NZBGet does not send the sizes.
+    sizes = [g.get("FileSizeMB") for g in groups if isinstance(g, dict)]
+    total = round(sum(sizes)) if sizes and all(_is_number(s) and s >= 0 for s in sizes) else None
     time_left = round(remaining * MB / rate) if rate > 0 and remaining > 0 else None
     return {
         "download_mbps": mbps,
         "queue_items": len(groups),
         "remaining_mb": round(remaining),
+        "total_mb": total,
         "time_left_s": time_left,
         "paused": paused,
     }
