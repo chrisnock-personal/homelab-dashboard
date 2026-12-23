@@ -196,6 +196,17 @@ table.tbl{width:100%;border-collapse:collapse}
 
 .block.collapsed > :not(.head){display:none}
 .collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
+/* Services grid (#111): cards side by side, one column on a phone. */
+.services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;align-items:start}
+.services-grid > #services-empty{grid-column:1/-1}
+section.service-card{gap:8px;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px 14px}
+section.service-card > .head{align-items:center;flex-wrap:nowrap}
+section.service-card .head h2{font-size:16px;overflow-wrap:anywhere}
+section.service-card .icon-btn{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:0;border:1px solid var(--border);border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+section.service-card .icon-btn:focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:2px}
+section.service-card .head-tools{gap:6px;flex-wrap:nowrap}
+section.service-card.collapsed .head-tools .age,section.service-card.collapsed .head-tools .refresh-one{display:none}
+section.service-card.collapsed{gap:0;padding-bottom:8px}
 .refresh-one[aria-busy=true]{opacity:.6}
 .head-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .age{font-variant-numeric:tabular-nums}.age.late{color:var(--warn);font-weight:700}
@@ -507,58 +518,58 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </section>
 </main>
 
-<main id="services-view" data-view="services" hidden>
+<main id="services-view" class="services-grid" data-view="services" hidden>
   <div id="services-empty" class="blank">Loading…</div>
-  <section class="block" id="pihole" hidden>
-    <div class="head"><div class="head-l"><h2>Pi-hole</h2></div><span class="sm">Read-only. Figures are for today, from each Pi-hole.</span></div>
+  <section class="block service-card" id="pihole" hidden title="Read-only. Figures are for today, from each Pi-hole.">
+    <div class="head"><div class="head-l"><h2>Pi-hole</h2></div></div>
     <div id="pihole-notice"></div>
     <div id="pihole-body"></div>
   </section>
 
-  <section class="block" id="nzbget" hidden>
-    <div class="head"><div class="head-l"><h2>NZBGet</h2></div><span class="sm">Read-only. Download speed and queue right now.</span></div>
+  <section class="block service-card" id="nzbget" hidden title="Read-only. Download speed and queue right now.">
+    <div class="head"><div class="head-l"><h2>NZBGet</h2></div></div>
     <div id="nzbget-notice"></div>
     <div id="nzbget-body"></div>
   </section>
 
-  <section class="block" id="arr" hidden>
-    <div class="head"><div class="head-l"><h2>Sonarr and Radarr</h2></div><span class="sm">Read-only. Downloads, recent imports and missing items.</span></div>
+  <section class="block service-card" id="arr" hidden title="Read-only. Downloads, recent imports and missing items.">
+    <div class="head"><div class="head-l"><h2>Sonarr and Radarr</h2></div></div>
     <div id="arr-notice"></div>
     <div id="arr-body"></div>
   </section>
 
-  <section class="block" id="plex" hidden>
-    <div class="head"><div class="head-l"><h2>Plex</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
+  <section class="block service-card" id="plex" hidden title="Read-only. Who is watching now and library sizes.">
+    <div class="head"><div class="head-l"><h2>Plex</h2></div></div>
     <div id="plex-notice"></div>
     <div id="plex-body"></div>
   </section>
 
-  <section class="block" id="jellyfin" hidden>
-    <div class="head"><div class="head-l"><h2>Jellyfin</h2></div><span class="sm">Read-only. Who is watching now and library sizes.</span></div>
+  <section class="block service-card" id="jellyfin" hidden title="Read-only. Who is watching now and library sizes.">
+    <div class="head"><div class="head-l"><h2>Jellyfin</h2></div></div>
     <div id="jellyfin-notice"></div>
     <div id="jellyfin-body"></div>
   </section>
 
-  <section class="block" id="qbittorrent" hidden>
-    <div class="head"><div class="head-l"><h2>qBittorrent</h2></div><span class="sm">Read-only. Speed and queue right now.</span></div>
+  <section class="block service-card" id="qbittorrent" hidden title="Read-only. Speed and queue right now.">
+    <div class="head"><div class="head-l"><h2>qBittorrent</h2></div></div>
     <div id="qbittorrent-notice"></div>
     <div id="qbittorrent-body"></div>
   </section>
 
-  <section class="block" id="calibre" hidden>
-    <div class="head"><div class="head-l"><h2>Calibre</h2></div><span class="sm">Read-only. Library size and recent additions.</span></div>
+  <section class="block service-card" id="calibre" hidden title="Read-only. Library size and recent additions.">
+    <div class="head"><div class="head-l"><h2>Calibre</h2></div></div>
     <div id="calibre-notice"></div>
     <div id="calibre-body"></div>
   </section>
 
-  <section class="block" id="music" hidden>
-    <div class="head"><div class="head-l"><h2>Music Assistant</h2></div><span class="sm">Read-only. What is playing and connected players.</span></div>
+  <section class="block service-card" id="music" hidden title="Read-only. What is playing and connected players.">
+    <div class="head"><div class="head-l"><h2>Music Assistant</h2></div></div>
     <div id="music-notice"></div>
     <div id="music-body"></div>
   </section>
 
-  <section class="block" id="speed" hidden>
-    <div class="head"><div class="head-l"><h2>Internet speed</h2></div><span class="sm">Read-only. The last speed test, from Home Assistant.</span></div>
+  <section class="block service-card" id="speed" hidden title="Read-only. The last speed test, from Home Assistant.">
+    <div class="head"><div class="head-l"><h2>Internet speed</h2></div></div>
     <div id="speed-notice"></div>
     <div id="speed-body"></div>
   </section>
@@ -3331,6 +3342,42 @@ function initSections() {
     head.append(h("div", { class: "head-tools" }, SECTION_SOURCE[sec.id] ? [age, again] : null, btn));
     if (saved.has(sec.id)) { sec.classList.add("collapsed"); btn.textContent = "Show"; btn.setAttribute("aria-expanded", "false"); }
   });
+  document.querySelectorAll("section.service-card[id]").forEach(initServiceCard);
+}
+/* Services cards (#111): small icon buttons in the corner, named after the service. A hidden card keeps only its name and a show icon. */
+/* Icon paths, drawn with DOM calls (no raw HTML). */
+const ICON_PATHS = {
+  refresh: ["M21 12a9 9 0 1 1-2.6-6.4", "M21 4v5h-5"],
+  hide: ["M3 3l18 18", "M10.6 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16 16 0 0 1-2.4 3.4", "M6.4 6.5C3.8 8.3 2.5 12 2.5 12s3.5 7 9.5 7a9.5 9.5 0 0 0 4.1-.9", "M9.9 9.9a3 3 0 0 0 4.2 4.2"],
+  show: ["M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"],
+};
+function svgIcon(kind) {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  for (const d of ICON_PATHS[kind]) { const path = document.createElementNS(NS, "path"); path.setAttribute("d", d); svg.append(path); }
+  return svg;
+}
+function initServiceCard(sec) {
+  const head = sec.querySelector(".head"), tools = head.querySelector(".head-tools");
+  const name = head.querySelector("h2").textContent;
+  const oldBtn = tools.querySelector(".collapse-btn"), oldAgain = tools.querySelector(".refresh-one");
+  const hide = h("button", { type: "button", class: "icon-btn collapse-btn", "aria-expanded": "true", "aria-label": `Hide ${name}`, title: `Hide ${name}` });
+  hide.addEventListener("click", () => {
+    const nowCollapsed = !sec.classList.contains("collapsed");
+    sec.classList.toggle("collapsed", nowCollapsed);
+    paintHide(hide, sec, name, nowCollapsed);
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...document.querySelectorAll("section.block.collapsed[id]")].map(x => x.id)));
+  });
+  paintHide(hide, sec, name, sec.classList.contains("collapsed"));
+  if (oldAgain) { oldAgain.className = "icon-btn refresh-one"; oldAgain.setAttribute("title", `Refresh ${name}`); clear(oldAgain, svgIcon("refresh")); }
+  oldBtn.remove();
+  tools.append(hide);
+}
+function paintHide(btn, sec, name, collapsed) {
+  clear(btn, svgIcon(collapsed ? "show" : "hide"));
+  btn.setAttribute("aria-expanded", String(!collapsed));
+  btn.setAttribute("aria-label", `${collapsed ? "Show" : "Hide"} ${name}`);
+  btn.setAttribute("title", `${collapsed ? "Show" : "Hide"} ${name}`);
 }
 
 /* ---------- theme ---------- */

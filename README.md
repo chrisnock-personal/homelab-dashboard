@@ -79,6 +79,10 @@ Only full `http://` and `https://` addresses work, without a user name or passwo
 Keys: `/` goes to search, `Enter` opens the first match, `Esc` clears.
 
 ## Smart home
+![Services tab with sample data: cards side by side](docs/screenshots/services-grid.png)
+
+Services cards sit side by side, one column on a phone. Each card has a refresh icon and a hide icon in its corner; a hidden card keeps only its name and a show icon. Also: [900 px light](docs/screenshots/services-grid-900.png), [phone](docs/screenshots/services-grid-phone.png).
+
 ![Smart home tab with sample data](docs/screenshots/smart-home-dark.png)
 
 Also: [light](docs/screenshots/smart-home-light.png), [phone dark](docs/screenshots/smart-home-phone-dark.png), [phone light](docs/screenshots/smart-home-phone-light.png).

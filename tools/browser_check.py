@@ -679,6 +679,35 @@ def services_checks(browser, url):
         ctx.close()
 
 
+def services_grid_checks(browser, url):
+    """Services cards sit side by side on a wide screen and stack on a phone; hide and refresh are named icon buttons. Sample data only."""
+    plex = {"error": None, "stale": False, "at": 1797984000, "streams": 1, "viewers": 1, "paused": 0, "libraries": [{"name": "Films", "items": 3}]}
+    jellyfin = {"error": None, "stale": False, "at": 1797984000, "streams": 0, "paused": 0, "watching": [], "libraries": [{"name": "Shows", "items": 12}]}
+    for name, width, height, theme in (("services-grid", 1280, 900, "dark"), ("services-grid-900", 900, 900, "light"), ("services-grid-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/plex": {"configured": True, "row": plex}, "/api/jellyfin": {"configured": True, "row": jellyfin}})
+        page.goto(url + "#services")
+        page.wait_for_selector("#plex:visible")
+        page.wait_for_selector("#jellyfin:visible")
+        boxes = page.evaluate("(['plex','jellyfin'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }))")
+        (p_left, p_top, p_bottom), (j_left, j_top, j_bottom) = boxes
+        if width >= 900:
+            check(f"{name}: two cards sit side by side", abs(p_top - j_top) < 2 and abs(p_left - j_left) > 100, str(boxes))
+        else:
+            check(f"{name}: cards stack on a phone", j_top >= p_bottom - 1 and abs(p_left - j_left) < 2, str(boxes))
+        check(f"{name}: hide and refresh are named icon buttons", page.get_by_role("button", name="Hide Plex").is_visible()
+              and page.get_by_role("button", name="Refresh Plex").is_visible() and page.get_by_role("button", name="Hide Jellyfin").count() == 1)
+        page.get_by_role("button", name="Hide Plex").click()
+        check(f"{name}: a hidden card keeps only its name and a show icon", not page.is_visible("#plex-body")
+              and page.get_by_role("button", name="Show Plex").is_visible() and not page.get_by_role("button", name="Refresh Plex").is_visible())
+        page.get_by_role("button", name="Show Plex").click()
+        check(f"{name}: showing the card brings its body back", page.is_visible("#plex-body") and page.get_by_role("button", name="Hide Plex").is_visible())
+        check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
+        check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def settings_page(page, name):
     """Show one group of the Settings tab."""
     page.click(f'#settings-view [data-page="{name}"]')
@@ -2074,7 +2103,7 @@ def main():
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
-            "services": lambda: services_checks(browser, url),
+            "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
