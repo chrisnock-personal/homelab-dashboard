@@ -91,4 +91,5 @@ def summary(entries: list[dict[str, Any]]) -> dict[str, Any]:
         "recovered": sum(1 for e in entries if e["event"] == "recovered" and e["sent"]),
         "failed": sum(1 for e in entries if not e["sent"]),
         "still_down": sorted(name for name, e in latest.items() if e["event"] == "down"),
+        "still_down_since": {name: e["time"] for name, e in latest.items() if e["event"] == "down"},
     }

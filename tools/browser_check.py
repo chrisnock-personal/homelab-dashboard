@@ -74,6 +74,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
         "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
+        "/api/alerts/history": {"keep_days": 30, "entries": [], "summary": {"sent_down": 0, "recovered": 0, "failed": 0, "still_down": [], "still_down_since": {}}},  # nothing sent, no red strip (#63)
         "/api/pihole": {"hosts": []},  # the four cards, not set up
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/nzbget": {"configured": False, "row": None},
@@ -659,6 +660,13 @@ def alert_history_checks(browser, url):
     AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Pi-hole", "down", True)
     for width, label in ((1100, "desktop"), (390, "phone")):
         ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url)
+        page.wait_for_selector("#alert-strip", state="visible")
+        strip_text = page.locator("#alert-strip").inner_text()
+        check(f"alerts {label}: the red strip names each service still down", "Not answering: Pi-hole since" in strip_text and "Not answering: Plex since" in strip_text, strip_text[:160])
+        page.get_by_role("button", name="View history").click()
+        page.wait_for_selector(".alert-history-block", state="visible")
+        check(f"alerts {label}: View history opens the history", page.locator(".alert-history-block").is_visible())
         page.goto(site.url + "#settings")
         page.locator("nav.set-nav button[data-page=alerts]").click()
         page.wait_for_selector(".alert-history-block", state="visible")
@@ -678,6 +686,33 @@ def alert_history_checks(browser, url):
         check(f"alerts {label}: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
         ctx.close()
     site.stop()
+
+
+def container_width_checks(browser, url):
+    """Issue #121: a 120-character image and a long name never push Actions out of the table, at four widths."""
+    long_image = "registry.example.test/" + "a" * 98  # 120 characters, no spaces
+    long_name = "container-" + "n" * 60
+    rows = [
+        {"id": "c1", "name": long_name, "image": long_image, "status": "running", "ports": [{"host_port": 8080, "container_port": 80, "protocol": "tcp"}], "cpu": 1, "mem_pct": 5, "mem_usage": "100MB / 8GB"},
+        {"id": "c2", "name": "short-one", "image": long_image, "status": "exited", "ports": [], "cpu": None, "mem_pct": 0, "mem_usage": ""},
+    ]
+    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "containers": [{**r, "host": "container-host-a", "host_ip": "192.0.2.10"} for r in rows]}]}
+    for width in (1456, 1280, 1040, 900):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": hosts})
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#ct-body tbody tr")
+        page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
+        wrap = page.locator("#ct-body .table-wrap").bounding_box()
+        buttons = page.locator("#ct-body tbody tr").first.locator("td.actions-cell button")
+        boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
+        inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
+        check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
+        check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        name_box = page.locator("#ct-body tbody tr").first.locator("td.name-cell").bounding_box()
+        check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
+        check(f"containers {width}px: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
 
 
 def services_checks(browser, url):
@@ -1603,7 +1638,7 @@ def signin_checks(browser, url):
     ctx.close()
 
 
-PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds")
+PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds", "/api/linux-machines")
 
 
 def gate_checks(browser, url):
@@ -1621,6 +1656,12 @@ def gate_checks(browser, url):
         page.click("#tab-family")
         page.wait_for_timeout(300)
         check(f"gate {label}: Family opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        page.click("#tab-services")
+        page.wait_for_timeout(300)
+        check(f"gate {label}: Services opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
+        check(f"gate {label}: Services hides the Linux card and shows no error while signed out",
+              page.locator("#linux").is_hidden() and page.locator("#linux-notice [role=alert]").count() == 0)
+        check(f"gate {label}: Services reads no Linux data while signed out", not any("/api/linux-machines" in url for url in asked), ", ".join(asked[:3]))
         page.click("#tab-metrics")
         page.wait_for_selector("#signin-dialog[open]")
         check(f"gate {label}: Infrastructure opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
@@ -2216,6 +2257,7 @@ def main():
             "tokens": lambda: tokens_checks(browser, url),
             "search": lambda: search_checks(browser, url),
             "alerts": lambda: alert_history_checks(browser, url),
+            "container-width": lambda: container_width_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),

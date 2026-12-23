@@ -89,7 +89,8 @@ def test_summary_counts_sent_recovered_failed_and_still_down():
         {"time": 1, "service": "Pi-hole", "event": "down", "sent": True, "reason": ""},
     ]
     result = summary(sorted(entries, key=lambda e: -e["time"]))
-    assert result == {"sent_down": 2, "recovered": 1, "failed": 1, "still_down": ["Pi-hole", "Plex"]}
+    assert result == {"sent_down": 2, "recovered": 1, "failed": 1, "still_down": ["Pi-hole", "Plex"],
+                      "still_down_since": {"Pi-hole": 1, "Plex": 4}}
 
 
 def test_a_send_that_fails_says_why_in_words():

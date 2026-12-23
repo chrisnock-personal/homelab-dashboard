@@ -99,6 +99,10 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
 .alert-filters button[aria-pressed=true]{border:2px solid var(--text);font-weight:700}
 .alert-history td.note{white-space:normal}
+.alert-strip{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--badbg);color:var(--text);border:1px solid var(--bad);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px}
+.alert-strip[hidden]{display:none}
+.alert-strip ul{margin:0;padding:0;list-style:none;flex:1 1 auto}
+.alert-strip button{min-height:44px;padding:6px 14px;border:1px solid var(--text);border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:700}
 .job{border:2px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 14px;display:grid;gap:6px}
 .job h3{margin:0;font-size:16px}
 .job dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0;font-size:13px}
@@ -153,10 +157,10 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .badge.warn{background:var(--warnbg);color:var(--warn)}
 .badge.stopped{background:var(--badbg);color:var(--bad)}
 
-.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow-x:auto;overflow-y:hidden}
 table.tbl{width:100%;border-collapse:collapse}
 .tbl th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:10px 14px;white-space:nowrap}
-.tbl td{padding:11px 14px;border-top:1px solid var(--border);vertical-align:middle}
+.tbl td{padding:11px 14px;border-top:1px solid var(--border);vertical-align:middle;overflow-wrap:anywhere}
 .tbl tr.clickable{cursor:pointer}
 .tbl tr.clickable:hover td{background:var(--surface2)}
 .tbl tr.old td{opacity:.75}
@@ -490,6 +494,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <p>This part of the dashboard is for signed-in people only.</p>
   <button type="button" id="gate-sign-in">Sign in</button>
 </section>
+<section id="alert-strip" class="alert-strip" role="status" aria-label="Services not answering" hidden></section>
 <main id="top" data-view="metrics" hidden>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
@@ -855,6 +860,7 @@ function keep(key, body, error, at) {
 function refreshAll() {
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
+  loadAlertStrip(); // the red strip (#63), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
   return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
 }
@@ -3727,8 +3733,22 @@ setInterval(() => refreshAll(), REFRESH_MS);
 setInterval(tick, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); refreshAll(); } });
 /* Only reads the last results; the server does the checking, however many pages are open. */
+/* Red strip (#63): services whose down alert was sent and that have not recovered yet. Signed in only: the history is protected. */
+async function loadAlertStrip() {
+  const strip = $("alert-strip");
+  if (!session.person) { strip.hidden = true; clear(strip); return; }
+  let data;
+  try { data = await getJson("/api/alerts/history"); } catch (err) { return; } // the strip stays as it was; the settings page shows the error
+  const since = (data.summary && data.summary.still_down_since) || {};
+  const names = (data.summary && data.summary.still_down) || [];
+  if (!names.length) { strip.hidden = true; clear(strip); return; }
+  clear(strip, h("ul", {}, names.map(name => h("li", {}, h("b", {}, "Not answering: "), `${name} since ${fmtTime(since[name] * 1000)}`))),
+    h("button", { type: "button", onclick: () => { settingsPage = "alerts"; location.hash = "#settings"; if (settings) renderSettings(); } }, "View history"));
+  strip.hidden = false;
+}
 function refreshStatus() {
   if (document.hidden) return;
+  loadAlertStrip();
   if (currentView === "bookmarks") loadBookmarks();
   if (currentView === "home" || currentView === "services") loadSmartHome();
   if (currentView === "backups") loadJobs();
