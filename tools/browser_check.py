@@ -118,22 +118,27 @@ def wake_checks(browser, url):
     ctx.close()
 
 
-def container_history_sample(range_name="day", empty=False):
-    """Made-up history for one container (#224), shaped like the server's reply: CPU, Memory, Disk and Network over
-    24 hours of 5-minute points, with a gap where the host could not be read. empty=True is a container with no data yet."""
+def container_history_sample(range_name="day", empty=False, hourly=False):
+    """Made-up history for one container (#224), shaped like the server's reply: CPU, Memory, Disk and Network with a
+    peak per point (pk, drawn as the dashed line). Day has 5-minute points; hourly=True is a rolled-up range (one point
+    an hour, older than 7 days) where each point's peak is higher than its average. A gap is no value, never zero.
+    empty=True is a container with no data yet."""
     now = int(time.time())
-    times = [now - (288 - i) * 300 for i in range(288)]
+    step = 3600 if hourly else 300
+    times = [now - (287 - i) * step for i in range(288)]
     def value(i, base, span):
         return None if empty or 100 <= i < 130 else round(base + i % span, 1)  # the gap: no value, never zero
+    def peak(i, v):
+        return None if v is None else round(v + (3 + i % 4 if hourly else 0), 1)
     specs = [("CPU", "% of a core", lambda i: value(i, 12, 7)),
              ("Memory", "MiB", lambda i: value(i, 40, 10)),
              ("Disk", "kB/s", lambda i: value(i, 50, 5)),
              ("Network", "kB/s", lambda i: value(i, 120, 9))]
     metrics = []
     for label, unit, fn in specs:
-        pts = [{"t": t, "v": fn(i)} for i, t in enumerate(times)]
+        pts = [{"t": t, "v": fn(i), "pk": peak(i, fn(i))} for i, t in enumerate(times)]
         known = [p["v"] for p in pts if p["v"] is not None]
-        metrics.append({"label": label, "unit": unit, "points": pts,
+        metrics.append({"label": label, "unit": unit, "points": pts, "peakKey": "pk",
                         "current": known[-1] if known else None, "current_source": "saved",
                         "average": round(sum(known) / len(known), 1) if known else None,
                         "peak": max(known) if known else None})
@@ -1059,6 +1064,29 @@ def container_history_checks(browser, url):
     check("container history on a phone: the pop-up fits the width", box is not None and box["width"] <= 390 and box["x"] >= 0, str(box))
     check("container history on a phone: four charts are there", page.locator("#history-body .hchart").count() == 4)
     check("container history on a phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # A rolled-up range (hourly points, older than 7 days): every chart keeps its dashed peak line, so spikes still show.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/container-history": container_history_sample(range_name="year", hourly=True)})
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    page.locator("#ct-body tr.clickable").first.locator("td.name-cell").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    # A gap splits a line into runs, so count the charts that have a line, not the polylines.
+    peak_charts = page.locator("#history-body .hchart:has(svg polyline.peak-line)").count()
+    solid_charts = page.locator("#history-body .hchart:has(svg polyline.hline:not(.peak-line))").count()
+    check("container history hourly: each of the four charts draws a dashed peak line", peak_charts == 4, str(peak_charts))
+    check("container history hourly: each chart also keeps its solid average line", solid_charts == 4, str(solid_charts))
+    check("container history hourly: the dashed line sits above the average for the spikes", page.evaluate("""() => {
+        const c = document.querySelector('#history-body .hchart svg');
+        const pk = c.querySelector('polyline.peak-line').getAttribute('points').split(' ')[0].split(',')[1];
+        const av = c.querySelector('polyline.hline:not(.peak-line)').getAttribute('points').split(' ')[0].split(',')[1];
+        return Number(pk) < Number(av);
+    }"""))
+    key_lines = page.locator("#history-body .peak-key").count()
+    check("container history hourly: the dashed line is explained under each chart", key_lines == 4 and "Dashed line: peak" in page.inner_text("#history-body .hchart"), str(key_lines))
+    check("container history hourly: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
     # The VM pop-up is unchanged: four charts, Hour, Day and Week only.

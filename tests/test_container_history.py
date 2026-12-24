@@ -238,6 +238,8 @@ def test_history_view_has_the_same_shape_and_units_as_the_vm_pop_up():
     assert cpu["unit"] == "% of a core" and cpu["current"] == 70.0 and cpu["peak"] == 80.0
     assert mem["unit"] == "MiB" and mem["current"] == 2.0 and mem["peak"] == 3.0
     assert disk["current"] == 1.0 and net["current"] == 2.0
-    assert mem["points"][1] == {"t": 300, "v": None}, "a gap is no value, never zero"
+    assert mem["points"][1] == {"t": 300, "v": None, "pk": None}, "a gap is no value, never zero"
     assert disk["points"][0]["v"] is None
+    assert mem["points"][2] == {"t": 600, "v": 2.0, "pk": 3.0}, "the peak of each point is kept for the dashed line"
+    assert cpu["peakKey"] == "pk" and mem["peakKey"] == "pk", "every metric names its peak line"
     assert cpu["average"] == 60.0

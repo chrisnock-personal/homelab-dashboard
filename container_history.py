@@ -317,11 +317,13 @@ def history_view(host: str, name: str, window: str, points: list[dict[str, Any]]
             avg, peak = p[key]
             value = None if avg is None else round(scale(avg), 1)
             top = None if peak is None else round(scale(peak), 1)
-            pts.append({"t": p["t"], "v": value})
+            pk = None if value is None else (top if top is not None else value)
+            pts.append({"t": p["t"], "v": value, "pk": pk})
             if value is not None:
                 values.append(value)
-                peaks.append(top if top is not None else value)
-        metrics.append({"label": label, "unit": unit, "points": pts,
+                peaks.append(pk)
+        # "pk" is the peak per point: the chart draws it as the dashed line (peakKey), so hourly data shows spikes.
+        metrics.append({"label": label, "unit": unit, "points": pts, "peakKey": "pk",
                         "current": values[-1] if values else None, "current_source": "saved",
                         "average": round(sum(values) / len(values), 1) if values else None,
                         "peak": max(peaks) if peaks else None})
