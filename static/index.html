@@ -188,7 +188,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
 
 .badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
-.backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}.cert,.cert-day{white-space:nowrap}
+.backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}.cert,.cert-day,.cert-addr{white-space:nowrap}
 .badge.running{background:var(--goodbg);color:var(--good)}
 .badge.bad{background:var(--badbg);color:var(--bad)}
 .badge.warn{background:var(--warnbg);color:var(--warn)}
@@ -1310,7 +1310,7 @@ function renderCerts() {
   setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "");
   const sort = sortState("certs", CERT_COLS, true);
   const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
-    h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono" }, c.address))),
+    h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono cert-addr" }, c.address))),
     h("td", { "data-label": "Time left" }, h("span", { class: `cert backup ${old || c.state === "unknown" || c.state === "pending" ? "u" : c.state}` }, certDays(c))),
     h("td", { "data-label": "Ends" }, c.not_after === null ? h("span", { class: "sm" }, "unknown") : h("span", { class: "cert-day" }, day(c.not_after))),
     h("td", { "data-label": "Good to know" }, h("div", { class: "cert-notes" },
