@@ -1182,14 +1182,14 @@ function backupWords(vm) {
   if (store.backups.error || !b || b.state === "unknown") return ["Backup state unknown", "u"];
   if (b.state === "skipped") return ["Not backed up on purpose", ""];
   if (b.state === "none") return ["No backup found", "bad"];
-  return [`Backed up ${agoWords(b.age)}`, { ok: "ok", warn: "warn", bad: "bad" }[b.state] || "u"];
+  return [`Backup ${agoWords(b.age).replace(/ ago$/, "")} old`, { ok: "ok", warn: "warn", bad: "bad" }[b.state] || "u"];
 }
 function backupLine(vm) {
   const [words, cls] = backupWords(vm), b = backupOf(vm), fresh = b && !store.backups.error;
   const notes = [];
-  if (fresh && b.failed_age !== null) notes.push(`Last try failed, ${agoWords(b.failed_age)}`);
-  if (fresh && b.running) notes.push("A backup is running now");
-  return [h("div", { class: "stat" }, h("span", {}, "Backup"), h("span", { class: `backup ${cls}` }, words)), notes.map(n => h("div", { class: "sm" }, n))];
+  if (fresh && b.failed_age !== null) notes.push(["Last try failed", "bad"]);
+  if (fresh && b.running) notes.push(["A backup is running now", ""]);
+  return [h("div", { class: "stat" }, h("span", {}, "Backup"), h("span", { class: `backup ${cls}` }, words)), notes.map(([n, c]) => h("div", { class: `sm ${c}` }, n))];
 }
 /* ---------- certificates ---------- */
 function certDays(c) {
@@ -1352,7 +1352,7 @@ function internetFor(secs) {
 const NET_STALE_S = 300; // the server checks every minute; no check for five minutes is shown as unknown
 function internetStatus(data, now) {
   const down = data.state === "down", count = (data.targets || []).length;
-  if (down) return { level: "bad", icon: "✕", word: "Outage now", detail: `Down for ${internetFor(Math.max(0, Math.round(now - data.since)))}.` };
+  if (down) return { level: "bad", icon: "✕", word: "Down now", detail: `Down for ${internetFor(Math.max(0, Math.round(now - data.since)))}.` };
   if (!data.last_check) return { level: "off", icon: "○", word: "Waiting for the first check", detail: "The server has not checked the addresses yet." };
   const age = Math.max(0, Math.round(now - data.last_check));
   if (age > NET_STALE_S) return { level: "off", icon: "○", word: "Status unknown", detail: `Last check ${internetFor(age)} ago. The server has not checked for a while.` };
@@ -1469,7 +1469,7 @@ function renderHostReport() {
   clear($("hosthealth-notice"), errorNotice(entry, "Host health"),
     data && !data.available && data.problem ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not available. "), data.problem) : null,
     data && data.stale ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "The copy is old. "), "It has not been updated for over two hours, so these states may be out of date.") : null);
-  const pillFor = { good: ["Good", "good"], warning: ["Warn", "warn"], bad: ["Bad", "bad"] };
+  const pillFor = { good: ["Good", "good"], warning: ["Needs attention", "warn"], bad: ["Failing", "bad"] };
   clear($("hosthealth-body"), rows.map(r => {
     const [label, cls] = pillFor[r.status] || pillFor.warning;
     return h("div", { class: `card vm host-card host-${cls}`, "data-find": `host:${r.name}`, "aria-label": r.name },
@@ -1703,7 +1703,7 @@ function renderNzbget() {
       svcTrend("nzbget_mbps", "Download speed, last 24 hours"));
   }
   // Old figures are kept, but the card must not say the service is fine now.
-  if (r.stale) { level = "warn"; word = "Not answering"; }
+  if (r.stale) { level = "bad"; word = "Not answering"; }
   clear($("nzbget-body"), h("div", { class: "pihole-grid" },
     svcCard("NZBGet", level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
@@ -1784,7 +1784,7 @@ function renderArr() {
         h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"),
         svcTrend(`arr_imports_${String(r.name).toLowerCase()}`, `${r.name} imports in the last 7 days, over time`));
     }
-    if (r.stale) { level = "warn"; word = "Not answering"; }
+    if (r.stale) { level = "bad"; word = "Not answering"; }
     return svcCard(r.name, level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null]);
   });
@@ -1816,7 +1816,7 @@ function renderCalibre() {
       svcTrend("calibre_books", "Books in the library, last 30 days"),
       grownLine("calibre_books"));
   }
-  if (r.stale) { level = "warn"; word = "Not answering"; }
+  if (r.stale) { level = "bad"; word = "Not answering"; }
   clear($("calibre-body"), h("div", { class: "pihole-grid" },
     svcCard("Calibre", level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null])));
@@ -2005,7 +2005,7 @@ function renderStorage() {
   const items = entry.data.items || [];
   const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
   setDefaultOpen("storage", nearlyFull > 0 || !items.length || !!entry.error); // a pool at 85% or more needs a look
-  const state = entry.error ? ["bad", "Could not be read"] : !items.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", `${nearlyFull} nearly full`] : ["good", "All good"];
+  const state = entry.error ? ["bad", "Could not be read"] : !items.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", "Nearly full"] : ["good", "All good"];
   setFoldState("storage", state[0], state[1], items.length ? `Show ${items.length} pool${items.length === 1 ? "" : "s"}` : "");
   $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
@@ -2059,7 +2059,7 @@ function renderVms() {
     const memText = fromVm || isLxc
       ? `${vm.mem} / ${vm.maxmem} GB (${memP}%)`
       : `${vm.mem} / ${vm.maxmem} GB (includes cache)`;
-    const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm" }, `old, read ${ageMin} min ago`) : null;
+    const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm warn" }, `Old: read ${ageMin} min ago`) : null;
     const cpuP = Math.min(100, Math.round(vm.cpu || 0));
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
     // History is kept for the main host only; another host's VM id could match one of ours.
