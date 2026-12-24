@@ -1,6 +1,10 @@
 """Shared fixtures: fake Proxmox (httpx MockTransport) and fake SSH runner. No network, no real hosts."""
+import atexit
 import json
 import os
+import shutil
+import tempfile
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,11 +12,38 @@ import pytest
 # Tests never touch a real config.db: the settings database is in memory unless a test sets its own.
 os.environ.setdefault("CONFIG_DB", ":memory:")
 os.environ.setdefault("SECRETS_DB", ":memory:")
+# Data files (people, activity, history databases) go to a temporary folder, never the app folder (#201).
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="homelab-test-data-")
+os.environ["HOMELAB_DATA_DIR"] = _TEST_DATA_DIR
+atexit.register(shutil.rmtree, _TEST_DATA_DIR, True)
 
 import app as app_module  # noqa: E402
 from people import PeopleStore
 from app import Settings, SshError, create_app
 from fastapi.testclient import TestClient
+
+DATA_SUFFIXES = (".json", ".jsonl", ".db", ".bak")
+
+
+def _app_data_snapshot():
+    """Size and mtime of each data file in the app folder (the folder next to app.py)."""
+    snap = {}
+    for path in app_module.BASE_DIR.iterdir():
+        if path.is_file() and path.suffix in DATA_SUFFIXES:
+            stat = path.stat()
+            snap[path.name] = (stat.st_size, stat.st_mtime_ns)
+    return snap
+
+
+@pytest.fixture(autouse=True, scope="session")
+def app_folder_is_not_changed_by_tests():
+    """Guard for #201: a test run must not create or change data files in the app folder."""
+    before = _app_data_snapshot()
+    yield
+    after = _app_data_snapshot()
+    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    assert not changed, f"the test run changed data files in the app folder: {changed}"
+
 
 NODE = "pve-node"
 SITE = "http://192.0.2.80"  # where the tests "open" the dashboard

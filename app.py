@@ -100,18 +100,20 @@ from smarthome import (
 log = logging.getLogger("homelab-dashboard")
 
 BASE_DIR = Path(__file__).resolve().parent
+# Where the data files (people, bookmarks, history databases) are kept. Tests set HOMELAB_DATA_DIR to a temporary folder (#201).
+DATA_DIR = Path(os.environ.get("HOMELAB_DATA_DIR") or BASE_DIR).resolve()
 STATIC_DIR = BASE_DIR / "static"
 SYSTEM_ENV_FILE = Path("/opt/homelab-dashboard/.env")
-BOOKMARKS_FILE = BASE_DIR / "bookmarks.json"
-PEOPLE_FILE = BASE_DIR / "people.json"
-CHORES_FILE = BASE_DIR / "chores.json"
-EVENTS_FILE = BASE_DIR / "events.json"
-ACTIVITY_FILE = BASE_DIR / "activity.jsonl"
-ALERT_HISTORY_FILE = BASE_DIR / "alert_history.jsonl"
-MORNING_FILE = BASE_DIR / "morning_summary.json"  # last day sent and the log; not committed
-SERVICE_HISTORY_FILE = BASE_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
-INTERNET_OUTAGES_FILE = BASE_DIR / "internet-outages.db"  # times of outages only, for the Services card (#167)
-CHANGES_FILE = BASE_DIR / "changes.json"
+BOOKMARKS_FILE = DATA_DIR / "bookmarks.json"
+PEOPLE_FILE = DATA_DIR / "people.json"
+CHORES_FILE = DATA_DIR / "chores.json"
+EVENTS_FILE = DATA_DIR / "events.json"
+ACTIVITY_FILE = DATA_DIR / "activity.jsonl"
+ALERT_HISTORY_FILE = DATA_DIR / "alert_history.jsonl"
+MORNING_FILE = DATA_DIR / "morning_summary.json"  # last day sent and the log; not committed
+SERVICE_HISTORY_FILE = DATA_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
+INTERNET_OUTAGES_FILE = DATA_DIR / "internet-outages.db"  # times of outages only, for the Services card (#167)
+CHANGES_FILE = DATA_DIR / "changes.json"
 CHANGES_INTERVAL = 120.0  # seconds between change checks
 SESSION_COOKIE = "homelab_session"
 
@@ -125,9 +127,9 @@ PUBLIC_API = re.compile(
 )
 # FastAPI's API reference pages list every route, so they need a signed-in person too (issue #128).
 API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
-SMARTHOME_FILE = BASE_DIR / "smarthome.json"
-BACKUP_JOBS_FILE = BASE_DIR / "backup_jobs.json"
-JOB_STATUS_FILE = BASE_DIR / "job-status.json"
+SMARTHOME_FILE = DATA_DIR / "smarthome.json"
+BACKUP_JOBS_FILE = DATA_DIR / "backup_jobs.json"
+JOB_STATUS_FILE = DATA_DIR / "job-status.json"
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
