@@ -3799,6 +3799,47 @@ def newest_card_checks(browser, url):
     ctx.close()
 
 
+def restore_test_checks(browser, url):
+    """Issue #133 step 1: each backup job shows its last restore test in words (tested, method only, due, failed, never),
+    and a grouped job's items show theirs. Sample data only; the payload has the shape the API gives."""
+    def rec(state, label, detail=""):
+        return {"state": state, "label": label, "age": None, "detail": detail}
+    def job(name, restore, **more):
+        return {"name": name, "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": "ok", "words": "OK", "age": 3600,
+                "result": "1.2 GB copied", "restore": restore, **more}
+    group = {"name": "Weekly tidy-up", "kind": "automation", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Sunday 05:00",
+             "destination": "NAS backup share", "note": "", "state": "ok", "words": "OK: 2 of 2", "age": 7200, "result": "", "restore": rec("due", "Restore test due, last 100 days ago"),
+             "items": [{"name": "Old logs", "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200,
+                        "restore": rec("due", "Restore test due, last 100 days ago")},
+                       {"name": "Temporary files", "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200,
+                        "restore": rec("tested", "Restore tested 3 days ago")}]}
+    listed = [job("Photo library backup", rec("tested", "Restore tested 3 days ago", "25 tables, 0 errors")),
+              job("Proxy config backup", rec("method", "Method tested only, 3 days ago")),
+              job("VM backups", rec("due", "Restore test due, last 100 days ago")),
+              job("Health checks", rec("failed", "Restore test failed 2 days ago")),
+              job("Mail archive", rec("never", "Never tested")), group]
+    expect = {"Photo library backup": ("tested", "Restore tested 3 days ago"), "Proxy config backup": ("method", "Method tested only, 3 days ago"),
+              "VM backups": ("due", "Restore test due, last 100 days ago"), "Health checks": ("failed", "Restore test failed 2 days ago"),
+              "Mail archive": ("never", "Never tested")}
+    for width, theme in ((1280, "dark"), (390, "light")):
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job", state="attached")
+        for name, (state, label) in expect.items():
+            card = page.locator("article.job", has_text=name).first
+            got = card.locator("p.restore").first
+            ok = got.count() == 1 and got.get_attribute("class") == f"restore {state}" and label in got.inner_text()
+            check(f"restore {width}px: {name} says '{label}'", ok, got.inner_text() if got.count() else "no line")
+        grouped = page.locator("article.job", has_text="Weekly tidy-up").first
+        items = grouped.inner_text()
+        check(f"restore {width}px: a group's items each say their restore test", "Restore test due, last 100 days ago" in items and "Restore tested 3 days ago" in items, items[-200:])
+        check(f"restore {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"restore {width}px: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3832,6 +3873,7 @@ def main():
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
+            "restore-test": lambda: restore_test_checks(browser, url),
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),

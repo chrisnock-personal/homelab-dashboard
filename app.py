@@ -2137,7 +2137,7 @@ def create_app(
             schedule = live["schedule"]
             if schedule is None:
                 schedule = f"Not read (listed: {job['schedule']})" if job["schedule"] else "Not read"
-            out.append({**job, **live, "schedule": schedule})
+            out.append(jobs.with_restore({**job, **live, "schedule": schedule}, entries, now))
         return {"configured": True, "error": None, "jobs": out,
                 "status_read": entries is not None, "status_problem": status_problem}
 

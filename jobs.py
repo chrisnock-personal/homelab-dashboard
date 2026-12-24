@@ -22,6 +22,9 @@ STATUS_MAX_AGE = 3 * 3600  # an older status file says nothing about today
 CLOCK_SLACK = 300
 STATE_WORDS = {"failed": "Failed", "missed": "Missed", "not_checked": "Not checked", "waiting": "Waiting", "ok": "OK", "off": "Off"}  # worst first
 QUIET = ("off", "waiting")  # said by the file with "ok": null; neither good nor bad
+RESTORE_SCOPES = ("stored", "method")  # stored: a saved backup was restored; method: a throwaway copy proves the script only
+RESTORE_DEFAULT_DAYS = 90  # a restore test older than this is due (the owner can set max_age_days per job or item)
+RESTORE_ORDER = ("failed", "due", "never", "method", "tested")  # worst first, for a job with items
 
 
 class JobsError(Exception):
@@ -196,11 +199,63 @@ def entry_status(entry: Any, now: float) -> dict[str, Any]:
     return {"state": state, "words": STATE_WORDS[state], "result": result, "age": age}
 
 
+def _age_words(age: int) -> str:
+    """Seconds since a test, in short words: "less than an hour ago", "5 h ago", "3 days ago"."""
+    if age < 3600:
+        return "less than an hour ago"
+    if age < DAY:
+        return f"{age // 3600} h ago"
+    days = age // DAY
+    return "1 day ago" if days == 1 else f"{days} days ago"
+
+
+def restore_status(raw: Any, now: float) -> dict[str, Any]:
+    """The last restore test of a job or item, from its entry in job-status.json (optional `restore_test`).
+
+    The file is written by another program: a missing, odd or future record counts as never tested. A newer failure
+    replaces an older pass because only one record is kept. A pass is due after max_age_days (default 90).
+    """
+    never = {"state": "never", "label": "Never tested", "age": None, "detail": ""}
+    if not isinstance(raw, dict) or not _time(raw.get("at")) or raw["at"] > now + CLOCK_SLACK:
+        return never
+    if raw.get("scope") not in RESTORE_SCOPES or type(raw.get("ok")) is not bool:
+        return never
+    age = max(0, round(now - raw["at"]))
+    days = raw.get("max_age_days", RESTORE_DEFAULT_DAYS)
+    if type(days) is not int or not 1 <= days <= 3650:
+        days = RESTORE_DEFAULT_DAYS
+    words = _clean(raw.get("words"))
+    detail = "" if IPV4_RE.search(words) else words  # no IP addresses on the page
+    if raw["ok"] is False:
+        state, label = "failed", f"Restore test failed {_age_words(age)}"
+    elif age > days * DAY:
+        state, label = "due", f"Restore test due, last {_age_words(age)}"
+    elif raw["scope"] == "method":
+        state, label = "method", f"Method tested only, {_age_words(age)}"
+    else:
+        state, label = "tested", f"Restore tested {_age_words(age)}"
+    return {"state": state, "label": label, "age": age, "detail": detail}
+
+
+def _restore_record(entry: Any) -> Any:
+    return entry.get("restore_test") if isinstance(entry, dict) else None
+
+
+def with_restore(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
+    """The restore test on a job and on each of its items. A job with items takes its worst item's test."""
+    entries = entries or {}
+    if not job["items"]:
+        return {**job, "restore": restore_status(_restore_record(entries.get(job["name"])), now)}
+    items = [{**item, "restore": restore_status(_restore_record(entries.get(f"{job['name']}/{item['name']}")), now)} for item in job["items"]]
+    worst = min((item["restore"] for item in items), key=lambda r: RESTORE_ORDER.index(r["state"]))
+    return {**job, "items": items, "restore": worst}
+
+
 def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
     """A job without a source, with what the status file says. A grouped job takes its worst item."""
     entries = entries or {}
     if not job["items"]:
-        return {**job, **entry_status(entries.get(job["name"]), now)}
+        return with_restore({**job, **entry_status(entries.get(job["name"]), now)}, entries, now)
     items = [{**item, **entry_status(entries.get(f"{job['name']}/{item['name']}"), now)} for item in job["items"]]
     state = min((item["state"] for item in items), key=list(STATE_WORDS).index)
     worst = [item for item in items if item["state"] == state]
@@ -211,4 +266,4 @@ def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: flo
     elif state == "not_checked" and len(worst) == len(items):
         words = STATE_WORDS[state]
     # The oldest run of them, so "ran in the last 24 hours" is only said when all of them did.
-    return {**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}
+    return with_restore({**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}, entries, now)
