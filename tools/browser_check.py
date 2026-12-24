@@ -3149,6 +3149,95 @@ def memory_gap(page, name):
     }""", name)
 
 
+def job_log_checks(browser, url):
+    """#219: a card's "View log" opens the newest run's log in a centred pop-up. A job without a log says so; a long
+    log shows the newest lines; a failed read says why. Secret-looking lines are removed by the server (unit tests).
+    Log replies are mocked in the browser; sample names only."""
+    def job(name, kind, state, words, source=None, **more):
+        return {"name": name, "kind": kind, "source": source, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
+    listed = [job("Health checks", "automation", "not_checked", "Not checked"),
+              job("Proxy config backup", "backup", "not_checked", "Not checked"),
+              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00"),
+              job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
+              job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200)]
+    listed = [{**entry, "index": n} for n, entry in enumerate(listed)]  # the list route numbers each job
+    short = {"name": "VM backups", "log": ["INFO: starting backup: VM 101 (sample)", "[line removed: it may hold a secret]",
+                                            "INFO: 101: OK", "INFO: Backup finished"],
+             "truncated": False, "task": {"started": 1798333200, "ended": 1798333500, "status": "OK", "running": False},
+             "message": None}
+    long_log = {"name": "Photo library backup", "log": [f"INFO: line {n}" for n in range(1, 501)], "truncated": True,
+                "task": {"started": 1798333200, "ended": 1798333500, "status": "OK", "running": False}, "message": None}
+    nolog = {"name": "Weekly tidy-up", "log": None, "truncated": False, "task": None,
+             "message": "This job does not keep a log yet. Only its status is read."}
+    replies = {2: short, 3: long_log, 4: nolog}
+    for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+
+        hold = [False]  # while True, the Photo library reply is kept back and sent later (a slow reply)
+        held = []
+
+        def answer(route, request):
+            index = int(urlparse(request.url).path.split("/")[3])
+            if index == 1:  # the Proxy config card: the read fails
+                return route.fulfill(status=503, json={"detail": "The backup task list could not be read"})
+            if index == 3 and hold[0]:
+                held.append(route)
+                return None
+            return route.fulfill(json=replies[index])
+        page.route("**/api/jobs/*/log", answer)
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job")
+        page.locator(".job", has_text="VM backups").get_by_role("button", name="View log").click()
+        page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
+        text = page.locator("[data-testid=job-log-text]").inner_text()
+        check(f"{name}: a card opens the newest run's log", "INFO: 101: OK" in text and "Backup finished" in text, text[:120])
+        check(f"{name}: a line that may hold a secret is shown as a removed line", "[line removed: it may hold a secret]" in text)
+        box = page.locator("#job-log-dialog").bounding_box()
+        centre_x = box["x"] + box["width"] / 2
+        centre_y = box["y"] + box["height"] / 2
+        vw, vh = page.viewport_size["width"], page.viewport_size["height"]
+        check(f"{name}: the pop-up is centred on the screen", abs(centre_x - vw / 2) < 40 and abs(centre_y - vh / 2) < 60,
+              f"centre {centre_x:.0f},{centre_y:.0f} in {vw}x{vh}")
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Weekly tidy-up").get_by_role("button", name="View log").click()
+        page.wait_for_selector("[data-testid=job-log-missing]")
+        check(f"{name}: a job without a log says so, and shows no log box",
+              "does not keep a log yet" in page.locator("[data-testid=job-log-missing]").inner_text()
+              and page.locator("[data-testid=job-log-text]").count() == 0)
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
+        page.wait_for_selector("[data-testid=job-log-text]")
+        log_box = page.locator("[data-testid=job-log-text]")
+        scrolls = log_box.evaluate("el => el.scrollHeight > el.clientHeight && el.scrollTop > 0")
+        check(f"{name}: a long log opens at its end, scrolls, and says older lines are left out",
+              scrolls and "Older lines are left out" in page.locator("#job-log-dialog").inner_text(),
+              f"scrolled {scrolls}")
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Proxy config").get_by_role("button", name="View log").click()
+        page.wait_for_selector("#job-log-dialog[open] [role=alert]")
+        check(f"{name}: a failed read shows its reason", "could not be read" in page.locator("#job-log-dialog[open] [role=alert]").inner_text())
+        # A slow reply for an earlier pop-up must not replace the one that is open now.
+        page.keyboard.press("Escape")
+        hold[0] = True
+        page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
+        page.wait_for_timeout(300)
+        page.keyboard.press("Escape")
+        hold[0] = False
+        page.locator(".job", has_text="VM backups").get_by_role("button", name="View log").click()
+        page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
+        if held:
+            held[0].fulfill(json=long_log)
+        page.wait_for_timeout(500)
+        late = page.locator("[data-testid=job-log-text]").inner_text()
+        check(f"{name}: a late reply does not fill the pop-up that is open now",
+              len(held) == 1 and "INFO: 101: OK" in late and "line 500" not in late, f"held {len(held)}; {late[:80]}")
+        real = [e for e in errors if "status of 503" not in e]
+        check(f"{name}: no console errors besides the mocked 503", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def backup_checks(browser, url):
     """Issue #18: backup age in words and colour; what cannot be read is never green."""
     def colour(page, name):
@@ -4650,6 +4739,7 @@ def main():
         groups = {
             "overview": lambda: overview_checks(browser, url),
             "backups": lambda: backup_checks(browser, metrics_url),
+            "job-logs": lambda: job_log_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),

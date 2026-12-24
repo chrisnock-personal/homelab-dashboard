@@ -77,6 +77,7 @@ import config_store
 import diskforecast
 import history
 import secrets_store
+import job_logs
 import jobs
 from activity_log import ActionLog, ActivityError, day_epoch
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
@@ -2213,8 +2214,46 @@ def create_app(
             if schedule is None:
                 schedule = f"Not read (listed: {job['schedule']})" if job["schedule"] else "Not read"
             out.append(jobs.with_restore({**job, **live, "schedule": schedule}, entries, now))
+        for position, row in enumerate(out):  # the position in backup_jobs.json; the log URL uses it (#219)
+            row["index"] = position
         return {"configured": True, "error": None, "jobs": out,
                 "status_read": entries is not None, "status_problem": status_problem}
+
+    @app.get("/api/jobs/{index}/log")
+    def job_log(index: int) -> dict[str, Any]:
+        """Read-only. The log of the newest backup run of a Proxmox job (#219). Secret-looking lines are
+        removed and only the newest lines are returned. A job without a log says so."""
+        try:
+            listed = jobs.load_jobs(jobs_file)
+        except jobs.JobsError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        if not listed or not 0 <= index < len(listed):
+            raise HTTPException(status_code=404, detail="Unknown job")
+        job = listed[index]
+        if job["source"] != jobs.PROXMOX:
+            return {"name": job["name"], "log": None, "truncated": False, "task": None,
+                    "message": "This job does not keep a log yet. Only its status is read."}
+        try:
+            tasks = backups.valid_tasks(pve_call("GET", "/nodes/{node}/tasks?typefilter=vzdump&source=all&limit=20", HINT_SYS_AUDIT))
+        except (HTTPException, ValueError):
+            raise HTTPException(status_code=503, detail="The backup task list could not be read")
+        if not tasks:
+            return {"name": job["name"], "log": None, "truncated": False, "task": None,
+                    "message": "No backup run is listed yet."}
+        task = tasks[0]
+        upid = quote(task["upid"], safe="")
+        try:  # every page, so the newest lines are the real end of the run
+            rows = job_logs.read_all(lambda start, limit: pve_call(
+                "GET", f"/nodes/{{node}}/tasks/{upid}/log?start={start}&limit={limit}", HINT_SYS_AUDIT))
+        except HTTPException:
+            raise HTTPException(status_code=503, detail="The log of the newest run could not be read")
+        except job_logs.TooLong:
+            raise HTTPException(status_code=503, detail="The log of the newest run is too long to show")
+        shown, cut = job_logs.clean(row.get("t") if isinstance(row, dict) else None for row in rows)
+        ended = task.get("endtime")
+        return {"name": job["name"], "log": shown, "truncated": cut, "message": None,
+                "task": {"started": task["starttime"], "ended": ended, "status": task.get("status") or "",
+                         "running": jobs.is_running(task)}}
 
     def proxmox_runs(tasks_allowed: bool) -> dict[str, Any]:
         """Schedule, retention, next and last run of the VM backups. Read-only; what is refused is left out."""
