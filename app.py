@@ -1712,7 +1712,9 @@ def create_app(
         return out
 
     morning_state = morning.SummaryState(morning_file)
-    clock = morning_clock or datetime.now
+    def clock() -> datetime:
+        # The summary time is in the chosen zone, not the server's clock (#189). Tests pass morning_clock.
+        return morning_clock() if morning_clock else morning.local_now(card_env().get("MORNING_SUMMARY_TZ", ""))
 
     def morning_now() -> morning.Settings:
         env = card_env()

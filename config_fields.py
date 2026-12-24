@@ -130,6 +130,14 @@ def check_morning_mode(text: str) -> str:
     return value or "off"
 
 
+def check_morning_zone(text: str) -> str:
+    import morning
+    value = (text or "").strip()
+    if morning.parse_zone(value) is None:
+        raise ValueError("Use a time zone name such as Europe/London")
+    return value
+
+
 def check_morning_time(text: str) -> str:
     import morning
     value = (text or "").strip()
@@ -333,6 +341,7 @@ FIELDS: tuple[Field, ...] = (
     Field("NTFY_URL", "ntfy address", "Cards", "text", check_card_url, "Changing it needs the ntfy token entered again, if one is set"),
     Field("MORNING_SUMMARY", "Morning summary", "Cards", "text", check_morning_mode, "off, attention (only when something needs attention) or always. Sent by ntfy, once a day"),
     Field("MORNING_SUMMARY_TIME", "Morning summary time", "Cards", "text", check_morning_time, "HH:MM, local time, for example 07:30"),
+    Field("MORNING_SUMMARY_TZ", "Morning summary time zone", "Cards", "text", check_morning_zone, "Time zone for the time above, for example Europe/London. Blank means Europe/London"),
     Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
     Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
     Field("LINUX_MACHINES", "Linux machines", "Cards", "text", check_linux_machines, "name|user@address, comma separated. Each machine runs the lab-report command; see docs/linux-machines.md"),

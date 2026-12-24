@@ -16,6 +16,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, time as dtime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
@@ -25,6 +26,26 @@ RETRY_S = 15 * 60
 KEEP_LOG = 10
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 MODES = ("off", "attention", "always")
+
+
+DEFAULT_ZONE = "Europe/London"
+
+
+def parse_zone(text: str) -> Optional[str]:
+    """An IANA zone name such as Europe/London, or None when it is not one. Blank means the default (#189)."""
+    value = (text or "").strip() or DEFAULT_ZONE
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return value
+
+
+def local_now(zone: str, instant: Optional[datetime] = None) -> datetime:
+    """The wall-clock time in the zone, as a naive datetime, so 07:30 means 07:30 there (#189).
+    instant is for tests; the default is now."""
+    tz = ZoneInfo(parse_zone(zone) or DEFAULT_ZONE)
+    return (instant.astimezone(tz) if instant else datetime.now(tz)).replace(tzinfo=None)
 
 
 def parse_time(text: str) -> Optional[dtime]:
