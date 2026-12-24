@@ -2967,6 +2967,35 @@ def history_cap_checks(browser, url):
         site.stop()
 
 
+def stored_data_checks(browser, url):
+    """#195: Settings, Advanced: the Stored data table lists each store with its limit, size and status. The journald
+    row is read-only (no controls). Desktop and phone widths; a temporary settings folder, sample data only."""
+    for width, height in ((1280, 900), (390, 844)):
+        site = RealApp(with_settings=True)
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "advanced")
+        block = page.locator("section#stored-data")
+        block.wait_for()
+        block.locator("tr[data-store]").first.wait_for()
+        rows = block.locator("tr[data-store]")
+        names = [rows.nth(i).get_attribute("data-store") for i in range(rows.count())]
+        check(f"stored data {width}px: each store is listed",
+              names == ["Activity log", "Alert history", "Changes", "Trend and outage history",
+                        "Settings change history", "Service logs (journald)"], str(names))
+        activity = block.locator("tr[data-store='Activity log']").inner_text()
+        check(f"stored data {width}px: the activity log says the owner decides, with no size limit",
+              "Owner decides" in activity and "no limit" in activity, activity[:200])
+        journald = block.locator("tr[data-store='Service logs (journald)']")
+        check(f"stored data {width}px: journald is read-only and says it is set on the host",
+              journald.locator("input, select, button").count() == 0 and "Set on the host" in journald.inner_text(),
+              journald.inner_text()[:200])
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"stored data {width}px: no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+        site.stop()
+
+
 def vm_memory_host_checks(browser, url):
     """#208: Settings, Proxmox hosts: VM memory from hosts with a name that is not a Container host is refused in the field;
     a name from Container hosts is saved. Sample addresses only (192.0.2.11); a temporary settings folder."""
@@ -4847,6 +4876,7 @@ def main():
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
             "activity-cap": lambda: activity_cap_checks(browser, url),
             "history-cap": lambda: history_cap_checks(browser, url),
+            "stored-data": lambda: stored_data_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),

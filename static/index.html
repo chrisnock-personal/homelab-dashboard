@@ -3223,7 +3223,7 @@ const PAGE_KEYS = {
   proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB", "VM_MEMORY_HOSTS"],
   thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
   access: ["ALLOWED_HOSTS"],
-  advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB", "HISTORY_CAP_MB"],
+  advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB", "HISTORY_CAP_MB", "SETTINGS_HISTORY_CAP_MB"],
 };
 const SERVICES = [
   { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
@@ -3280,6 +3280,40 @@ function storeNotices(withSecrets) {
 /* The settings an admin can change, sorted into their pages. */
 /* Data backup and restore (#170). Admin only. Nothing changes until the previewed file is confirmed. */
 let backupFile = null, backupPreview = null;
+// Stored data (#195): how long each store is kept, its size limit, its size now and a status. Read-only table;
+// the limits are changed in the rows below. Journald is set on the host, so its row has no controls.
+const MB_BYTES = 1024 * 1024;
+const RETENTION_STATUS = {
+  ok: ["Within limits", "p-ok"],
+  over: ["Over size: oldest removed first", "p-warn"],
+  owner: ["Owner decides: kept, no size limit", "p-own"],
+  host: ["Set on the host, not by the app", "p-none"],
+};
+function retentionRow(s) {
+  const age = s.read_only || s.age_days === null ? (s.read_only ? "Set on the host" : "none") : `${s.age_days} days`;
+  const cap = s.read_only ? "Set on the host" : s.cap_bytes ? `${Math.round(s.cap_bytes / MB_BYTES)} MB` : "no limit";
+  const now = s.size_bytes === null ? "" : `${(s.size_bytes / MB_BYTES).toFixed(1)} MB`;
+  const [label, tone] = RETENTION_STATUS[s.status] || RETENTION_STATUS.ok;
+  return h("tr", { "data-store": s.name },
+    h("td", {}, h("b", {}, s.name), h("div", { class: "sm" }, s.holds)),
+    h("td", {}, age), h("td", {}, cap), h("td", {}, now),
+    h("td", {}, h("span", { class: `pill ${tone}` }, label)));
+}
+function storedDataBlock() {
+  const body = h("div", { class: "tw" }, h("span", { class: "sm" }, "Reading the stored data..."));
+  if (settingsPage === "advanced") loadRetention(body);  // only when this page is open: the settings build every page
+  return h("section", { class: "block", id: "stored-data", "data-testid": "stored-data" },
+    settingsHead("Stored data", []),
+    h("span", { class: "sm" }, "How long each store is kept and how large it may grow. Each size limit applies on its own. Change the limits in the rows below."),
+    body);
+}
+function loadRetention(body) {
+  getJson("/api/retention").then(data => {
+    body.replaceChildren(h("table", {},
+      h("tr", {}, h("th", {}, "Store"), h("th", {}, "Age limit"), h("th", {}, "Size limit"), h("th", {}, "Size now"), h("th", {}, "Status")),
+      ...data.stores.map(retentionRow)));
+  }).catch(() => body.replaceChildren(h("span", { class: "sm", role: "alert" }, "The stored data could not be read.")));
+}
 function dataBackupBlock() {
   return h("section", { class: "block", id: "data-backup" }, settingsHead("Data backup and restore", []),
     h("span", { class: "sm" }, "One file with the people, bookmarks, chores, calendar events, smart home and certificate names. It holds PIN hashes: keep it somewhere private. Secrets, sessions and logs are left out. After a restore, enter the tokens again on the Settings tab."),
@@ -3346,7 +3380,7 @@ function configPages() {
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
   pages.access = [block("Access and names", rows(PAGE_KEYS.access))];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
-  pages.advanced = [block("Clean-up and backups", rows(rest)), dataBackupBlock()];
+  pages.advanced = [storedDataBlock(), block("Clean-up and backups", rows(rest)), dataBackupBlock()];
   return pages;
 }
 const bookmarkSettings = (text) => h("a", { href: "#settings", onclick: () => { settingsPage = "bookmarks"; if (settings) renderSettings(); } }, text);

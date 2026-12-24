@@ -55,8 +55,8 @@ import certificates
 import backup_archive
 import pihole
 import ntfy
-from alert_history import AlertHistory, summary as alert_summary
-from changes import ChangeStore, ChangeWatcher, from_alerts as change_lines, summary as changes_summary
+from alert_history import AlertHistory, KEEP_DAYS as ALERT_KEEP_DAYS, summary as alert_summary
+from changes import ChangeStore, ChangeWatcher, KEEP_DAYS as CHANGES_KEEP_DAYS, from_alerts as change_lines, summary as changes_summary
 import nzbget
 import speedtracker
 import arr
@@ -80,7 +80,7 @@ import history
 import secrets_store
 import job_logs
 import jobs
-from activity_log import ActionLog, ActivityError, day_epoch
+from activity_log import ActionLog, ActivityError, RETENTION_DAYS as ACTIVITY_KEEP_DAYS, day_epoch
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -1196,6 +1196,45 @@ def create_app(
         # Only whether the settings database is in use. No values, no paths.
         return {"ok": not settings.config_store_error, "error": settings.config_store_error}
 
+    @app.get("/api/retention")
+    def retention(request: Request) -> dict[str, Any]:
+        """Stored data (#195): for each store, its age limit, size cap, size on disk now and a status.
+        Sizes and limits only; no contents. Admins only. Journald is read-only: it is set on the host."""
+        require_admin(request)
+        env = card_env()
+        history_bytes = history_cap.cap_bytes(env.get("HISTORY_CAP_MB"))
+        activity_bytes = config_fields.activity_cap_bytes(env.get("ACTIVITY_LOG_CAP_MB"))
+        settings_bytes = history_cap.cap_bytes(env.get("SETTINGS_HISTORY_CAP_MB"), default_mb=0)
+
+        def size_of(path: Any) -> int:
+            try:
+                return Path(path).stat().st_size
+            except OSError:
+                return 0
+
+        def store(name: str, holds: str, age_days: Optional[int], cap: int, size: int, owner_decides: bool = False) -> dict[str, Any]:
+            if cap and size > cap:
+                status = "over"  # the oldest go first on the next check
+            elif owner_decides and not cap:
+                status = "owner"
+            else:
+                status = "ok"
+            return {"name": name, "holds": holds, "age_days": age_days, "cap_bytes": cap, "size_bytes": size,
+                    "status": status, "read_only": False}
+
+        stores = [
+            store("Activity log", "who did what", ACTIVITY_KEEP_DAYS, activity_bytes, size_of(activity_file), owner_decides=True),
+            store("Alert history", "alert sends and recoveries", ALERT_KEEP_DAYS, history_bytes, size_of(alert_history_file)),
+            store("Changes", "what changed on the dashboard", CHANGES_KEEP_DAYS, history_bytes, size_of(changes_file)),
+            store("Trend and outage history", "service readings and internet outages", service_history.KEEP_DAYS, history_bytes,
+                  size_of(service_history_file) + size_of(internet_outages_file)),
+            store("Settings change history", "who changed which setting", None, settings_bytes,
+                  size_of(db_path) if settings_db is not None else 0, owner_decides=True),
+        ]
+        stores.append({"name": "Service logs (journald)", "holds": "stdout of the dashboard service", "age_days": None,
+                       "cap_bytes": None, "size_bytes": None, "status": "host", "read_only": True})
+        return {"stores": stores}
+
     @app.get("/api/config/settings")
     def config_settings(request: Request) -> dict[str, Any]:
         """The non-secret settings, with where each value comes from. Admins only. No tokens."""
@@ -2057,6 +2096,11 @@ def create_app(
                                         speedtracker=speed, arr_rows=arr_rows, calibre=calibre_row, linux_rows=linux_rows)
                 cap = history_cap.cap_bytes(card_env().get("HISTORY_CAP_MB"))
                 alert_log.max_bytes = change_store.max_bytes = cap
+                settings_cap = history_cap.cap_bytes(card_env().get("SETTINGS_HISTORY_CAP_MB"), default_mb=0)
+                if settings_db is not None and settings_cap:
+                    culled_settings = await run_in_threadpool(settings_db.prune_history, settings_cap)
+                    if culled_settings:
+                        log.info("settings change history: %d oldest changes removed to stay under the size cap", culled_settings)
                 culled = await run_in_threadpool(trend_log.prune, now, cap)
                 if culled:
                     log.info("service history: %d points removed to stay under the size cap", culled)
