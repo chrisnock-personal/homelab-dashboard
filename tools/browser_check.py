@@ -1519,6 +1519,14 @@ def host_report_checks(browser, url):
         page.wait_for_selector("#hosthealth:visible")
         check(f"{name}: the section and its jump link show on Infrastructure", page.is_visible("#jump-hosthealth"))
         check(f"{name}: one card per host", page.locator("#hosthealth-body .host-card").count() == 5)
+        check(f"{name}: the top section is named VM Hosts", page.text_content("#overview h2").strip() == "VM Hosts")
+        check(f"{name}: the section is named Hourly checks, not Host health",
+              page.inner_text("#hosthealth h2").strip() == "Hourly checks" and page.inner_text("#jump-hosthealth").strip() == "Hourly checks")
+        colours = page.evaluate("""() => { const good = document.querySelector('#hosthealth-body .badge.good');
+            const ref = document.createElement('span'); ref.className = 'badge running'; document.body.append(ref);
+            const of = e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor];
+            const out = [of(good), of(ref)]; ref.remove(); return out; }""")
+        check(f"{name}: a Good badge is the same green as the other badges", colours[0] == colours[1], str(colours))
         check(f"{name}: states read Good, Warn and Bad, with the reasons",
               page.locator("#hosthealth .badge", has_text="Failing").count() == 1
               and page.locator("#hosthealth .badge", has_text="Needs attention").count() == 1
