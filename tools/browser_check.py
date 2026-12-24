@@ -2398,6 +2398,30 @@ def ntfy_topic_checks(browser, url):
     site.stop()
 
 
+def restart_notice_checks(browser, url):
+    """#209: Settings, Access: saving a name the dashboard is opened by says a restart is needed.
+    Sample names only (dash.example.net); a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "access")
+    row = page.locator(".cfg-row", has=page.get_by_label("Names you open the dashboard by", exact=True))
+    row.wait_for()
+    card = page.locator("section.block", has=row)
+    field = row.get_by_label("Names you open the dashboard by", exact=True)
+    field.fill("dash.example.net")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    note = page.locator("#settings-view").get_by_text("saved.", exact=False).first
+    note.wait_for(timeout=10000)
+    text = page.locator("#settings-view").inner_text()
+    check("restart notice: a saved name shows that a restart is needed",
+          "Restart the dashboard for it to take effect" in text, text[text.find("saved"):][:160])
+    real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+    check("restart notice: no console errors", not real, "; ".join(real[:2]))
+    ctx.close()
+    site.stop()
+
+
 def settings_day_checks(browser, url):
     """#206: Settings, Advanced, Clean-up and backups: a 0 for a backup or certificate day is refused in the field,
     nothing is saved, and a valid value is saved and shown back. Sample addresses only; a temporary settings folder."""
@@ -4156,6 +4180,7 @@ def main():
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "ntfy-topic": lambda: ntfy_topic_checks(browser, url),
             "settings-days": lambda: settings_day_checks(browser, url),
+            "restart-notice": lambda: restart_notice_checks(browser, url),
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
