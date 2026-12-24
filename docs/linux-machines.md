@@ -1,4 +1,4 @@
-# Linux machines (standalone hosts over SSH)
+# Physical machines (standalone hosts over SSH)
 
 The dashboard shows Linux machines that are not Proxmox guests (Raspberry Pi, NAS, a Fedora or Ubuntu box). It reads one JSON report per machine over SSH. Nothing is installed or changed by the dashboard itself. These steps are for the owner, run once per machine, with the owner's go-ahead.
 
@@ -37,7 +37,7 @@ Use the dashboard's own address for `from=` below. Keys live on the machine, nev
 - The systemd unit has not been run on Fedora; only `systemd-analyze verify` has checked it.
 - Raspberry Pi OS reboot detection shows "not known" unless the marker file `/run/reboot-required` is present.
 
-## Hourly checks report (#181)
+## Hourly checks report (#181, folded into the cards in #217)
 
 The Infrastructure tab can show the host health report that the monitor writes on another machine. An hourly copy job puts two files in one folder (`HOST_REPORT_DIR`, default `/var/lib/homelab-dashboard/monitor-copy`): `last-status.json` (one list of entries per host) and `report/index.html` (the full report).
 
@@ -46,4 +46,15 @@ The Infrastructure tab can show the host health report that the monitor writes o
 - The full report is in a frame with no scripts, no network and no storage (`sandbox` plus a restrictive Content-Security-Policy).
 - The dashboard only reads these files. It never writes, moves or deletes them, and the routes need sign-in: `GET /api/host-report` and `GET /api/host-report/page`.
 
-Run the checks with `python3 -m pytest tests/test_host_report.py` and `python3 tools/browser_check.py hosthealth` (sample data only).
+**How it shows (#217):** there is no separate Hourly checks section. Each machine's verdict sits on its own card, one badge per card (the worse of live and hourly), with the reasons listed under it:
+
+- **VM Hosts**: the Proxmox host's hourly verdict is one card at the top.
+- **Virtual machines**: a VM's hourly verdict is on its card, matched by name.
+- **Physical machines**: a machine's hourly verdict is on its card, matched by name. Reported machines with no card are listed on the **Other machines** line. The **Open the full host report →** link sits under the section.
+- An old copy (more than two hours) is said on those three sections and its verdicts are not used for badges.
+
+**Machines inside a VM (#217):** a Linux machine that runs inside a Proxmox VM shows in that VM's card, under **Inside the VM** (closed until opened; it stays as you left it across refreshes). A warning inside still shows on the VM card's badge and reasons while the part is closed. The match is by name, ignoring case, unless `LINUX_VM_LINKS` gives an explicit link (`machine=vm`). Names are checked when the setting is saved.
+
+Click a physical machine's card for its CPU and memory over the last 24 hours (a pop-up with labelled axes). Trend lines are turned off with the switch at the top of the page.
+
+Run the checks with `python3 -m pytest tests/test_host_report.py tests/test_linux_machines.py` and `python3 tools/browser_check.py physical` (desktop and phone, sample data only).

@@ -255,7 +255,7 @@ def test_linux_route_needs_sign_in(client_factory):
     sign_in_admin(c)  # the gate applies once an admin exists
     anon = TestClient(c.app, base_url=SITE)
     assert anon.get("/api/linux-machines").status_code == 401
-    assert c.get("/api/linux-machines").json() == {"machines": [], "problems": [], "wakeable": []}  # no machines: no SSH at all
+    assert c.get("/api/linux-machines").json() == {"machines": [], "problems": [], "wakeable": [], "vm_links": {}}  # no machines: no SSH at all
 
 
 
@@ -287,3 +287,20 @@ def test_capped_runner_times_out(tmp_path, monkeypatch):
     with pytest.raises(app_module.SshError) as info:
         app_module._run_ssh_capped("labmon@192.0.2.21", "lab-report", 0.5, lm.MAX_REPLY)
     assert info.value.timed_out is True
+
+
+# Machine-to-VM links (#217): machine=vm, lower-cased; bad entries are refused when saved
+
+def test_parse_vm_links_keeps_good_pairs_and_skips_bad():
+    assert lm.parse_vm_links("Lab-Box-02=vm-box-02, lab-spare=spare") == {"lab-box-02": "vm-box-02", "lab-spare": "spare"}
+    assert lm.parse_vm_links("no-equals, bad name=vm, ok=fine") == {"ok": "fine"}
+    assert lm.parse_vm_links("") == {}
+
+
+def test_check_linux_vm_links_refuses_bad_form():
+    import config_fields
+    assert config_fields.check_linux_vm_links("lab-box-02=vm-box-02") == "lab-box-02=vm-box-02"
+    assert config_fields.check_linux_vm_links("") == ""
+    for bad in ["lab-box-02", "=vm", "lab box=vm", "lab-box-02=vm,lab-x"]:
+        with pytest.raises(ValueError):
+            config_fields.check_linux_vm_links(bad)

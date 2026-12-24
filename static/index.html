@@ -155,11 +155,6 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .linux-na{color:var(--muted);font-size:12.5px}
 .host-reasons{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--text2)}
 /* Host health (#185, c3fe4cd): the name and its status pill keep a gap. */
-.host-card .card-top{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap}
-.hosthealth-full{margin-top:12px}
-.hosthealth-full summary{cursor:pointer;font-weight:600}
-.hosthealth-frame{width:100%;height:900px;border:0;border-radius:10px;background:var(--surface)}
-.hosthealth-foot{margin-top:10px}
 .net-status{display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:12px;background:var(--surface2);border:1px solid var(--border);border-left:6px solid var(--muted)}
 .net-status.good{border-left-color:var(--good)}
 .net-status.warn{border-left-color:var(--warn)}
@@ -602,6 +597,13 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-times[hidden] { display: none; }
 .fam-title { flex: 1; min-width: 10rem; }
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
+.card-top-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.card-id{min-width:0;flex:1}
+.card-name{font-size:16px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card-top-row>.badge{flex:none}
+.inside-vm{margin-top:10px;border-top:1px solid var(--surface2);padding-top:8px}
+.inside-vm>summary{cursor:pointer;font-weight:600;font-size:14px}
+.hist-chart{margin-top:12px}
 </style>
 </head>
 <body>
@@ -630,7 +632,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#hosthealth" id="jump-hosthealth" hidden>Hourly checks</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Physical machines</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
@@ -668,6 +670,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
     <div class="head"><div class="head-l"><h2>VM Hosts</h2></div><span class="sm" id="overview-sub"></span></div>
+    <div id="overview-notice"></div>
     <div id="kpis-body"></div>
   </section>
 
@@ -696,17 +699,11 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </section>
 
   <section class="block" id="linux" hidden>
-    <div class="head"><div class="head-l"><h2>Linux machines</h2></div><span class="sm" id="linux-sub"></span></div>
+    <div class="head"><div class="head-l"><h2>Physical machines</h2></div><span class="sm" id="linux-sub"></span></div>
     <div id="linux-notice"></div>
     <div id="linux-body" class="grid"></div>
-  </section>
-
-  <section class="block" id="hosthealth" hidden>
-    <div class="head"><div class="head-l"><h2>Hourly checks</h2></div><span class="sm" id="hosthealth-sub"></span></div>
-    <div id="hosthealth-notice"></div>
-    <div id="hosthealth-body" class="grid"></div>
-    <details class="hosthealth-full" id="hosthealth-full" hidden><summary>Full report</summary><p class="sm">Read only. Copied hourly from the monitor host; the copy's own scripts are not run here.</p><iframe id="hosthealth-frame" class="hosthealth-frame" title="Full hourly check report" sandbox="allow-same-origin" loading="lazy"></iframe></details>
-    <p class="sm hosthealth-foot">Read only · refreshed hourly</p>
+    <p class="sm" id="linux-other" hidden></p>
+    <p class="sm" id="linux-report-line" hidden><a href="/api/host-report/page" target="_blank" rel="noopener">Open the full host report →</a></p>
   </section>
 
   <section class="block" id="containers">
@@ -871,6 +868,16 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
 </div>
 
+<div class="modal-backdrop" id="linux-history-modal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="linux-history-title">
+    <div class="logs-head">
+      <div><h3 id="linux-history-title">History</h3><div class="sm" id="linux-history-sub"></div></div>
+      <div class="logs-controls"><button type="button" id="linux-history-close">Close</button></div>
+    </div>
+    <div id="linux-history-body" class="history-body"></div>
+  </div>
+</div>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -931,7 +938,7 @@ function matchesFilter(...fields) {
   const q = $("filter").value.trim().toLowerCase();
   return !q || fields.some(f => String(f ?? "").toLowerCase().includes(q));
 }
-const SECTION_NAMES = { host: "Proxmox host", vms: "VMs", disks: "Disks", storage: "Storage", containers: "Containers", linux: "Linux machines" };
+const SECTION_NAMES = { host: "Proxmox host", vms: "VMs", disks: "Disks", storage: "Storage", containers: "Containers", linux: "Physical machines" };
 function errorNotice(entry, label) {
   if (!entry || !entry.error) return null;
   // "Not configured" is said once in the Needs attention line at the top; each section only says that (#185).
@@ -1084,7 +1091,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", hosthealth: "hostReport", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1475,7 +1482,62 @@ function renderSpeed() {
       h("div", { class: "pihole-figs" }, readings.map(r => h("div", {}, `${r.name} `, h("b", { class: r.responding === false ? "bad" : "" }, smValue(r))))))) : null);
   renderServicesEmpty();
 }
-/* Standalone Linux machines (#113, #151). Shown as the same cards as the VMs and LXCs. A value that is not available shows as such, never 0. */
+/* Hourly checks (#181, #217): the copied status from the monitor host, read only. Its verdicts are folded into the
+   VM Hosts, Virtual machines and Physical machines cards. An old copy is said so and is never used for a badge. */
+const LEVEL_WORDS = { good: "Good", warn: "Needs attention", bad: "Failing" };
+const LEVEL_RANK = { good: 1, warn: 2, bad: 3 };
+const CARD_SKIP = "button, a, summary, details";
+const HOST_REPORT_PAGE = "/api/host-report/page";
+const keyName = (s) => String(s || "").toLowerCase();
+function worstLevel(a, b) { return (LEVEL_RANK[b] || 0) > (LEVEL_RANK[a] || 0) ? b : (a || ""); }
+function levelBadge(level) { return h("span", { class: `badge ${level}` }, LEVEL_WORDS[level]); }
+function hourlyLevelOf(status) { return status === "bad" ? "bad" : status === "good" ? "good" : "warn"; }
+function hourlyCopy() {
+  const entry = store.hostReport, data = entry && entry.data || null;
+  const available = !!(data && data.available);
+  return { entry, data, available, rows: available ? (data.hosts || []) : [], stale: available && !!data.stale, age: available && data.age_s != null ? data.age_s : null };
+}
+/* The hourly row for the first of these names, or null. */
+function hourlyPart(...names) {
+  const cp = hourlyCopy(), wanted = names.filter(Boolean).map(keyName);
+  const row = cp.rows.find(r => wanted.includes(keyName(r.name)));
+  if (!row) return null;
+  return { level: hourlyLevelOf(row.status), reasons: row.reasons || [], old: cp.stale, row };
+}
+/* One card's verdict: the worse of its live state and its hourly verdict (old copies do not count). */
+function cardVerdict(live, hourly) {
+  const useH = !!(hourly && !hourly.old && hourly.level !== "good");
+  const hl = useH ? hourly.level : "";
+  return {
+    level: worstLevel(live.level, hl),
+    reasons: [...live.reasons, ...(useH ? hourly.reasons : [])],
+    fromHourly: (LEVEL_RANK[hl] || 0) > (LEVEL_RANK[live.level] || 0),
+    old: !!(hourly && hourly.old),
+  };
+}
+function badgeOf(v, fallback) { return v.level === "warn" || v.fromHourly ? levelBadge(v.level) : fallback; }
+function reasonsBlock(v) {
+  return [
+    v.reasons.length ? h("ul", { class: "host-reasons" }, v.reasons.map(t => h("li", {}, t))) : null,
+    v.old ? h("div", { class: "sm pihole-note" }, "The hourly copy is old, so its verdict is not counted here.") : null,
+  ];
+}
+function hourlyOldNotice() {
+  const cp = hourlyCopy();
+  if (!cp.stale) return null;
+  return h("div", { class: "notice warn", role: "status" }, h("b", {}, "The hourly copy is old. "),
+    `It was copied ${cp.age != null ? agoWords(cp.age) : "a while ago"}, so its verdicts are not used for badges here.`);
+}
+function verdictCard(label, hv) {
+  return h("div", { class: `card kpi hourly-verdict${hv.old ? " old" : ""}`, "aria-label": label },
+    h("div", { class: "lab row" }, h("span", {}, label)),
+    h("div", { class: "big" }, hv.old ? h("span", { class: "badge" }, "Old copy") : levelBadge(hv.level)),
+    h("div", { class: "sm" }, hv.old ? "Not counted until the copy is fresh" : hv.reasons.length ? hv.reasons.join(", ") : "No problems listed"));
+}
+function cardTop(name, sub, badge) {
+  return h("div", { class: "card-top-row" }, h("div", { class: "card-id" }, h("h3", { class: "card-name" }, name), h("div", { class: "sm" }, sub)), badge);
+}
+/* Standalone Linux machines (#113, #151, #217). A value that is not available shows as such, never 0. */
 const LINUX_FIGURES = [
   ["cpu_pct", "CPU", v => `${v}%`, true],
   ["mem_pct", "Memory", v => `${v}%`, true],
@@ -1489,79 +1551,107 @@ function linuxUptime(s) {
   const days = Math.floor(s / 86400), hours = Math.floor((s % 86400) / 3600);
   return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((s % 3600) / 60)} min`;
 }
-/* Host health (#181): the copied status from the monitor host. Read only; the full report is a sandboxed frame. */
-const HOST_REPORT_PAGE = "/api/host-report/page";
-function renderHostReport() {
-  const entry = store.hostReport, data = entry && entry.data;
-  const show = !!(data && data.available) || !!(entry && entry.error);
-  $("hosthealth").hidden = $("jump-hosthealth").hidden = !show;
-  if (!show) return;
-  const rows = data && data.available ? data.hosts : [];
-  const bad = rows.filter(r => r.status === "bad").length, warn = rows.filter(r => r.status === "warning").length;
-  const level = bad ? "bad" : warn || (data && data.stale) ? "warn" : rows.length ? "good" : "";
-  setDefaultOpen("hosthealth", level === "bad" || level === "warn");
-  const pill = bad ? needsAttention(bad) : warn ? needsAttention(warn) : data && data.stale ? "Copy is old" : rows.length ? "All good" : "";
-  setFoldState("hosthealth", level, pill, rows.length ? `Show ${rows.length} host${rows.length === 1 ? "" : "s"}` : "");
-  const age = data && data.available && data.age_s != null ? agoWords(data.age_s) : "";
-  $("hosthealth-sub").textContent = rows.length ? `Read only · copied ${age}` : "";
-  clear($("hosthealth-notice"), errorNotice(entry, "Hourly checks"),
-    data && !data.available && data.problem ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not available. "), data.problem) : null,
-    data && data.stale ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "The copy is old. "), "It has not been updated for over two hours, so these states may be out of date.") : null);
-  const pillFor = { good: ["Good", "good"], warning: ["Needs attention", "warn"], bad: ["Failing", "bad"] };
-  clear($("hosthealth-body"), rows.map(r => {
-    const [label, cls] = pillFor[r.status] || pillFor.warning;
-    return h("div", { class: `card vm host-card host-${cls}`, "data-find": `host:${r.name}`, "aria-label": r.name },
-      h("div", { class: "card-top" }, h("b", {}, r.name), h("span", { class: `badge ${cls}` }, label)),
-      r.reasons.length ? h("ul", { class: "host-reasons" }, r.reasons.map(t => h("li", {}, t))) : h("div", { class: "sm" }, r.status === "good" ? "No problems listed" : "Listed, no detail"));
-  }));
-  const frame = $("hosthealth-frame"), full = $("hosthealth-full");
-  full.hidden = !(data && data.available);
-  if (data && data.available && frame.getAttribute("src") !== HOST_REPORT_PAGE) frame.setAttribute("src", HOST_REPORT_PAGE);
+function figureRows(f) {
+  return LINUX_FIGURES.flatMap(([key, label, fmt, meter]) => {
+    const v = f ? f[key] : null;
+    const missing = v === null || v === undefined;
+    return [
+      h("div", { class: "stat" }, h("span", {}, label), h("span", {}, missing ? h("span", { class: "linux-na" }, "Not available") : fmt(v))),
+      meter && !missing ? bar(v) : null,
+    ];
+  });
+}
+function physLive(m) {
+  const up = m.status === "up";
+  return { level: up ? "good" : m.status === "warning" ? "warn" : "bad", reasons: up ? [] : (m.reasons || []) };
+}
+/* A machine inside a VM: a warning inside still counts on the VM card (#217). */
+function insideLive(m) {
+  const up = m.status === "up";
+  const reasons = up ? [] : m.status === "warning" ? (m.reasons || []) : [m.error || "not answering"];
+  return { level: up ? "good" : "warn", reasons: reasons.map(r => `Inside the VM: ${r}`) };
+}
+function vmLive(m) { return m ? insideLive(m) : { level: "", reasons: [] }; }
+/* Which Linux machines sit inside which VM card. A link in Settings (LINUX_VM_LINKS) wins; otherwise the names must match. */
+function linuxRows() { const e = store.linux; return e && e.data && e.data.machines ? e.data.machines : []; }
+function linuxPlacement() {
+  const links = (store.linux && store.linux.data && store.linux.data.vm_links) || {};
+  const vms = store.vms && store.vms.data || [];
+  const inside = new Map(), physical = [];
+  for (const m of linuxRows()) {
+    const target = links[keyName(m.name)] || keyName(m.name);
+    const vm = vms.find(x => keyName(x.name) === target && !inside.has(vmKey(x)));
+    if (vm) inside.set(vmKey(vm), m); else physical.push(m);
+  }
+  return { inside, physical };
+}
+/* Open state of each "Inside the VM" part, kept across refreshes (#217). It is read from the page before each redraw. */
+const insideOpen = new Set();
+function rememberInsideOpen() {
+  for (const d of document.querySelectorAll("details.inside-vm[data-vm]")) {
+    if (d.open) insideOpen.add(d.dataset.vm); else insideOpen.delete(d.dataset.vm);
+  }
+}
+function insideBlock(vmId, m) {
+  const f = m.figures || null;
+  const state = m.status === "up" ? "Up" : m.status === "warning" ? "Needs attention" : "Not answering";
+  return h("details", { class: "inside-vm", "data-vm": vmId, open: insideOpen.has(vmId) || null },
+    h("summary", {}, `Inside the VM: ${m.name} · ${state}`),
+    !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
+    figureRows(f),
+    f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null);
+}
+function physicalCard(m) {
+  const f = m.figures || null, up = m.status === "up";
+  const word = up ? "Up" : m.status === "warning" ? "Warning" : "Unreachable";
+  const badgeCls = up ? "running" : m.status === "warning" ? "warn" : "";
+  const v = cardVerdict(physLive(m), hourlyPart(m.name));
+  return h("div", { class: `card vm clickable linux-card${m.stale ? " old" : ""}${foundClass(`linux:${m.name}`)}`, "data-find": `linux:${m.name}`, "aria-label": m.name, tabindex: "0",
+      onclick: (e) => { if (!e.target.closest(CARD_SKIP)) openLinuxHistory(m.name, e.currentTarget); },
+      onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openLinuxHistory(m.name, e.currentTarget); } } },
+    cardTop(m.name, f && f.os ? f.os : "Physical machine", badgeOf(v, h("span", { class: `badge ${badgeCls}` }, word))),
+    reasonsBlock(v),
+    !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
+    figureRows(f),
+    f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
+    m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null,
+    linuxWakeBlock(m, up || m.status === "warning"));
 }
 
+function renderHostReport() { renderKpis(); renderVms(); renderLinux(); }
+
 function renderLinux() {
-  const entry = store.linux, rows = entry && entry.data ? entry.data.machines : [];
+  renderVms(); // the VM cards show the machines inside them (#217)
+  const entry = store.linux, rows = linuxRows();
   const problems = entry && entry.data && entry.data.problems ? entry.data.problems : [];
-  const show = rows.length > 0 || problems.length > 0 || !!(entry && entry.error);
+  const place = linuxPlacement(), cp = hourlyCopy();
+  const known = [store.host && store.host.data && store.host.data.node, ...(store.vms && store.vms.data || []).map(v => v.name), ...rows.map(m => m.name)];
+  const others = cp.rows.filter(r => !known.some(k => keyName(k) === keyName(r.name)));
+  const show = rows.length > 0 || problems.length > 0 || !!(entry && entry.error) || others.length > 0 || cp.available;
   $("linux").hidden = $("jump-linux").hidden = !show;
   if (!show) return;
-  const attention = rows.filter(m => m.status !== "up").length;
+  const physical = place.physical;
+  const attention = physical.filter(m => { const v = cardVerdict(physLive(m), hourlyPart(m.name)); return v.level === "warn" || v.level === "bad"; }).length;
   const failed = !!(entry && entry.error);
   // Folded by default unless something needs attention; the viewer's own choice still wins (#124).
   setDefaultOpen("linux", attention > 0 || failed || problems.length > 0);
   const level = failed && !rows.length ? "bad" : attention ? "warn" : rows.length ? "good" : problems.length ? "warn" : "";
   const pill = failed && !rows.length ? "Could not be read" : attention ? needsAttention(attention) : problems.length ? `${problems.length} not used` : rows.length ? "All good" : "";
   setFoldState("linux", level, pill, rows.length ? `Show ${rows.length} machine${rows.length === 1 ? "" : "s"}` : "");
-  $("linux-sub").textContent = rows.length ? `Read-only, over SSH · ${rows.length - attention} up · ${attention} need attention` : "";
-  clear($("linux-notice"), errorNotice(entry, "Linux machines"),
-    problems.length ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not used. "), problems.join(". ")) : null);
-  const list = rows.filter(m => matchesFilter(m.name));
-  if (!list.length) { clear($("linux-body"), rows.length ? h("div", { class: "empty" }, "No matching Linux machines.") : null); return; }
-  clear($("linux-body"), list.map(m => {
-    const f = m.figures || null;
-    const up = m.status === "up";
-    const word = up ? "Up" : m.status === "warning" ? "Warning" : "Unreachable";
-    const badgeCls = up ? "running" : m.status === "warning" ? "warn" : "";
-    const figRows = LINUX_FIGURES.flatMap(([key, label, fmt, meter]) => {
-      const v = f ? f[key] : null;
-      const missing = v === null || v === undefined;
-      return [
-        h("div", { class: "stat" }, h("span", {}, label), h("span", {}, missing ? h("span", { class: "linux-na" }, "Not available") : fmt(v))),
-        meter && !missing ? bar(v) : null,
-      ];
-    });
-    return h("div", { class: `card vm linux-card${m.stale ? " old" : ""}${foundClass(`linux:${m.name}`)}`, "data-find": `linux:${m.name}`, "aria-label": m.name },
-      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, m.name), h("div", { class: "sm" }, f && f.os ? f.os : "Linux machine")),
-        h("span", { class: `badge ${badgeCls}` }, word)),
-      m.status === "warning" && m.reasons && m.reasons.length ? h("div", { class: "sm" }, `Warning: ${m.reasons.join(", ")}`) : null,
-      !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
-      ...figRows,
-      linuxTrends(m.name),
-      f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
-      m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null,
-      linuxWakeBlock(m, up || m.status === "warning"));
-  }));
+  $("linux-sub").textContent = rows.length ? `Read-only, over SSH · ${physical.length - attention} up · ${attention} need attention` : "";
+  clear($("linux-notice"), errorNotice(entry, "Physical machines"),
+    problems.length ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not used. "), problems.join(". ")) : null,
+    hourlyOldNotice());
+  const list = physical.filter(m => matchesFilter(m.name));
+  if (!list.length) clear($("linux-body"), rows.length ? h("div", { class: "empty" }, physical.length ? "No matching physical machines." : "Every machine here is shown inside its VM card.") : null);
+  else clear($("linux-body"), list.map(physicalCard));
+  const other = $("linux-other");
+  other.hidden = !others.length;
+  other.textContent = others.length ? `Other machines (reported, no card on this page): ${others.map(r => cp.stale ? r.name : `${r.name} ${LEVEL_WORDS[hourlyLevelOf(r.status)]}`).join(", ")}` : "";
+  $("linux-report-line").hidden = !cp.available;
+  paintLinuxHistory();
 }
+
 /* Wake-on-LAN (#168). Admin only, on an unreachable card that has a MAC address. "Sent" is not "awake". */
 const wakeSentAt = {};
 function linuxWakeBlock(m, reachable) {
@@ -1683,17 +1773,39 @@ function svcTrend(series, label) {
   if (pts.length < 2) return h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`);
   return trendBlock(pts, label);
 }
-/* Linux machine trends (#161): CPU and memory over the kept day. Nothing is drawn until there are two readings. */
-function linuxTrends(name) {
-  if (!trendsOn()) return null;
-  const entry = store.linuxHistory, found = entry && entry.data && entry.data.machines && entry.data.machines[name];
-  if (!found) return null;
-  const cpu = found.cpu || [], mem = found.mem || [];
-  if (cpu.length < 2 && mem.length < 2) return h("div", { class: "sm svc-trend-none" }, "Needs stored history: CPU and memory. Shown after 2 saved readings.");
-  return h("div", { class: "linux-trends" },
-    cpu.length >= 2 ? trendBlock(cpu, `CPU, last ${entry.data.window_hours} h`) : null,
-    mem.length >= 2 ? trendBlock(mem, `Memory, last ${entry.data.window_hours} h`) : null);
+/* Physical machine history (#217): a pop-up with CPU and memory over the kept day, labelled axes. */
+let linuxHistoryName = null, linuxHistoryOpener = null;
+function openLinuxHistory(name, opener) {
+  linuxHistoryName = name; linuxHistoryOpener = opener || null;
+  $("linux-history-modal").hidden = false;
+  paintLinuxHistory();
+  $("linux-history-close").focus();
 }
+function closeLinuxHistory() {
+  $("linux-history-modal").hidden = true;
+  const back = linuxHistoryOpener;
+  linuxHistoryName = null; linuxHistoryOpener = null;
+  if (back && back.isConnected) back.focus();
+}
+function paintLinuxHistory() {
+  if (!linuxHistoryName) return;
+  const entry = store.linuxHistory, data = entry && entry.data, found = data && data.machines && data.machines[linuxHistoryName];
+  const hours = data && data.window_hours ? data.window_hours : 24;
+  $("linux-history-title").textContent = `History: ${linuxHistoryName}`;
+  $("linux-history-sub").textContent = `Last ${hours} h · times in UTC`;
+  const body = [];
+  if (!trendsOn()) body.push(h("div", { class: "empty" }, "Trend lines are off. Turn them on with the switch at the top of the page."));
+  else if (!found) body.push(h("div", { class: "empty" }, "No saved history for this machine yet."));
+  else for (const [key, label] of [["cpu", "CPU"], ["mem", "Memory"]]) {
+    const pts = (found[key] || []).map(([t, v]) => ({ t, v }));
+    if (pts.length < 2) body.push(h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`));
+    else body.push(h("div", { class: "hist-chart" }, h("div", { class: "sm" }, `${label}, last ${hours} h (%)`), chartSvg({ label, unit: "%", points: pts, peak: null })));
+  }
+  clear($("linux-history-body"), body);
+}
+$("linux-history-close").addEventListener("click", closeLinuxHistory);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("linux-history-modal").hidden) { e.preventDefault(); closeLinuxHistory(); } });
+
 function trendBlock(pts, label) {
   const w = 300, ht = 48, t0 = pts[0][0], t1 = pts[pts.length - 1][0];
   const vals = pts.map(p => p[1]), lo = Math.min(...vals), span = Math.max(...vals) - lo || 1;
@@ -1942,6 +2054,8 @@ function renderKpis() {
   const vms = store.vms && store.vms.data || [];
   const cts = Object.values(store.hosts).flatMap(r => r.containers || []);
   const cards = [];
+  const hv = host ? hourlyPart(host.node) : null;
+  if (hv) cards.push(verdictCard("Host check (hourly)", hv));
   const kpi = (label, value, sub, p, key, extraClass, openable) => {
     const open = openable ? { class: `card kpi clickable ${isOld(key) ? "old" : ""}`, tabindex: "0", "aria-label": `${label}: open history`, onclick: (e) => openHistory("host", null, e.currentTarget), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("host", null, e.currentTarget); } } } : { class: `card kpi ${isOld(key) ? "old" : ""}` };
     cards.push(h("div", open,
@@ -1969,6 +2083,7 @@ function renderKpis() {
   const ctP = cts.length ? Math.round((ctRun / cts.length) * 100) : 0;
   kpi("Containers", `${ctRun} / ${cts.length}`, "running", ctP, "containers", "g");
   $("overview-sub").textContent = host ? host.node : "";
+  clear($("overview-notice"), errorNotice(store.hostReport, "Hourly checks"), hourlyOldNotice());
   clear($("kpis-body"), h("div", { class: "kpis" }, cards));
 }
 
@@ -2077,16 +2192,18 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
   renderVms();
 });
 function renderVms() {
+  rememberInsideOpen();
   const entry = store.vms;
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
   setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
-  clear($("vms-notice"), errorNotice(entry, "VM list"), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
+  clear($("vms-notice"), errorNotice(entry, "VM list"), hourlyOldNotice(), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
   const vmState = entry && entry.error ? ["bad", "Could not be read"] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
   if (!all) { setFoldState("vms", vmState[0], vmState[1], ""); clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
   const anyLxc = all.some(v => v.type === "lxc");
   $("vm-kind").hidden = !anyLxc;
   if (!anyLxc) vmShow = "all";
+  const place = linuxPlacement();
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
@@ -2106,13 +2223,17 @@ function renderVms() {
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
     // History is kept for the main host only; another host's VM id could match one of ours.
     const hasHistory = vmIsMainHost(vm);
+    const m = place.inside.get(vmKey(vm)) || null;
+    const v = cardVerdict(vmLive(m), hourlyPart(vm.name, m && m.name));
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
-        onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
+        onclick: hasHistory ? (e) => { if (!e.target.closest(CARD_SKIP)) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
-      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), badgeFor(vm.status)),
+      cardTop(vm.name, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`, badgeOf(v, badgeFor(vm.status))),
+      reasonsBlock(v),
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
       h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
       isLxc && vm.maxdisk > 0 ? h("div", { class: "stat" }, h("span", {}, "Disk"), h("span", {}, `${vm.disk} / ${vm.maxdisk} GB`)) : null, backupLine(vm),
+      m ? insideBlock(vmKey(vm), m) : null,
       isLxc ? null : h("div", { class: "btns" },
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
@@ -2976,7 +3097,7 @@ const SERVICES = [
   { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
   { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
-  { id: "linux", name: "Linux machines", drives: "the Linux machines section on the Infrastructure tab, next to the VMs (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES", "LINUX_WAKE_MACS"] },
+  { id: "linux", name: "Physical machines", drives: "the Physical machines section on the Infrastructure tab, and the VM cards that show a machine inside them (CPU, memory, disk, temperature, failed services, updates per machine)", keys: ["LINUX_MACHINES", "LINUX_WAKE_MACS", "LINUX_VM_LINKS"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC", "MORNING_SUMMARY", "MORNING_SUMMARY_TIME", "MORNING_SUMMARY_TZ"], secret: "NTFY_TOKEN" },

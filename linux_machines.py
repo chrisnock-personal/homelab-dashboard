@@ -220,3 +220,16 @@ class LinuxMachineReader:
         status, reasons = assess(report)
         return {"name": name, "status": status, "reasons": reasons, "figures": figures(report),
                 "at": entry.get("good"), "stale": fails > 0, "error": None}
+
+
+def parse_vm_links(text: str) -> dict[str, str]:
+    """LINUX_VM_LINKS: machine=vm, comma separated (#217). Returns {machine: vm} with lower-cased keys.
+    Bad entries are skipped here; the Settings check refuses them when saved."""
+    links: dict[str, str] = {}
+    for part in (text or "").split(","):
+        machine, sep, vm = part.partition("=")
+        machine, vm = machine.strip(), vm.strip()
+        if sep and NAME_RE.match(machine) and NAME_RE.match(vm):
+            links[machine.lower()] = vm.lower()
+    return links
+
