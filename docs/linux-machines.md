@@ -57,4 +57,4 @@ The Infrastructure tab can show the host health report that the monitor writes o
 
 Click a physical machine's card for its CPU and memory over the last 24 hours (a pop-up with labelled axes). Trend lines are turned off with the switch at the top of the page.
 
-Run the checks with `python3 -m pytest tests/test_host_report.py tests/test_linux_machines.py` and `python3 tools/browser_check.py physical` (desktop and phone, sample data only).
+Run the checks with `python3 -m pytest tests/test_host_report.py tests/test_linux_machines.py` and `python3 tools/browser_check.py linux physical physical-review` (desktop and phone, sample data only).

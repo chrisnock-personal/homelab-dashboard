@@ -1497,12 +1497,14 @@ function hourlyCopy() {
   const available = !!(data && data.available);
   return { entry, data, available, rows: available ? (data.hosts || []) : [], stale: available && !!data.stale, age: available && data.age_s != null ? data.age_s : null };
 }
-/* The hourly row for the first of these names, or null. */
+/* The hourly verdict for every row matching these names: the worst level, and the reasons of all of them (#220 review). */
 function hourlyPart(...names) {
   const cp = hourlyCopy(), wanted = names.filter(Boolean).map(keyName);
-  const row = cp.rows.find(r => wanted.includes(keyName(r.name)));
-  if (!row) return null;
-  return { level: hourlyLevelOf(row.status), reasons: row.reasons || [], old: cp.stale, row };
+  const rows = [...new Set(cp.rows.filter(r => wanted.includes(keyName(r.name))))];
+  if (!rows.length) return null;
+  let level = "";
+  for (const r of rows) level = worstLevel(level, hourlyLevelOf(r.status));
+  return { level, reasons: rows.flatMap(r => r.reasons || []), old: cp.stale, row: rows[0] };
 }
 /* One card's verdict: the worse of its live state and its hourly verdict (old copies do not count). */
 function cardVerdict(live, hourly) {
@@ -1535,7 +1537,7 @@ function verdictCard(label, hv) {
     h("div", { class: "sm" }, hv.old ? "Not counted until the copy is fresh" : hv.reasons.length ? hv.reasons.join(", ") : "No problems listed"));
 }
 function cardTop(name, sub, badge) {
-  return h("div", { class: "card-top-row" }, h("div", { class: "card-id" }, h("h3", { class: "card-name" }, name), h("div", { class: "sm" }, sub)), badge);
+  return h("div", { class: "card-top-row" }, h("div", { class: "card-id" }, h("h3", { class: "card-name", title: name }, name), h("div", { class: "sm" }, sub)), badge);
 }
 /* Standalone Linux machines (#113, #151, #217). A value that is not available shows as such, never 0. */
 const LINUX_FIGURES = [
@@ -1572,6 +1574,11 @@ function insideLive(m) {
   return { level: up ? "good" : "warn", reasons: reasons.map(r => `Inside the VM: ${r}`) };
 }
 function vmLive(m) { return m ? insideLive(m) : { level: "", reasons: [] }; }
+/* One VM card's verdict: its live state, the machine inside it, and the hourly rows for both names. */
+function vmVerdict(vm, place) {
+  const m = place.inside.get(vmKey(vm)) || null;
+  return cardVerdict(vmLive(m), hourlyPart(vm.name, m && m.name));
+}
 /* Which Linux machines sit inside which VM card. A link in Settings (LINUX_VM_LINKS) wins; otherwise the names must match. */
 function linuxRows() { const e = store.linux; return e && e.data && e.data.machines ? e.data.machines : []; }
 function linuxPlacement() {
@@ -1595,11 +1602,14 @@ function rememberInsideOpen() {
 function insideBlock(vmId, m) {
   const f = m.figures || null;
   const state = m.status === "up" ? "Up" : m.status === "warning" ? "Needs attention" : "Not answering";
+  const label = `Inside the VM: ${m.name} · ${state}`;
   return h("details", { class: "inside-vm", "data-vm": vmId, open: insideOpen.has(vmId) || null },
-    h("summary", {}, `Inside the VM: ${m.name} · ${state}`),
+    h("summary", { title: label }, label),
+    f && f.os ? h("div", { class: "sm" }, f.os) : null,
     !f ? h("div", { class: "sm pihole-note" }, m.error || "Not answering.") : null,
     figureRows(f),
-    f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null);
+    f && f.lists_stale ? h("div", { class: "sm" }, "Package lists are over 3 days old.") : null,
+    m.stale && m.at ? h("div", { class: "sm pihole-note" }, `Last values from ${shortAge(Date.now() - m.at * 1000)}.`) : null);
 }
 function physicalCard(m) {
   const f = m.figures || null, up = m.status === "up";
@@ -1794,8 +1804,8 @@ function paintLinuxHistory() {
   $("linux-history-title").textContent = `History: ${linuxHistoryName}`;
   $("linux-history-sub").textContent = `Last ${hours} h · times in UTC`;
   const body = [];
-  if (!trendsOn()) body.push(h("div", { class: "empty" }, "Trend lines are off. Turn them on with the switch at the top of the page."));
-  else if (!found) body.push(h("div", { class: "empty" }, "No saved history for this machine yet."));
+  // Shown whatever the Trend lines switch says: it governs the dashed lines on cards, not this pop-up (#220 review).
+  if (!found) body.push(h("div", { class: "empty" }, "No saved history for this machine yet."));
   else for (const [key, label] of [["cpu", "CPU"], ["mem", "Memory"]]) {
     const pts = (found[key] || []).map(([t, v]) => ({ t, v }));
     if (pts.length < 2) body.push(h("div", { class: "sm svc-trend-none" }, `Needs stored history: ${label}. Shown after 2 saved readings.`));
@@ -2198,12 +2208,15 @@ function renderVms() {
   setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
   clear($("vms-notice"), errorNotice(entry, "VM list"), hourlyOldNotice(), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
-  const vmState = entry && entry.error ? ["bad", "Could not be read"] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
+  const place = linuxPlacement();
+  // The heading counts every VM card that needs attention, including one whose attention comes from inside it (#220 review).
+  const levels = all ? all.map(vm => vmVerdict(vm, place).level) : [];
+  const attention = levels.filter(l => l === "warn" || l === "bad").length, worstVm = levels.reduce((a, l) => worstLevel(a, l), "");
+  const vmState = entry && entry.error ? ["bad", "Could not be read"] : attention ? [worstVm, needsAttention(attention)] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
   if (!all) { setFoldState("vms", vmState[0], vmState[1], ""); clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
   const anyLxc = all.some(v => v.type === "lxc");
   $("vm-kind").hidden = !anyLxc;
   if (!anyLxc) vmShow = "all";
-  const place = linuxPlacement();
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
@@ -2224,7 +2237,7 @@ function renderVms() {
     // History is kept for the main host only; another host's VM id could match one of ours.
     const hasHistory = vmIsMainHost(vm);
     const m = place.inside.get(vmKey(vm)) || null;
-    const v = cardVerdict(vmLive(m), hourlyPart(vm.name, m && m.name));
+    const v = vmVerdict(vm, place);
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
         onclick: hasHistory ? (e) => { if (!e.target.closest(CARD_SKIP)) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
