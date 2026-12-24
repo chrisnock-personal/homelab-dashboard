@@ -882,8 +882,11 @@ function matchesFilter(...fields) {
   const q = $("filter").value.trim().toLowerCase();
   return !q || fields.some(f => String(f ?? "").toLowerCase().includes(q));
 }
+const SECTION_NAMES = { host: "Proxmox host", vms: "VMs", disks: "Disks", storage: "Storage", containers: "Containers", linux: "Linux machines" };
 function errorNotice(entry, label) {
   if (!entry || !entry.error) return null;
+  // "Not configured" is said once in the Needs attention line at the top; each section only says that (#185).
+  if (/not configured/i.test(entry.error)) return h("div", { class: "notice", role: "status" }, h("b", {}, "Not configured. "), "See Needs attention at the top.");
   const when = entry.at ? `Showing data from ${fmtTime(entry.at)}.` : "No data yet.";
   return h("div", { class: "notice err", role: "alert" }, h("b", {}, `${label} could not be refreshed. `), `${entry.error}. ${when}`);
 }
@@ -1075,7 +1078,13 @@ function updateStatus() {
   const failing = MAIN_SOURCES.filter(isOld).length + sections.filter(s => s.error && !s.data).length + hostErrs;
   const allFailed = sections.every(s => s.error && !s.data);
   if (allFailed) setStatus("bad", "API error");
-  else if (failing) setStatus("warn", `Partly old · ${fmtTime(lastRefresh)}`);
+  else if (failing) {
+    // Name what is old and how old it is, not just the time (#185).
+    const oldKeys = MAIN_SOURCES.filter(k => isOld(k) || (store[k] && store[k].error && !store[k].data));
+    const ages = oldKeys.map(readAt).filter(at => at !== null);
+    const ago = ages.length ? `, oldest ${shortAge(Date.now() - Math.min(...ages))}` : "";
+    setStatus("warn", `Partly old: ${oldKeys.map(k => SECTION_NAMES[k] || k).join(", ")}${ago}`);
+  }
   else setStatus("ok", `Updated ${fmtTime(lastRefresh)}`);
 }
 
@@ -1130,9 +1139,14 @@ function attentionItems() {
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} could not be read`);
   }
+  // Sections that failed for the same reason are named once, with that reason (#185).
+  const failedBy = new Map();
   for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"], ["backups", "Backups"], ["jobs", "Backup jobs"], ["certs", "Certificates"]]) {
-    if (store[key] && store[key].error) items.push(`${label} not refreshing`);
+    if (store[key] && store[key].error) failedBy.set(label, store[key].error);
   }
+  const groups = new Map();
+  for (const [label, reason] of failedBy) groups.set(reason, [...(groups.get(reason) || []), label]);
+  for (const [reason, labels] of groups) items.push(labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason}`);
   return items;
 }
 /* ---------- backups ---------- */
