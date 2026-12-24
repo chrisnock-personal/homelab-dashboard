@@ -125,6 +125,18 @@ class ConfigStore:
             log.warning("config database %s could not be written: %s", self.path, exc)
             raise ConfigStoreError(PUBLIC_ERROR) from exc
 
+    def history_bytes(self) -> int:
+        """The size the settings history cap measures: the summed size of its rows (same expression as prune_history)."""
+        try:
+            with self._lock:
+                return int(self._db.execute(
+                    "SELECT COALESCE(SUM(length(COALESCE(key, '')) + length(COALESCE(old_value, '')) + length(COALESCE(new_value, ''))"
+                    " + length(COALESCE(changed_by, '')) + length(COALESCE(changed_at, '')) + length(COALESCE(source, '')) + 16), 0)"
+                    " FROM history").fetchone()[0])
+        except sqlite3.Error as exc:
+            log.warning("config database %s history could not be measured: %s", self.path, exc)
+            return 0
+
     def prune_history(self, max_bytes: int) -> int:
         """Settings change history (#195): once it is over max_bytes, the oldest changes go first. 0 is no limit.
         Nothing else removes these rows. Returns how many were removed."""

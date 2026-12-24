@@ -101,6 +101,11 @@ class OutageLog:
             self._db.execute("UPDATE outages SET ended = ? WHERE id = ? AND ended IS NULL", (int(at), outage_id))
             self._db.commit()
 
+    def bytes_used(self) -> int:
+        """The size the cap measures: 24 bytes per outage row (same as prune). See ServiceHistory.bytes_used."""
+        with self._lock:
+            return int(self._db.execute("SELECT COALESCE(SUM(24), 0) FROM outages").fetchone()[0])
+
     def prune(self, now: float, max_bytes: int = 0) -> int:
         """Drop outages that ended more than KEEP_DAYS ago, then the oldest finished ones over the size cap.
         An outage still running is never removed. Returns how many the size cap removed."""

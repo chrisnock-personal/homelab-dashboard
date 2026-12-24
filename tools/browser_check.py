@@ -2981,7 +2981,7 @@ def stored_data_checks(browser, url):
         rows = block.locator("tr[data-store]")
         names = [rows.nth(i).get_attribute("data-store") for i in range(rows.count())]
         check(f"stored data {width}px: each store is listed",
-              names == ["Activity log", "Alert history", "Changes", "Trend and outage history",
+              names == ["Activity log", "Alert history", "Changes", "Trend history", "Outage history",
                         "Settings change history", "Service logs (journald)"], str(names))
         activity = block.locator("tr[data-store='Activity log']").inner_text()
         check(f"stored data {width}px: the activity log says the owner decides, with no size limit",

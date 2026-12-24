@@ -1226,10 +1226,11 @@ def create_app(
             store("Activity log", "who did what", ACTIVITY_KEEP_DAYS, activity_bytes, size_of(activity_file), owner_decides=True),
             store("Alert history", "alert sends and recoveries", ALERT_KEEP_DAYS, history_bytes, size_of(alert_history_file)),
             store("Changes", "what changed on the dashboard", CHANGES_KEEP_DAYS, history_bytes, size_of(changes_file)),
-            store("Trend and outage history", "service readings and internet outages", service_history.KEEP_DAYS, history_bytes,
-                  size_of(service_history_file) + size_of(internet_outages_file)),
+            store("Trend history", "service readings (NZBGet, speed, *arr, Calibre, Linux machines)", service_history.KEEP_DAYS,
+                  history_bytes, trend_log.bytes_used()),
+            store("Outage history", "internet outage times", internet_outages.KEEP_DAYS, history_bytes, outage_log.bytes_used()),
             store("Settings change history", "who changed which setting", None, settings_bytes,
-                  size_of(db_path) if settings_db is not None else 0, owner_decides=True),
+                  settings_db.history_bytes() if settings_db is not None else 0, owner_decides=True),
         ]
         stores.append({"name": "Service logs (journald)", "holds": "stdout of the dashboard service", "age_days": None,
                        "cap_bytes": None, "size_bytes": None, "status": "host", "read_only": True})
