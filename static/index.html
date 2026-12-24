@@ -1585,14 +1585,20 @@ function linuxReadings(m, withWarning) {
   ];
 }
 function insideBlock(m) {
+  const os = m.figures && m.figures.os;
   const d = h("details", { class: "inside-vm", "data-name": m.name, open: insideOpen.has(m.name) ? "" : null, onclick: (e) => e.stopPropagation(), onkeydown: (e) => e.stopPropagation() },
-    h("summary", {}, "Inside the VM (Linux readings)"), linuxReadings(m, false));
+    h("summary", {}, "Inside the VM (Linux readings)"), os ? h("div", { class: "sm" }, os) : null, linuxReadings(m, false));
   d.addEventListener("toggle", () => { if (d.open) insideOpen.add(m.name); else insideOpen.delete(m.name); });
   return d;
 }
 function openLinuxCard(name, opener, e) {
   if (e && e.target.closest("button, details")) return;
   openLinuxHistory(name, opener);
+}
+/* 0 good, 1 needs attention, 2 failing. A live reading that is not up, or an hourly verdict, counts (#217 review). */
+function linuxRank(m, M) {
+  const rows = M.verdicts.get(`linux:${m.name}`) || [];
+  return Math.max(m.status === "up" ? 0 : 1, ...rows.map(r => HOST_RANK[r.status] ?? 1));
 }
 function renderLinux() {
   const entry = store.linux, rows = entry && entry.data ? entry.data.machines : [];
@@ -1602,20 +1608,26 @@ function renderLinux() {
   const show = rows.length > 0 || problems.length > 0 || failed || M.other.length > 0 || !!hd;
   $("linux").hidden = $("jump-linux").hidden = !show;
   if (!show) return;
-  const attention = rows.filter(m => m.status !== "up").length;
+  const physRanks = M.physical.map(m => linuxRank(m, M));
+  const physNeeds = physRanks.filter(r => r >= 1).length;
+  // Other rows (no card here) count toward the heading, the pill and default-open, but not the card counts.
+  const ranks = [...physRanks, ...M.other.map(r => HOST_RANK[r.status] ?? 1)];
+  const attention = ranks.filter(r => r >= 1).length;
+  const worst = Math.max(-1, ...ranks);
+  const total = M.physical.length;
   // Folded by default unless something needs attention; the viewer's own choice still wins (#124).
   setDefaultOpen("linux", attention > 0 || failed || problems.length > 0);
-  const level = failed && !rows.length ? "bad" : attention ? "warn" : rows.length ? "good" : problems.length ? "warn" : "";
+  const level = failed && !rows.length ? "bad" : attention ? (worst >= 2 ? "bad" : "warn") : rows.length ? "good" : problems.length ? "warn" : "";
   const pill = failed && !rows.length ? "Could not be read" : attention ? needsAttention(attention) : problems.length ? `${problems.length} not used` : rows.length ? "All good" : "";
-  setFoldState("linux", level, pill, rows.length ? `Show ${rows.length} machine${rows.length === 1 ? "" : "s"}` : "");
-  $("linux-sub").textContent = rows.length ? `Read-only, over SSH · ${rows.length - attention} up · ${attention} need attention` : "";
+  setFoldState("linux", level, pill, total ? `Show ${total} machine${total === 1 ? "" : "s"}` : "");
+  $("linux-sub").textContent = total ? `Read-only, over SSH · ${total - physNeeds} up · ${physNeeds} need attention` : "";
   clear($("linux-notice"), errorNotice(entry, "Physical machines"), oldHostNote(),
     problems.length ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not used. "), problems.join(". ")) : null);
   const list = M.physical.filter(m => matchesFilter(m.name));
   const otherLine = M.other.length ? h("div", { class: "sm other-machines" }, h("b", {}, "Other machines "), "(reported, no card on this page): ",
     M.other.map(r => `${r.name} ${HOURLY_WORD[r.status] || "Needs attention"}`).join(", ")) : null;
   if (!list.length) {
-    const msg = rows.length && M.physical.length ? "No matching Linux machines." : rows.length ? "Every physical machine here is shown inside its VM." : null;
+    const msg = total ? "No matching Linux machines." : rows.length ? "Every physical machine here is shown inside its VM." : null;
     clear($("linux-body"), msg ? h("div", { class: "empty" }, msg) : null, otherLine);
     return;
   }
@@ -2140,19 +2152,28 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
   for (const o of document.querySelectorAll("#vm-kind button")) o.setAttribute("aria-pressed", String(o === b));
   renderVms();
 });
+function vmRank(vm, M) {
+  const rows = M.verdicts.get(`vm:${vm.name}`) || [];
+  const inside = M.insideOf.get(vm.name) || [];
+  return Math.max(-1, inside.some(m => m.status !== "up") ? 1 : -1, ...rows.map(r => HOST_RANK[r.status] ?? 1));
+}
 function renderVms() {
   const entry = store.vms;
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
   setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
   clear($("vms-notice"), errorNotice(entry, "VM list"), oldHostNote(), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
-  const vmState = entry && entry.error ? ["bad", "Could not be read"] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
+  let vmState = entry && entry.error ? ["bad", "Could not be read"] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
   if (!all) { setFoldState("vms", vmState[0], vmState[1], ""); clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
   const anyLxc = all.some(v => v.type === "lxc");
   $("vm-kind").hidden = !anyLxc;
   if (!anyLxc) vmShow = "all";
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
   const M = hourlyMatch();
+  // A VM that is fine on its own still needs attention when its hourly verdict or a linked machine says so (#217 review).
+  const vmRanks = all.map(v => vmRank(v, M));
+  const vmAttn = vmRanks.filter(r => r >= 1).length;
+  if (vmState[0] === "good" && vmAttn) vmState = [Math.max(...vmRanks) >= 2 ? "bad" : "warn", needsAttention(vmAttn)];
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
   setFoldState("vms", vmState[0], vmState[1], all.length ? `Show ${all.length} machine${all.length === 1 ? "" : "s"}` : "");
@@ -2173,14 +2194,15 @@ function renderVms() {
     const hasHistory = vmIsMainHost(vm);
     const rowsHere = M.verdicts.get(`vm:${vm.name}`) || [];
     const inside = M.insideOf.get(vm.name) || [];
-    const insideWarn = inside.filter(m => m.status === "warning");
-    const liveBadge = insideWarn.length ? h("span", { class: "badge warn" }, "Needs attention") : badgeFor(vm.status);
+    // Any linked machine that is not up needs attention, unreachable included (#217 review).
+    const insideBad = inside.filter(m => m.status !== "up");
+    const liveBadge = insideBad.length ? h("span", { class: "badge warn" }, "Needs attention") : badgeFor(vm.status);
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
         onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), cardBadge(liveBadge, rowsHere)),
       hourlyBlock(rowsHere),
-      insideWarn.length ? h("div", { class: "sm" }, `Inside the VM: ${insideWarn.flatMap(m => m.reasons || []).join(", ")}`) : null,
+      insideBad.length ? h("div", { class: "sm" }, `Inside the VM: ${insideBad.flatMap(m => m.status === "warning" && m.reasons && m.reasons.length ? m.reasons : [m.error || "not answering"]).join(", ")}`) : null,
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
       h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
       isLxc && vm.maxdisk > 0 ? h("div", { class: "stat" }, h("span", {}, "Disk"), h("span", {}, `${vm.disk} / ${vm.maxdisk} GB`)) : null, backupLine(vm),
@@ -2206,6 +2228,7 @@ function openHistory(kind, vm, opener) {
   $("history-sub").textContent = "Loading…";
   clear($("history-body"));
   $("history-range").hidden = false;
+  $("history-pause").hidden = false;
   markRange();
   $("history-modal").hidden = false;
   $("history-close").focus();
@@ -2224,6 +2247,7 @@ function openLinuxHistory(name, opener) {
   $("history-sub").textContent = "Loading…";
   clear($("history-body"));
   $("history-range").hidden = true;
+  $("history-pause").hidden = true;
   markRange();
   $("history-modal").hidden = false;
   $("history-close").focus();

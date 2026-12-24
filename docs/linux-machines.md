@@ -51,4 +51,4 @@ The Infrastructure tab has no separate "Hourly checks" section. The hourly copy 
 - The full report is under Physical machines, in a frame with no scripts, no network and no storage (`sandbox` plus a restrictive Content-Security-Policy).
 - The dashboard only reads these files. It never writes, moves or deletes them, and the routes need sign-in: `GET /api/host-report` and `GET /api/host-report/page`.
 
-Run the checks with `python3 -m pytest tests/test_host_report.py` and `python3 tools/browser_check.py hosthealth linux linux-trends` (sample data only).
+Run the checks with `python3 -m pytest tests/test_host_report.py` and `python3 tools/browser_check.py hosthealth linux attention` (sample data only).

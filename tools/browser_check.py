@@ -1594,6 +1594,70 @@ def host_report_checks(browser, url):
     ctx.close()
 
 
+def attention_checks(browser, url):
+    """Physical machines and VMs need attention (#217 review): a VM heading and card count an unreachable machine inside it and an
+    hourly warning or failing verdict; a Physical heading counts its own cards and the Other rows, not the machines inside a VM;
+    the Physical history pop-up has no Pause; a VM's Inside block names its OS. Sample data only (vm_example_*, pi-01, nas-01)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 0, "lists_stale": False, "os": "debian 12"}
+    linux = {"machines": [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "nas-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+    history = {"window_hours": 24, "sample_minutes": 5, "machines": {"pi-01": {
+        "cpu": [[now - 1800 * k, 10 + 3 * (6 - k)] for k in range(6, -1, -1)],
+        "mem": [[now - 1800 * k, 50 + 2 * (6 - k)] for k in range(6, -1, -1)]}}}
+    # pi-01 is failing by its hourly check, pihole2 (no card) is a warning, vm_example_b is a warning.
+    hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
+        {"name": "pi-01", "status": "bad", "reasons": ["sensor offline"]},
+        {"name": "vm_example_b", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "pihole2", "status": "warning", "reasons": ["backup late"]},
+    ]}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": linux, "/api/linux-history": history, "/api/host-report": hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    page.wait_for_selector("#vms .card.vm")
+    vms_pill = page.inner_text("#vms .fold-pill") if page.locator("#vms .fold-pill").count() else ""
+    check("attention: a VM with an unreachable linked machine is Needs attention, and says why",
+          page.locator("#vms .card.vm:has-text('vm_example_c') .badge", has_text="Needs attention").count() == 1
+          and "Inside the VM: not answering" in page.inner_text("#vms .card.vm:has-text('vm_example_c')"))
+    check("attention: the VM heading counts the VM with an unreachable machine and the hourly warning",
+          "2 need attention" in vms_pill, vms_pill)
+    check("attention: the VM heading is not All good when a VM needs attention", "All good" not in vms_pill)
+    check("attention: the Inside the VM block names the OS of the machine inside",
+          "debian 12" in (page.text_content("#vms .card.vm:has-text('vm_example_c') .inside-vm") or ""))
+    check("attention: the Physical section starts open when a card or Other row needs attention",
+          page.evaluate("document.getElementById('linux').classList.contains('collapsed')") is False)
+    pill = page.inner_text("#linux .fold-pill")
+    check("attention: the Physical heading counts its cards and the Other rows", "2 need attention" in pill, pill)
+    sub = page.inner_text("#linux-sub")
+    check("attention: the Physical summary counts only the Physical cards, not the machine inside a VM",
+          "1 up" in sub and "1 need attention" in sub, sub)
+    check("attention: the Other row is still listed", "pihole2" in page.inner_text("#linux-body .other-machines"))
+    page.click("#linux .linux-card[aria-label='pi-01'] h3")
+    page.wait_for_selector("#history-modal:not([hidden])")
+    page.wait_for_selector("#history-body .hchart")
+    check("attention: the Physical history pop-up has no Pause button", not page.is_visible("#history-pause"))
+    page.click("#history-close")
+    check("attention: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+    # Everything up, the only VM is fine: nothing needs attention, so the VM heading stays All good and Physical is folded.
+    ok_hourly = {**hourly, "hosts": [{"name": "pi-01", "status": "good", "reasons": []}]}
+    ok_linux = {**linux, "machines": [linux["machines"][0], linux["machines"][1]], "links": {}}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": ok_linux, "/api/host-report": ok_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    page.wait_for_selector("#vms .card.vm")
+    check("attention quiet: with nothing to act on, the Physical section is folded and says All good",
+          page.evaluate("document.getElementById('linux').classList.contains('collapsed')") and "All good" in page.inner_text("#linux .fold-pill"))
+    check("attention quiet: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def linux_checks(browser, url):
     """Linux machines (#113, #151): on the Infrastructure tab as cards like the VMs and LXCs. States, Not available (never 0),
     last-good age, the configuration notice, folding, desktop and phone. Sample data only (192.0.2.x)."""
@@ -4236,6 +4300,7 @@ def main():
             "linux": lambda: linux_checks(browser, url),
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
+            "attention": lambda: attention_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
