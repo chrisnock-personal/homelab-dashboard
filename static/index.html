@@ -146,6 +146,11 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-figs{display:flex;flex-direction:column;gap:3px}
 .pihole-card.old .pihole-figs{opacity:.75}
 .linux-na{color:var(--muted);font-size:12.5px}
+.host-reasons{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--text2)}
+.hosthealth-full{margin-top:12px}
+.hosthealth-full summary{cursor:pointer;font-weight:600}
+.hosthealth-frame{width:100%;height:900px;border:0;border-radius:10px;background:var(--surface)}
+.hosthealth-foot{margin-top:10px}
 .pihole-note{color:var(--text2)}
 .pihole-pair{margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}.pihole-pair h3,.pihole-attn h3{font-size:14px;margin:6px 0 2px}.pihole-diff{width:100%;border-collapse:collapse}.pihole-diff th,.pihole-diff td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--border)}
 
@@ -575,7 +580,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#hosthealth" id="jump-hosthealth" hidden>Host health</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
     <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#internet" id="jump-internet" hidden>Internet outages</a>
@@ -644,6 +649,14 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Linux machines</h2></div><span class="sm" id="linux-sub"></span></div>
     <div id="linux-notice"></div>
     <div id="linux-body" class="grid"></div>
+  </section>
+
+  <section class="block" id="hosthealth" hidden>
+    <div class="head"><div class="head-l"><h2>Host health</h2></div><span class="sm" id="hosthealth-sub"></span></div>
+    <div id="hosthealth-notice"></div>
+    <div id="hosthealth-body" class="grid"></div>
+    <details class="hosthealth-full" id="hosthealth-full" hidden><summary>Full report</summary><p class="sm">Read only. Copied hourly from the monitor host; the copy's own scripts are not run here.</p><iframe id="hosthealth-frame" class="hosthealth-frame" title="Full host health report" sandbox="allow-same-origin" loading="lazy"></iframe></details>
+    <p class="sm hosthealth-foot">Read only · refreshed hourly</p>
   </section>
 
   <section class="block" id="containers">
@@ -926,6 +939,7 @@ const SOURCES = {
   history: { url: "/api/service-history", draw: () => { renderNzbget(); renderSpeedtracker(); renderArr(); renderCalibre(); } },
   // Kept CPU and memory per Linux machine (#161). Signed-in only. Drawn again when it arrives.
   linuxHistory: { url: "/api/linux-history", draw: () => renderLinux() },
+  hostReport: { url: "/api/host-report", draw: () => renderHostReport() },
   calibre: { url: "/api/calibre", draw: () => { renderCalibre(); renderServicesEmpty(); paintServiceStates(); } },
   music: { url: "/api/music", draw: () => { renderMedia("music"); renderServicesEmpty(); paintServiceStates(); } },
   containers: { url: "/api/containers", draw: () => { renderKpis(); renderContainers(); } },
@@ -948,7 +962,7 @@ const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers", "linux"];
 const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (PROTECTED_KEYS.has(key) && !session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108)
@@ -996,11 +1010,12 @@ function keep(key, body, error, at) {
 }
 let containersFollowUp = null;
 function refreshAll() {
-  if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key))) setStatus("busy", "Refreshing…");
+  if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key) && key !== "hostReport")) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
   loadAlertStrip(); // the red strip (#63), only when signed in
   loadChanges(); // what changed since the last visit (#21), only when signed in
   CARD_SOURCES.forEach(refresh); // nor these
+  refresh("hostReport"); // host health (#181): read on its own, nothing waits for it
   refresh("history"); // the dashed trend lines, not waited for
   refresh("internet"); // the internet outage card, not waited for
   refresh("linuxHistory"); // the Linux trend lines, not waited for
@@ -1008,7 +1023,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", hosthealth: "hostReport", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1348,6 +1363,36 @@ function linuxUptime(s) {
   const days = Math.floor(s / 86400), hours = Math.floor((s % 86400) / 3600);
   return days ? `${days} d ${hours} h` : `${hours} h ${Math.floor((s % 3600) / 60)} min`;
 }
+/* Host health (#181): the copied status from the monitor host. Read only; the full report is a sandboxed frame. */
+const HOST_REPORT_PAGE = "/api/host-report/page";
+function renderHostReport() {
+  const entry = store.hostReport, data = entry && entry.data;
+  const show = !!(data && data.available) || !!(entry && entry.error);
+  $("hosthealth").hidden = $("jump-hosthealth").hidden = !show;
+  if (!show) return;
+  const rows = data && data.available ? data.hosts : [];
+  const bad = rows.filter(r => r.status === "bad").length, warn = rows.filter(r => r.status === "warning").length;
+  const level = bad ? "bad" : warn || (data && data.stale) ? "warn" : rows.length ? "good" : "";
+  setDefaultOpen("hosthealth", level === "bad" || level === "warn");
+  const pill = bad ? needsAttention(bad) : warn ? needsAttention(warn) : data && data.stale ? "Copy is old" : rows.length ? "All good" : "";
+  setFoldState("hosthealth", level, pill, rows.length ? `Show ${rows.length} host${rows.length === 1 ? "" : "s"}` : "");
+  const age = data && data.available && data.age_s != null ? agoWords(data.age_s) : "";
+  $("hosthealth-sub").textContent = rows.length ? `Read only · copied ${age}` : "";
+  clear($("hosthealth-notice"), errorNotice(entry, "Host health"),
+    data && !data.available && data.problem ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not available. "), data.problem) : null,
+    data && data.stale ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "The copy is old. "), "It has not been updated for over two hours, so these states may be out of date.") : null);
+  const pillFor = { good: ["Good", "good"], warning: ["Warn", "warn"], bad: ["Bad", "bad"] };
+  clear($("hosthealth-body"), rows.map(r => {
+    const [label, cls] = pillFor[r.status] || pillFor.warning;
+    return h("div", { class: `card vm host-card host-${cls}`, "data-find": `host:${r.name}`, "aria-label": r.name },
+      h("div", { class: "card-top" }, h("b", {}, r.name), h("span", { class: `badge ${cls}` }, label)),
+      r.reasons.length ? h("ul", { class: "host-reasons" }, r.reasons.map(t => h("li", {}, t))) : h("div", { class: "sm" }, r.status === "good" ? "No problems listed" : "Listed, no detail"));
+  }));
+  const frame = $("hosthealth-frame"), full = $("hosthealth-full");
+  full.hidden = !(data && data.available);
+  if (data && data.available && frame.getAttribute("src") !== HOST_REPORT_PAGE) frame.setAttribute("src", HOST_REPORT_PAGE);
+}
+
 function renderLinux() {
   const entry = store.linux, rows = entry && entry.data ? entry.data.machines : [];
   const problems = entry && entry.data && entry.data.problems ? entry.data.problems : [];

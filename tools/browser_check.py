@@ -186,7 +186,8 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
 def new_page(browser, width, height, theme=None, touch=False):
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1, has_touch=touch)
     if theme:
-        ctx.add_init_script(f"localStorage.setItem('homelab_theme', '{theme}')")
+        # try: the sandboxed host report frame (#181) has no storage; the theme is only for the dashboard page
+        ctx.add_init_script(f"try {{ localStorage.setItem('homelab_theme', '{theme}') }} catch (e) {{}}")
     page = ctx.new_page()
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -1492,6 +1493,51 @@ def services_grid_checks(browser, url):
         check(f"{name}: cards are at least 300px wide when side by side", width < 900 or min(sizes) >= 299, str(sizes))
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=True)
         check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def host_report_checks(browser, url):
+    """Host health (#181): the Infrastructure section with one card per host, Good / Warn / Bad, the copy's age,
+    the full report in a sandboxed frame (no scripts, same origin for the sign-in cookie only), desktop and phone.
+    Sample data only: placeholder host names and a sample page. Nothing is read from a real copy."""
+    now = int(time.time())
+    payload = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
+        {"name": "dev-services", "status": "good", "reasons": []},
+        {"name": "lab-services", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "dashboard", "status": "bad", "reasons": ["pihole2 unreachable"]},
+        {"name": "home-services", "status": "good", "reasons": []},
+        {"name": "pihole2", "status": "good", "reasons": []},
+    ]}
+    page_html = b"<!doctype html><html><body><h1>Sample host report</h1><p>No scripts run here.</p></body></html>"
+    for name, width, height, theme in (("hosthealth", 1280, 900, "dark"), ("hosthealth-900", 900, 900, "light"), ("hosthealth-phone", 390, 844, "dark")):
+        ctx, page, errors = new_page(browser, width, height, theme=theme)
+        install_routes(page, overrides={"/api/host-report": payload})
+        page.route("**/api/host-report/page", lambda route: route.fulfill(status=200, body=page_html, content_type="text/html; charset=utf-8",
+                                                                          headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"}))
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#hosthealth:visible")
+        check(f"{name}: the section and its jump link show on Infrastructure", page.is_visible("#jump-hosthealth"))
+        check(f"{name}: one card per host", page.locator("#hosthealth-body .host-card").count() == 5)
+        check(f"{name}: states read Good, Warn and Bad, with the reasons",
+              page.locator("#hosthealth .badge", has_text="Bad").count() == 1
+              and page.locator("#hosthealth .badge", has_text="Warn").count() == 1
+              and "disk /srv 94% full" in page.inner_text("#hosthealth-body")
+              and "pihole2 unreachable" in page.inner_text("#hosthealth-body"))
+        check(f"{name}: the copy's age is shown and the page is marked read only",
+              "Read only" in page.inner_text("#hosthealth-sub") and "copied" in page.inner_text("#hosthealth-sub"))
+        sandbox = page.get_attribute("#hosthealth-frame", "sandbox") or ""
+        check(f"{name}: the full report frame is sandboxed with no scripts", "allow-scripts" not in sandbox and "allow-same-origin" in sandbox, sandbox)
+        page.click("#hosthealth-full > summary")
+        frame_text = page.frame_locator("#hosthealth-frame").locator("h1")
+        try:
+            frame_text.first.wait_for(timeout=8000)
+            loaded = True
+        except Exception:
+            loaded = False
+        check(f"{name}: the full report loads in the frame", loaded)
+        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+        check(f"{name}: no sideways scroll", not overflow)
+        check(f"{name}: no page errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
 
@@ -3732,6 +3778,7 @@ def main():
             "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
+            "hosthealth": lambda: host_report_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
