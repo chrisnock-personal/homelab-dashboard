@@ -118,11 +118,26 @@ def wake_checks(browser, url):
     ctx.close()
 
 
+def container_memory_sample(range_name="day"):
+    """Made-up memory for one container (#196): 24 hours of 5-minute points, a gap where the host could not be read, one peak."""
+    now = int(time.time())
+    points = []
+    for i in range(288):
+        t = now - (288 - i) * 300
+        if 100 <= i < 130:  # the host could not be read: a gap, not zero
+            points.append({"t": t, "avg": None, "peak": None})
+            continue
+        used = (40 + i % 10) * 1048576
+        points.append({"t": t, "avg": used, "peak": used + (60 * 1048576 if i == 200 else 0)})
+    return {"host": "container-host-a", "name": "app_example_d", "range": range_name, "unit": "bytes", "points": points, "cap_mb": 200}
+
+
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
+        "/api/container-memory": container_memory_sample(),
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -884,10 +899,10 @@ def container_width_checks(browser, url):
         wait_containers(page)
         page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
         wrap = page.locator("#ct-body .table-wrap").bounding_box()
-        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")
+        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")  # Start, Restart, Stop, Memory, Logs
         boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
         inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
-        check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
+        check(f"containers {width}px: all five action buttons are inside the table", buttons.count() == 5 and inside, f"{buttons.count()} buttons")
         check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         name_box = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.name-cell").bounding_box()
         check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
@@ -926,6 +941,59 @@ def container_cache_checks(browser, url):
     page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
     page.wait_for_timeout(500)
     check("containers when the refresh is done: the checking note is gone", "Checking now" not in page.locator("#ct-notice").inner_text())
+    ctx.close()
+
+
+def container_memory_checks(browser, url):
+    """Issue #196: each container has a Memory button. The chart shows the average (solid) and the peak (dashed), a gap
+    where a host could not be read, and the day, week, month and year choices. Sample data only."""
+    requests = []
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    page.on("request", lambda r: requests.append(r.url) if "/api/container-memory" in r.url else None)
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    page.locator("#ct-body .btn-memory").first.click()
+    page.wait_for_selector(".ct-memory svg")
+    solid = page.locator(".ct-memory polyline.hline:not(.peak-line)").count()
+    dashed = page.locator(".ct-memory polyline.peak-line").count()
+    check("container memory: the average and the peak are both drawn", solid >= 1 and dashed >= 1, f"solid {solid}, dashed {dashed}")
+    check("container memory: a gap splits each line in two", solid == 2 and dashed == 2, f"solid {solid}, dashed {dashed}")
+    stats = page.locator(".ct-memory").inner_text()
+    check("container memory: the average and the peak are named", "average" in stats and "peak" in stats, stats[:80])
+    check("container memory: the first request is for the day range", any("range=day" in u for u in requests), "; ".join(requests[:2]))
+    page.locator(".ct-memory .hrange button", has_text="Week").click()
+    page.wait_for_function("document.querySelector('.ct-memory .hrange button[aria-pressed=\"true\"]').textContent.trim() === 'Week'")
+    page.wait_for_timeout(300)
+    check("container memory: choosing Week asks for the week range", any("range=week" in u for u in requests), "; ".join(requests[-2:]))
+    check("container memory: no console errors", not errors, "; ".join(errors[:2]))
+    page.locator(".ct-memory button", has_text="Close").click()
+    check("container memory: Close hides the chart", page.locator(".ct-memory").count() == 0)
+    ctx.close()
+
+
+def container_memory_visible_checks(browser, url):
+    """Issue #196 review: a Memory chart opened from a row far down the list is scrolled into view, not left above it.
+    Sample data only."""
+    def ct(i):
+        return {"id": f"c{i}", "name": f"stopped-{i:02d}", "image": "registry.example.test/app", "status": "exited", "ports": [],
+                "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
+    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None,
+                        "containers": [ct(i) for i in range(1, 13)]}]}
+    ctx, page, errors = new_page(browser, 1280, 500, theme="dark")
+    install_routes(page, overrides={"/api/containers": hosts})
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    last = page.locator("#ct-body .btn-memory").last
+    last.scroll_into_view_if_needed()
+    last.click()
+    page.wait_for_selector(".ct-memory svg")
+    page.wait_for_timeout(900)  # smooth scroll
+    chart = page.locator(".ct-memory").bounding_box()
+    viewport = page.viewport_size["height"]
+    on_screen = bool(chart) and chart["y"] < viewport and chart["y"] + chart["height"] > 0
+    check("container memory: a chart opened from a lower row is on screen", on_screen, f"chart top {round(chart['y']) if chart else None}px, viewport {viewport}px")
+    check("container memory (lower row): no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -4185,6 +4253,8 @@ def main():
             "container-width": lambda: container_width_checks(browser, url),
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
+            "container-memory": lambda: container_memory_checks(browser, url),
+            "container-memory-visible": lambda: container_memory_visible_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "phone-titles": lambda: phone_title_checks(browser, url),
