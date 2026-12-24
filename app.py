@@ -668,6 +668,14 @@ PODMAN_LIST_CMD = (
 )
 
 
+# Sampler: the containers with the time each one started (a restart changes it), then the totals (#224).
+PODMAN_SAMPLE_CMD = (
+    "podman ps -a --format json || exit; "
+    "echo '---STATS---'; "
+    "podman stats --no-stream --format json 2>/dev/null || echo '[]'"
+)
+
+
 def query_container_host(name: str, target: str, run_ssh: Callable[..., str], meter: CpuMeter) -> dict[str, Any]:
     host_ip = target.split("@", 1)[1] if "@" in target else target
     result: dict[str, Any] = {"host": name, "host_ip": host_ip, "ok": False, "error": None, "containers": []}
@@ -964,7 +972,7 @@ def create_app(
         tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
         tasks.append(asyncio.create_task(history_sampler()))
         tasks.append(asyncio.create_task(internet_sampler()))
-        tasks.append(asyncio.create_task(container_memory_sampler()))
+        tasks.append(asyncio.create_task(container_history_sampler()))
         tasks.append(asyncio.create_task(morning_job()))
         yield
         for task in tasks:
@@ -2048,23 +2056,24 @@ def create_app(
                 log.warning("service history sample failed; trying again")
             await asyncio.sleep(service_history.SAMPLE_SECONDS)
 
-    async def container_memory_sampler() -> None:
-        """Every five minutes, keep each app container's memory for the Containers chart (#196). It reads the hosts
-        itself, so it does not need an open page. A host that fails is skipped: nothing is stored for it."""
+    async def container_history_sampler() -> None:
+        """Every five minutes, keep each app container's memory, CPU, disk and network for the container history
+        pop-up (#196, #224). It reads the hosts itself, so it does not need an open page. A host that fails is
+        skipped: nothing is stored for it, so it shows as a gap, not as zero."""
         while True:
             try:
                 now = time.time()
                 memory_log.cap_bytes = container_history.cap_mb(card_env().get("CONTAINER_HISTORY_CAP_MB")) * 1024 * 1024
                 for name, target in list(settings.podman_hosts.items()):
                     try:
-                        out = await run_in_threadpool(run_ssh, target, "podman stats --no-stream --format json", HOST_QUERY_TIMEOUT)
-                        readings = container_history.memory_from_stats(out)
+                        out = await run_in_threadpool(run_ssh, target, PODMAN_SAMPLE_CMD, HOST_QUERY_TIMEOUT)
+                        readings = container_history.readings_from_output(out)
                     except Exception:
                         continue
                     await run_in_threadpool(memory_log.record, name, readings, now)
                 await run_in_threadpool(memory_log.cull, time.time())
             except Exception:
-                log.warning("container memory sample failed; trying again")
+                log.warning("container history sample failed; trying again")
             await asyncio.sleep(container_history.SAMPLE_SECONDS)
 
     async def internet_sampler() -> None:
@@ -2092,18 +2101,20 @@ def create_app(
                 log.warning("internet check failed; trying again")
             await asyncio.sleep(60)
 
-    @app.get("/api/container-memory")
-    async def get_container_memory(host: str = Query(""), name: str = Query(""), window: str = Query("day", alias="range")):
-        """Read-only, needs sign-in. Memory of one app container over a range (#196). Gaps are points with no value."""
+    @app.get("/api/container-history")
+    async def get_container_history(host: str = Query(""), name: str = Query(""), window: str = Query("day", alias="range")):
+        """Read-only, needs sign-in. Memory, CPU, disk and network of one app container over a range (#196, #224).
+        Gaps are points with no value, shown as "no data"."""
         if window not in container_history.RANGES:
-            raise HTTPException(status_code=400, detail="Use day, week, month or year")
+            raise HTTPException(status_code=400, detail="Use hour, day, week, month or year")
         if host not in settings.podman_hosts:
             raise HTTPException(status_code=404, detail="Unknown container host")
         if not container_history.valid_name(name):
             raise HTTPException(status_code=400, detail="Unknown container name")
-        points = await run_in_threadpool(memory_log.query, host, name, container_history.RANGES[window], time.time())
-        return {"host": host, "name": name, "range": window, "unit": "bytes", "points": points,
-                "cap_mb": container_history.cap_mb(card_env().get("CONTAINER_HISTORY_CAP_MB"))}
+        points = await run_in_threadpool(memory_log.query_metrics, host, name, container_history.RANGES[window], time.time())
+        view = container_history.history_view(host, name, window, points)
+        view["cap_mb"] = container_history.cap_mb(card_env().get("CONTAINER_HISTORY_CAP_MB"))
+        return view
 
     @app.get("/api/internet-outages")
     async def get_internet_outages():
