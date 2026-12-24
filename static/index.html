@@ -114,6 +114,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
 .alert-filters button[aria-pressed=true]{border:2px solid var(--text);font-weight:700}
 .alert-history td.note{white-space:normal}
+.alert-history td.bad{color:var(--bad);font-weight:600}
 .alert-strip{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--badbg);color:var(--text);border:1px solid var(--bad);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px}
 .alert-strip[hidden]{display:none}
 .alert-strip ul{margin:0;padding:0;list-style:none;flex:1 1 auto}
@@ -1681,7 +1682,7 @@ function renderLinux() {
   clear($("linux-body"), list.map(m => {
     const f = m.figures || null;
     const up = m.status === "up";
-    const word = up ? "Up" : m.status === "warning" ? "Warning" : "Unreachable";
+    const word = up ? "Up" : m.status === "warning" ? "Warning" : "Not answering";
     const badgeCls = up ? "running" : m.status === "warning" ? "warn" : "";
     const rowsHere = M.verdicts.get(`linux:${m.name}`) || [];
     return h("div", { class: `card vm linux-card clickable${m.stale ? " old" : ""}${foundClass(`linux:${m.name}`)}`, "data-find": `linux:${m.name}`, "aria-label": m.name,
