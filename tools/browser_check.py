@@ -3014,6 +3014,13 @@ def touch_button_checks(browser, url):
     reboot = page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot")
     height = reboot.bounding_box()["height"] if reboot.count() else 0
     check("touch 390px: VM Reboot button is at least 44 px high", height >= 44, f"{height:.1f}px")
+    # Section head buttons (Refresh, Hide) of the Containers section
+    head_heights = page.eval_on_selector_all(
+        "section:has(#ct-body) .head-tools > button",
+        "els => els.filter(e => e.offsetParent !== null).map(e => [e.className, e.getBoundingClientRect().height])")
+    check("touch 390px: Containers section Refresh and Hide are at least 44 px high",
+          bool(head_heights) and all(hh >= 44 for _, hh in head_heights),
+          ", ".join(f"{c or 'button'} {hh:.1f}px" for c, hh in head_heights))
     ctx.close()
 
     # Settings: secret Set/Replace/Clear buttons
