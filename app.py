@@ -69,6 +69,7 @@ import cleanup
 from container_cache import ContainerCache, change_inputs
 import config_fields
 import linux_machines
+import host_report
 import morning
 import wake
 import config_store
@@ -780,6 +781,7 @@ def create_app(
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
     smarthome_file: Path = SMARTHOME_FILE,
+    host_report_dir: Path | None = None,
     jobs_file: Path = BACKUP_JOBS_FILE,
     job_status_file: Path = JOB_STATUS_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -1897,6 +1899,25 @@ def create_app(
             return {"ok": True, "name": name, "result": "sent"}
 
         return logged(request, f"Linux machine {name}", "wake", run)
+
+    def host_report_folder() -> Path:
+        """Where the hourly copy job puts the status and report. Read only (#181); HOST_REPORT_DIR overrides it."""
+        if host_report_dir is not None:
+            return Path(host_report_dir)
+        return Path(os.environ.get("HOST_REPORT_DIR") or host_report.DEFAULT_DIR)
+
+    @app.get("/api/host-report")
+    async def get_host_report():
+        """Read-only (#181). The copied status of the hosts: state per host and its entries, and the age of the copy."""
+        return await run_in_threadpool(host_report.read_status, host_report_folder())
+
+    @app.get("/api/host-report/page")
+    async def get_host_report_page():
+        """Read-only (#181). The copied HTML report, sent with a restrictive policy so it cannot run scripts or load anything."""
+        body = await run_in_threadpool(host_report.read_page, host_report_folder())
+        if body is None:
+            raise HTTPException(status_code=404, detail="No host report copy found.")
+        return Response(content=body, media_type="text/html; charset=utf-8", headers=host_report.PAGE_HEADERS)
 
     def nzbget_now() -> nzbget.NzbgetReader:
         env = card_env()

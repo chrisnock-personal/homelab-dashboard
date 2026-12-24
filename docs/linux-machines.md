@@ -36,3 +36,14 @@ Use the dashboard's own address for `from=` below. Keys live on the machine, nev
 - The collector script ran on Ubuntu and Fedora (and Debian in a container); the Ubuntu and Fedora runs are done in review.
 - The systemd unit has not been run on Fedora; only `systemd-analyze verify` has checked it.
 - Raspberry Pi OS reboot detection shows "not known" unless the marker file `/run/reboot-required` is present.
+
+## Host health report (#181)
+
+The Infrastructure tab can show the host health report that the monitor writes on another machine. An hourly copy job puts two files in one folder (`HOST_REPORT_DIR`, default `/var/lib/homelab-dashboard/monitor-copy`): `last-status.json` (one list of entries per host) and `report/index.html` (the full report).
+
+- Each host is a card: **Good** (no entries), **Warn** (entries listed), **Bad** (an entry names a failure, such as "unreachable" or "failed"). Entries are shown as text.
+- The copy's age is shown. Older than two hours is marked as old. A missing or badly formed copy is shown as "Not available" with the reason, never as healthy hosts.
+- The full report is in a frame with no scripts, no network and no storage (`sandbox` plus a restrictive Content-Security-Policy).
+- The dashboard only reads these files. It never writes, moves or deletes them, and the routes need sign-in: `GET /api/host-report` and `GET /api/host-report/page`.
+
+Run the checks with `python3 -m pytest tests/test_host_report.py` and `python3 tools/browser_check.py hosthealth` (sample data only).
