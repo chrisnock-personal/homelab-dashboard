@@ -169,7 +169,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `PVE_VERIFY_SSL` | `true` (default) checks the certificate. Set `false` only if `PVE_CA_FILE` is not possible. |
 | `PVE_CA_FILE` | Optional. A PEM file with the CA certificate that signed Proxmox's certificate (see **Certificates** below). |
 | `PVE_EXTRA_HOSTS` | Optional. More Proxmox hosts, comma-separated `name\|https://address:8006\|node\|tokenid`, for example `lab-b\|https://192.0.2.30:8006\|pve-b\|dashboard@pve!read`. Each host's token secret can be set on the Settings tab (admin only, write-only, same as the main token) or in `.env` as `PVE_TOKEN_SECRET_<NAME>` (name upper-cased, dashes as underscores). VMs from these hosts show their host name. Only VM list and VM start/stop/reboot use them for now; backups, guest memory and history stay on the main host. |
-| `PIHOLE_HOSTS` | Optional. Pi-hole servers for the Pi-hole card, comma-separated `name\|https://address`, for example `home\|https://192.0.2.53`. Each server's API token goes in `.env` as `PIHOLE_TOKEN_<NAME>` (name upper-cased, dashes as underscores). Read-only: the card shows ads blocked today, total queries and whether DNS is up. If a server cannot be read, its last good figures show as old data. The dashboard keeps one sign-in per server and signs in again only when the server ends the session. |
+| `PIHOLE_HOSTS` | Optional. Pi-hole servers for the Pi-hole card, comma-separated `name\|https://address`, for example `home\|https://192.0.2.53`. Each server's API token goes in `.env` as `PIHOLE_TOKEN_<NAME>` (name upper-cased, dashes as underscores), or on the Settings tab as the write-only key `PIHOLE_TOKEN:<name>`. Read-only: the card shows ads blocked today, total queries and whether DNS is up. If a server cannot be read, its last good figures show as old data. The dashboard keeps one sign-in per server and signs in again only when the server ends the session. |
 | `NTFY_URL` | Optional. ntfy server for down-service alerts, for example `https://ntfy.sh`. Set with `NTFY_TOPIC`. |
 | `NTFY_TOPIC` | Optional. The topic that alerts go to. Treat it as a secret on public ntfy.sh: anyone who knows it can read the alerts. |
 | `NTFY_TOKEN` | Optional. Access token that can publish to the topic only (`tk_…`), kept in `.env`. Not needed for an open topic. |
@@ -218,7 +218,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 The container hosts must accept key-based SSH from the server (`BatchMode`, no password prompt).
 
 ### Config store (`config.db`)
-The non-secret settings in the table above (Proxmox address, node, token id, hosts, thresholds, Home Assistant address, clean-up settings) live in `config.db`, a small SQLite file next to `app.py` with mode 0600 and git-ignored. Tokens (`PVE_TOKEN_SECRET`, `HA_TOKEN`) stay in `.env` for now.
+The non-secret settings in the table above (Proxmox address, node, token id, hosts, thresholds, Home Assistant address, clean-up settings) live in `config.db`, a small SQLite file next to `app.py` with mode 0600 and git-ignored. Tokens and passwords are kept apart, in `secrets.db`; see **Tokens** below.
 
 - **First start:** the values from `.env` are copied into `config.db`. Your `.env` is never changed and stays as the fallback.
 - **After that:** a value in `config.db` wins over `.env`. Editing `.env` later does not change a setting that is already in the database.
@@ -239,7 +239,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 **New files:** `config_store.py`, `config_fields.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `tests/test_site_guard.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`, `tests/test_config_settings.py`.
 
 ### Tokens (`secrets.db`)
-The Proxmox token secret (`PVE_TOKEN_SECRET`) and the Home Assistant token (`HA_TOKEN`) can be set on the Settings tab (admin only) instead of `.env`.
+The service tokens and passwords can be set on the Settings tab (admin only) instead of `.env`: the Proxmox token secret (`PVE_TOKEN_SECRET`, and `PVE_TOKEN_SECRET:<host>` for each extra Proxmox host), the Home Assistant token (`HA_TOKEN`), Plex (`PLEX_TOKEN`), Jellyfin (`JELLYFIN_API_KEY`), qBittorrent (`QBITTORRENT_PASSWORD`), Calibre (`CALIBRE_PASSWORD`), Music Assistant (`MUSICASSISTANT_TOKEN`), NZBGet (`NZBGET_PASSWORD`), Sonarr (`SONARR_API_KEY`), Radarr (`RADARR_API_KEY`), ntfy (`NTFY_TOKEN`), Speedtest Tracker (`SPEEDTEST_TRACKER_TOKEN`) and each Pi-hole (`PIHOLE_TOKEN:<name>`).
 
 - **Write-only:** the page shows "Set" or "Not set", the source, and who changed it and when. It never sends a value back, and a saved value cannot be read again, only replaced or removed.
 - **Stored** in `secrets.db` next to `app.py`, mode 0600, git-ignored, separate from `config.db`. `SECRETS_DB` (optional) moves it. The history records saves and removals with who and when, never the value.
@@ -300,7 +300,7 @@ Wear and health are shown only where Proxmox returns them. Wear is shown as Prox
 5. Check: `systemctl status homelab-dashboard`, `curl http://127.0.0.1:8000/` on the server, then open the proxy's address in a browser.
 
 ### Loading links and icons on the server
-Settings works in the browser. To fill in many links or icons at once, use `tools/load_icons.py` (Python standard library only). Write a small `icons.json` next to the images:
+Settings works in the browser. To fill in many links or icons at once, use `tools/load_icons.py` (Python standard library only). It signs in as an admin, so it needs that person's name and PIN. Write a small `icons.json` next to the images:
 
 ```json
 {
@@ -313,9 +313,11 @@ Settings works in the browser. To fill in many links or icons at once, use `tool
 `icon` is either a built-in icon name or an image file next to `icons.json` (PNG, JPG or WebP, up to 256 KB). `backing` is `light`, `dark` or `fill` (none); leave it out to let the page choose. Then run:
 
 ```sh
-python3 tools/load_icons.py icons.json --dry-run   # check names and files, change nothing
-python3 tools/load_icons.py icons.json --url http://127.0.0.1:8000
+python3 tools/load_icons.py icons.json --person Owner --dry-run   # check names and files, change nothing
+python3 tools/load_icons.py icons.json --person Owner --url http://127.0.0.1:8000
 ```
+
+`--person` is the admin's name (or person id) as shown on the sign-in page. The tool then asks for that person's PIN at a hidden prompt; the PIN is not stored or printed, and the tool signs out when it finishes. A wrong PIN or a person who is not an admin stops it with nothing changed.
 
 Links that are not listed stay as they are, and running it twice changes nothing. Uploaded images end up in `icons/` next to `bookmarks.json`. You can also upload one image at a time through Settings, or send it to `POST /api/icons`.
 
