@@ -232,6 +232,48 @@ def test_a_failed_source_is_named_and_counts_as_attention_in_the_app(tmp_path, m
     assert title != "Dashboard: all clear, 2026-12-23"
 
 
+class UnknownCertificate:
+    """Stands in for the certificate checker: one certificate that could not be checked (sample name)."""
+
+    def rows(self, warn_days, bad_days):
+        return [{"names": ["vault.example.net"], "state": "unknown", "days_left": None}]
+
+    async def run(self):
+        await asyncio.sleep(3600)
+
+
+def test_an_unchecked_certificate_is_named_and_never_all_clear(tmp_path, monkeypatch, people_file):
+    import app as app_module
+    from conftest import pve_settings
+
+    monkeypatch.setenv("NTFY_URL", "https://ntfy.example")
+    monkeypatch.setenv("NTFY_TOPIC", "homelab-alerts")
+    monkeypatch.setenv("MORNING_SUMMARY", "always")
+    monkeypatch.setenv("MORNING_SUMMARY_TIME", "07:30")
+    bodies = []
+
+    def handler(request):
+        bodies.append((request.headers["Title"], request.content.decode()))
+        return httpx.Response(200, json={"id": "x"})
+
+    app = app_module.create_app(
+        pve_settings(), ssh_runner=lambda *a, **k: "", people_file=people_file,
+        pve_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"data": []})),
+        bookmarks_file=tmp_path / "bookmarks.json", activity_file=tmp_path / "activity.json",
+        morning_file=tmp_path / "morning.json", morning_clock=lambda: DAY, morning_tick_s=0.01,
+        ntfy_transport=httpx.MockTransport(handler), certificate_checker=UnknownCertificate(),
+    )
+    with TestClient(app, base_url=SITE):
+        for _ in range(100):
+            if bodies:
+                break
+            time.sleep(0.02)
+    assert len(bodies) == 1
+    title, body = bodies[0]
+    assert "Could not check certificate for vault.example.net" in body
+    assert title != "Dashboard: all clear, 2026-12-23"
+
+
 def test_ip_addresses_are_never_used_as_certificate_names():
     import app as app_module
     assert app_module._is_ip_text("192.0.2.10") is True

@@ -41,11 +41,15 @@ def classify(hosts: dict[str, Any]) -> list[dict[str, Any]]:
     """One row per host: good with no entries, warn with entries, bad when an entry names a failure."""
     rows = []
     for name in sorted(hosts):
-        raw = hosts[name] if isinstance(hosts[name], list) else []
-        reasons = [t for t in (_entry_text(e) for e in raw) if t]
+        value = hosts[name]
+        if not isinstance(value, list):
+            # Not a list of entries: the host was not really checked, so it is never shown as good.
+            rows.append({"name": str(name)[:64], "status": "bad", "reasons": ["Status entry is not in the expected format: not checked"]})
+            continue
+        reasons = [t for t in (_entry_text(e) for e in value) if t]
         if any(BAD_WORDS.search(r) for r in reasons):
             status = "bad"
-        elif raw:
+        elif value:
             status = "warning"
         else:
             status = "good"

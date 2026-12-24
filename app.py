@@ -1735,6 +1735,13 @@ def create_app(
                     name = next((n for n in row["names"] if not _is_ip_text(n)), None)
                     label = f"Certificate for {name}" if name else "Certificate"
                     items.append(f"{label} has expired" if row["days_left"] < 0 else f"{label} ends in {row['days_left']} days")
+                elif row["state"] in ("unknown", "pending"):
+                    # Not checked (failed, or no check has finished yet): named, never silent, so never "all clear".
+                    name = next((n for n in row["names"] if not _is_ip_text(n)), None)
+                    if row["state"] == "unknown":
+                        items.append(f"Could not check certificate for {name}" if name else "Could not check a certificate")
+                    else:
+                        items.append(f"Certificate for {name} not checked yet" if name else "A certificate is not checked yet")
         except Exception:
             log.warning("morning summary: certificates could not be read")
             items.append("Could not check certificates")

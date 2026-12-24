@@ -52,6 +52,13 @@ def test_entry_with_no_text_is_a_warning_not_good():
     assert rows == [{"name": "odd", "status": "warning", "reasons": []}]
 
 
+def test_a_host_entry_that_is_not_a_list_is_never_good():
+    rows = {r["name"]: r for r in hr.classify({"host-a": None, "host-b": "unreachable", "host-c": {"error": "timeout"}})}
+    for name in ("host-a", "host-b", "host-c"):
+        assert rows[name]["status"] == "bad"
+        assert rows[name]["status"] != "good"
+
+
 def test_status_read_reports_age_and_staleness(tmp_path):
     folder = make_copy(tmp_path / "copy", STATUS)
     out = hr.read_status(folder, now=NOW)
