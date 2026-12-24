@@ -146,6 +146,28 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-figs{display:flex;flex-direction:column;gap:3px}
 .pihole-card.old .pihole-figs{opacity:.75}
 .linux-na{color:var(--muted);font-size:12.5px}
+.net-status{display:flex;gap:14px;align-items:center;padding:14px 16px;border-radius:12px;background:var(--surface2);border:1px solid var(--border);border-left:6px solid var(--muted)}
+.net-status.good{border-left-color:var(--good)}
+.net-status.warn{border-left-color:var(--warn)}
+.net-status.bad{border-left-color:var(--bad);background:var(--badbg)}
+.net-icon{flex:0 0 36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:18px;background:var(--surface);color:var(--muted)}
+.net-status.good .net-icon{color:var(--good)}
+.net-status.warn .net-icon{color:var(--warn)}
+.net-status.bad .net-icon{color:var(--bad)}
+.net-word{font-size:20px;font-weight:700;color:var(--text)}
+.net-figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.net-fig{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:var(--surface2)}
+.net-fig b{font-size:16px}
+.net-strip-head{margin-top:8px}
+.net-strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px;margin:6px 0 4px}
+.net-day{height:22px;border-radius:3px;display:block}
+.net-day.ok{background:var(--good)}
+.net-day.outage{background:var(--bad)}
+.net-day.nodata{background:transparent;border:1px dashed var(--muted)}
+.net-day:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.net-info{min-height:18px}
+.net-foot{margin-top:10px}
+@media (max-width:560px){.net-figs{grid-template-columns:1fr}.net-strip{gap:2px}}
 .pihole-note{color:var(--text2)}
 .pihole-pair{margin-top:12px;display:flex;flex-direction:column;gap:6px;font-size:13.5px}.pihole-pair h3,.pihole-attn h3{font-size:14px;margin:6px 0 2px}.pihole-diff{width:100%;border-collapse:collapse}.pihole-diff th,.pihole-diff td{text-align:left;padding:5px 4px;border-bottom:1px solid var(--border)}
 
@@ -1292,6 +1314,40 @@ function internetFor(secs) {
   if (m < 60) return r ? `${m} min ${r} s` : `${m} min`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+/* Internet outages card (#184): one status block (colour, icon and words together, never colour alone), the key figures,
+   a 30-day strip with a mark per day, and the explanation as footer text. Stale or unknown data is never green. */
+const NET_STALE_S = 300; // the server checks every minute; no check for five minutes is shown as unknown
+function internetStatus(data, now) {
+  const down = data.state === "down", count = (data.targets || []).length;
+  if (down) return { level: "bad", icon: "✕", word: "Outage now", detail: `Down for ${internetFor(Math.max(0, Math.round(now - data.since)))}.` };
+  if (!data.last_check) return { level: "off", icon: "○", word: "Waiting for the first check", detail: "The server has not checked the addresses yet." };
+  const age = Math.max(0, Math.round(now - data.last_check));
+  if (age > NET_STALE_S) return { level: "off", icon: "○", word: "Status unknown", detail: `Last check ${internetFor(age)} ago. The server has not checked for a while.` };
+  if (data.failing > 0) return { level: "warn", icon: "!", word: "Checking", detail: `${data.failing} of ${count} addresses did not answer. One address failing is not an outage.` };
+  return { level: "good", icon: "✓", word: "Online", detail: data.since ? `Up since ${internetWhen(data.since)}.` : "No outage seen yet." };
+}
+/* Downtime in [from, to) from the outage rows (an open outage runs to now). */
+function internetDowntime(outages, from, to, now) {
+  return outages.reduce((sum, o) => {
+    const start = Math.max(o.started, from), end = Math.min(o.ended === null ? now : o.ended, to);
+    return end > start ? sum + (end - start) : sum;
+  }, 0);
+}
+/* The 30 days, oldest first. A day before the first recorded check, or not yet started, is "no data", never healthy. */
+function internetDays(data, now) {
+  const today = new Date(), days = [];
+  for (let i = 29; i >= 0; i--) {
+    const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i).getTime() / 1000;
+    const to = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i + 1).getTime() / 1000;
+    const label = new Date(from * 1000).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    if (data.watch_since == null || to <= data.watch_since || from > now) { days.push({ kind: "nodata", label: `${label}: no data (checks were not running)` }); continue; }
+    const down = internetDowntime(data.outages, Math.max(from, data.watch_since), to, now);
+    days.push(down > 0
+      ? { kind: "outage", label: `${label}: outage, ${internetFor(Math.round(down))} down` }
+      : { kind: "ok", label: `${label}: no outage` });
+  }
+  return days;
+}
 function renderInternet() {
   const entry = store.internet, data = entry && entry.data;
   const configured = !!(data && data.configured);
@@ -1305,19 +1361,33 @@ function renderInternet() {
       h("p", { class: "sm" }, "Internet checks are off. Add addresses under Settings, Services (Internet check addresses). While they are set, the server contacts them every minute.")));
     return;
   }
-  const down = data.state === "down";
-  const since = data.since ? `${down ? "Down" : "Connected"} since ${internetWhen(data.since)}` : (down ? "Down" : "Connected, no outage seen yet");
-  const ago = data.last_check ? `Last check ${internetFor(Math.max(0, Math.round(Date.now() / 1000 - data.last_check)))} ago.` : "Waiting for the first check.";
+  const now = Date.now() / 1000, st = internetStatus(data, now);
+  const outages = data.outages || [], last = outages[0];
+  const lastText = data.state === "down" ? "Now" : last && last.ended !== null ? `${internetFor(Math.max(0, Math.round(now - last.ended)))} ago` : "None seen";
+  const downtime = internetDowntime(outages, now - data.keep_days * 86400, now + 1, now);
+  const figure = (label, value) => h("div", { class: "net-fig" }, h("span", { class: "sm" }, label), h("b", {}, value));
+  const days = internetDays(data, now);
+  const info = h("div", { class: "net-info sm", "aria-live": "polite" }, "Hover or focus a day for its details.");
+  const mark = d => h("span", { class: `net-day ${d.kind}`, tabindex: "0", role: "img", "aria-label": d.label, title: d.label,
+    onmouseenter: () => { info.textContent = d.label; }, onfocus: () => { info.textContent = d.label; } });
   clear($("internet-body"),
-    h("p", {}, h("b", { class: down ? "bad" : "good" }, "● "), h("span", {}, since)),
-    h("p", { class: "sm" }, ago),
-    data.outages.length ? h("table", { class: "tbl" },
+    h("div", { class: `net-status ${st.level}` },
+      h("span", { class: "net-icon", "aria-hidden": "true" }, st.icon),
+      h("div", {}, h("div", { class: "net-word" }, st.word), h("div", { class: "sm" }, st.detail))),
+    h("div", { class: "net-figs" },
+      figure("Last outage", lastText),
+      figure(`Outages, last ${data.keep_days} days`, String(outages.length)),
+      figure(`Downtime, last ${data.keep_days} days`, downtime ? internetFor(Math.round(downtime)) : "None")),
+    h("div", { class: "net-strip-head sm" }, `Last ${data.keep_days} days`),
+    h("div", { class: "net-strip", role: "group", "aria-label": `Last ${data.keep_days} days, one mark per day` }, days.map(mark)),
+    info,
+    outages.length ? h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Down for"), h("th", {}, "Checked against"))),
-      h("tbody", {}, data.outages.map(o => h("tr", {},
+      h("tbody", {}, outages.map(o => h("tr", {},
         h("td", { "data-label": "When" }, internetWhen(o.started)),
         h("td", { "data-label": "Down for" }, o.seconds === null ? "Still down" : internetFor(o.seconds)),
-        h("td", { "data-label": "Checked against" }, data.targets.join(", ")))))) : h("p", { class: "sm" }, `No outage in the last ${data.keep_days} days.`),
-    h("p", { class: "sm" }, `One address failing is not an outage. Shown only when every address fails twice in a row. Kept ${data.keep_days} days.`));
+        h("td", { "data-label": "Checked against" }, data.targets.join(", ")))))) : null,
+    h("p", { class: "sm net-foot" }, `One address failing is not an outage. An outage is shown only when every address fails twice in a row. Kept ${data.keep_days} days.`));
 }
 function renderSpeed() {
   const home = smartHome && smartHome.home, readings = home ? home.internet : [];

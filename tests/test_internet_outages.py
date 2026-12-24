@@ -137,3 +137,18 @@ def test_settings_field_normalises_the_addresses():
     assert config_fields.check_internet_targets(" example.net,192.0.2.53 ") == "example.net, 192.0.2.53"
     with pytest.raises(ValueError):
         config_fields.check_internet_targets("https://example.net")
+
+
+def test_first_round_is_kept_and_failing_count_is_reported(tmp_path):
+    """#184: the first round ever recorded is kept (days before it are no data on the card), and the number of
+    addresses that failed in the last round is reported so the card can show Checking."""
+    log = io.OutageLog(tmp_path / "o.db")
+    assert log.first_round() is None
+    monitor = io.Monitor(log, ["example.net", "192.0.2.53"])
+    monitor.round(NOW, {"example.net": True, "192.0.2.53": False})
+    monitor.round(NOW + 60, {"example.net": True, "192.0.2.53": True})
+    assert log.first_round() == NOW
+    assert monitor.failing == 0
+    state = io.state_of(log, NOW + 60, NOW + 60, failing=1)
+    assert state["watch_since"] == NOW and state["failing"] == 1 and state["state"] == "up"
+    log.close()
