@@ -301,7 +301,8 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
 .fold-pill.fold-bad{background:var(--badbg);color:var(--bad)}
 .collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
 /* Services grid (#111): cards side by side, one column on a phone. */
-.services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:start}
+.services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:stretch}
+.services-grid > section.service-card.collapsed{align-self:start}
 .services-grid > #services-empty{grid-column:1/-1}
 .services-grid > .trend-toggle{grid-column:1/-1;display:flex;justify-content:flex-end}
 .trend-switch{min-height:44px;padding:0 14px;border-radius:99px;border:1px solid var(--border);background:var(--surface2);color:inherit;font:inherit;font-size:13px;cursor:pointer}
@@ -638,7 +639,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#internet" id="jump-internet" hidden>Internet outages</a>
+    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -726,16 +727,17 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 <main id="services-view" class="services-grid" data-view="services" hidden>
   <div class="trend-toggle"><button type="button" id="trend-switch" class="trend-switch" role="switch" aria-checked="true">Trend lines: on</button></div>
   <div id="services-empty" class="blank">Loading…</div>
-  <section class="block service-card" id="pihole" hidden title="Read-only. Figures are for today, from each Pi-hole.">
-    <div class="head"><div class="head-l"><h2>Pi-hole</h2></div></div>
-    <div id="pihole-notice"></div>
-    <div id="pihole-body"></div>
-  </section>
-
+  <!-- Grouped by size: short cards, then medium, then tall. -->
   <section class="block service-card" id="nzbget" hidden title="Read-only. Download speed and queue right now.">
     <div class="head"><div class="head-l"><h2>NZBGet</h2></div></div>
     <div id="nzbget-notice"></div>
     <div id="nzbget-body"></div>
+  </section>
+
+  <section class="block service-card" id="qbittorrent" hidden title="Read-only. Speed and queue right now.">
+    <div class="head"><div class="head-l"><h2>qBittorrent</h2></div></div>
+    <div id="qbittorrent-notice"></div>
+    <div id="qbittorrent-body"></div>
   </section>
 
   <section class="block service-card" id="speedtracker" hidden title="Read-only. The latest internet speed test from Speedtest Tracker.">
@@ -744,10 +746,46 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div id="speedtracker-body"></div>
   </section>
 
-  <section class="block service-card" id="arr" hidden title="Read-only. Downloads, recent imports and missing items.">
-    <div class="head"><div class="head-l"><h2>Sonarr and Radarr</h2></div></div>
-    <div id="arr-notice"></div>
-    <div id="arr-body"></div>
+  <section class="block service-card" id="speed" hidden title="Read-only. The last speed test, from Home Assistant.">
+    <div class="head"><div class="head-l"><h2>Internet speed</h2></div></div>
+    <div id="speed-notice"></div>
+    <div id="speed-body"></div>
+  </section>
+
+  <section class="block service-card" id="sonarr" hidden title="Read-only. Sonarr downloads, recent imports and missing items.">
+    <div class="head"><div class="head-l"><h2>Sonarr</h2></div></div>
+    <div id="sonarr-notice"></div>
+    <div id="sonarr-body"></div>
+  </section>
+
+  <section class="block service-card" id="radarr" hidden title="Read-only. Radarr downloads, recent imports and missing items.">
+    <div class="head"><div class="head-l"><h2>Radarr</h2></div></div>
+    <div id="radarr-notice"></div>
+    <div id="radarr-body"></div>
+  </section>
+
+  <section class="block service-card" id="music" hidden title="Read-only. What is playing and connected players.">
+    <div class="head"><div class="head-l"><h2>Music Assistant</h2></div></div>
+    <div id="music-notice"></div>
+    <div id="music-body"></div>
+  </section>
+
+  <section class="block service-card" id="calibre" hidden title="Read-only. Library size and recent additions.">
+    <div class="head"><div class="head-l"><h2>Calibre</h2></div></div>
+    <div id="calibre-notice"></div>
+    <div id="calibre-body"></div>
+  </section>
+
+  <section class="block service-card" id="internet" hidden title="Read-only. Internet outages seen by the server, when checks are on. Signed in only.">
+    <div class="head"><div class="head-l"><h2>Internet outages</h2></div></div>
+    <div id="internet-notice"></div>
+    <div id="internet-body"></div>
+  </section>
+
+  <section class="block service-card" id="pihole" hidden title="Read-only. Figures are for today, from each Pi-hole.">
+    <div class="head"><div class="head-l"><h2>Pi-hole</h2></div></div>
+    <div id="pihole-notice"></div>
+    <div id="pihole-body"></div>
   </section>
 
   <section class="block service-card" id="plex" hidden title="Read-only. Who is watching now and library sizes.">
@@ -760,35 +798,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Jellyfin</h2></div></div>
     <div id="jellyfin-notice"></div>
     <div id="jellyfin-body"></div>
-  </section>
-
-  <section class="block service-card" id="qbittorrent" hidden title="Read-only. Speed and queue right now.">
-    <div class="head"><div class="head-l"><h2>qBittorrent</h2></div></div>
-    <div id="qbittorrent-notice"></div>
-    <div id="qbittorrent-body"></div>
-  </section>
-
-  <section class="block service-card" id="calibre" hidden title="Read-only. Library size and recent additions.">
-    <div class="head"><div class="head-l"><h2>Calibre</h2></div></div>
-    <div id="calibre-notice"></div>
-    <div id="calibre-body"></div>
-  </section>
-
-  <section class="block service-card" id="music" hidden title="Read-only. What is playing and connected players.">
-    <div class="head"><div class="head-l"><h2>Music Assistant</h2></div></div>
-    <div id="music-notice"></div>
-    <div id="music-body"></div>
-  </section>
-
-  <section class="block service-card" id="speed" hidden title="Read-only. The last speed test, from Home Assistant.">
-    <div class="head"><div class="head-l"><h2>Internet speed</h2></div></div>
-    <div id="speed-notice"></div>
-    <div id="speed-body"></div>
-  </section>
-  <section class="block service-card" id="internet" hidden title="Read-only. Internet outages seen by the server, when checks are on. Signed in only.">
-    <div class="head"><div class="head-l"><h2>Internet outages</h2></div></div>
-    <div id="internet-notice"></div>
-    <div id="internet-body"></div>
   </section>
 </main>
 
@@ -1076,7 +1085,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", arr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1353,7 +1362,7 @@ function renderCerts() {
 
 /* What the Services tab says when no card is on it. */
 function renderServicesEmpty() {
-  const box = $("services-empty"), shown = CARD_SOURCES.some(id => !$(id).hidden) || !$("speed").hidden;
+  const box = $("services-empty"), shown = !!document.querySelector("#services-view > section.service-card:not([hidden]):not(#internet)");
   const waiting = CARD_SOURCES.some(id => !store[id]) || !smartHome;
   box.hidden = shown;
   if (shown) return;
@@ -1849,15 +1858,11 @@ function renderSpeedtracker() {
        data.url ? h("a", { class: "sm", href: data.url, target: "_blank", rel: "noopener" }, "Open Speedtest Tracker") : null])));
 }
 
-/* Sonarr and Radarr: a bar of the queue split into running and stuck. Stuck above 5 is red, 1 to 5 amber. */
+/* Sonarr and Radarr, one card each: a bar of the queue split into running and stuck. Stuck above 5 is red, 1 to 5 amber. */
 function renderArr() {
   const entry = store.arr, data = entry && entry.data;
   const rows = data && data.configured ? data.rows : [];
-  const show = rows.length > 0 || !!(entry && entry.error);
-  $("arr").hidden = $("jump-arr").hidden = !show;
-  if (!show) return;
-  clear($("arr-notice"), errorNotice(entry, "Sonarr and Radarr"));
-  const cards = rows.map(r => {
+  const card = r => {
     let level, word, figures;
     if (!r.ok && r.queued === null) {
       level = "bad"; word = "Could not be read";
@@ -1878,8 +1883,16 @@ function renderArr() {
     if (r.stale) { level = "bad"; word = "Not answering"; }
     return svcCard(r.name, level, word, r.stale ? "Old data" : "", figures,
       [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}.`) : null]);
-  });
-  clear($("arr-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
+  };
+  for (const name of ["Sonarr", "Radarr"]) {
+    const id = name.toLowerCase(), r = rows.find(x => x.name === name);
+    // With no answer at all, both cards stay to carry the error; otherwise only a set-up app has a card.
+    const show = !!r || (!!(entry && entry.error) && !rows.length);
+    $(id).hidden = $(`jump-${id}`).hidden = !show;
+    if (!show) continue;
+    clear($(`${id}-notice`), errorNotice(entry, name));
+    clear($(`${id}-body`), r ? h("div", { class: "pihole-grid" }, card(r)) : null);
+  }
 }
 
 /* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */
@@ -4421,6 +4434,7 @@ async function checkConfigStore() {
 
 function initSections() {
   const saved = new Set(savedCollapsed());
+  if (saved.has("arr")) { saved.add("sonarr"); saved.add("radarr"); } // the one Sonarr and Radarr card was split in two
   document.querySelectorAll("section.block[id]").forEach(sec => {
     const head = sec.querySelector(".head");
     if (!head || head.querySelector(".collapse-btn")) return;

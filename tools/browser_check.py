@@ -1358,16 +1358,20 @@ def services_chart_checks(browser, url):
         page.goto(url + "#services")
         page.wait_for_selector("#nzbget:visible")
         page.wait_for_selector("#speedtracker:visible")
+        page.wait_for_selector("#sonarr:visible")
+        shown = page.eval_on_selector_all("#services-view > section.service-card:not([hidden])", "els => els.map(e => e.id)")
+        check(f"{name}: Sonarr and Radarr have their own cards, and cards are grouped by size",
+              shown == ["nzbget", "speedtracker", "sonarr", "radarr", "calibre", "internet"], str(shown))
         body = page.inner_text("#services-view")
         check(f"{name}: NZBGet shows speed, queue and a queue bar with its words",
               page.locator("#nzbget .svc-pill", has_text="Downloading").count() == 1 and "12.5 MB/s" in page.inner_text("#nzbget")
               and page.locator('#nzbget [aria-label="Queue 40 percent done"]').count() == 1 and "40% of the queue done" in page.inner_text("#nzbget"))
         check(f"{name}: Sonarr shows its stuck count as a red word, with a split bar and a legend",
-              page.locator("#arr .pihole-card", has_text="Sonarr").locator(".svc-pill.bad", has_text="10 stuck").count() == 1
-              and page.locator('#arr [aria-label="Sonarr queue: 1 running, 10 stuck"] i').count() == 2
-              and "running 1" in page.inner_text("#arr") and "stuck 10" in page.inner_text("#arr"))
+              page.locator("#sonarr .pihole-card").locator(".svc-pill.bad", has_text="10 stuck").count() == 1
+              and page.locator('#sonarr [aria-label="Sonarr queue: 1 running, 10 stuck"] i').count() == 2
+              and "running 1" in page.inner_text("#sonarr") and "stuck 10" in page.inner_text("#sonarr"))
         check(f"{name}: Radarr shows health warnings in amber words",
-              page.locator("#arr .pihole-card", has_text="Radarr").locator(".svc-pill.warn", has_text="2 health warning").count() == 1)
+              page.locator("#radarr .pihole-card").locator(".svc-pill.warn", has_text="2 health warning").count() == 1)
         check(f"{name}: Calibre shows the library count in large figures and no book spines",
               page.locator("#calibre .svc-big", has_text="515 books").count() == 1 and page.locator("#calibre .spines").count() == 0
               and page.locator("#calibre .svc-pill", has_text="Library read").count() == 1)
@@ -1400,7 +1404,7 @@ def services_chart_checks(browser, url):
     check("problem: NZBGet down is a red word that says what to check",
           page.locator("#nzbget .svc-pill.bad", has_text="Down").count() == 1 and "Check that the service is running" in page.inner_text("#nzbget"))
     check("problem: Sonarr that cannot be read is red and shows no figures as 0",
-          page.locator("#arr .svc-pill.bad", has_text="Could not be read").count() == 1 and page.locator("#arr .svc-stack").count() == 0)
+          page.locator("#sonarr .svc-pill.bad", has_text="Could not be read").count() == 1 and page.locator("#sonarr .svc-stack").count() == 0)
     check("problem: an empty Calibre folder is grey Empty, not an error",
           page.locator("#calibre .svc-pill.none", has_text="Empty").count() == 1 and page.locator("#calibre .svc-pill.bad").count() == 0)
     check("problem: no speed test yet is grey and says so",
@@ -1419,12 +1423,12 @@ def services_chart_checks(browser, url):
     page.goto(url + "#services")
     page.wait_for_selector("#nzbget:visible")
     page.wait_for_selector("#calibre:visible")
-    for area in ("#nzbget", "#arr", "#calibre"):
+    for area in ("#nzbget", "#sonarr", "#radarr", "#calibre"):
         check(f"stale {area}: the card says Not answering in a red word, not a fine one", page.locator(f"{area} .svc-pill.bad", has_text="Not answering").count() >= 1
               and page.locator(f"{area} .svc-pill.good").count() == 0)
     check("stale: NZBGet keeps its old figures and says when they were taken", "12.5 MB/s" in page.inner_text("#nzbget") and "Figures at" in page.inner_text("#nzbget"))
-    check("stale: Sonarr and Radarr keep their old counts under red words", page.locator("#arr .svc-pill.bad", has_text="Not answering").count() == 2
-          and "10 stuck" in page.inner_text("#arr"))
+    check("stale: Sonarr and Radarr keep their old counts under red words", page.locator("#sonarr .svc-pill.bad, #radarr .svc-pill.bad", has_text="Not answering").count() == 2
+          and "10 stuck" in page.inner_text("#sonarr"))
     check("stale: Calibre keeps its count with a warning word, and does not say Library read", "515 books" in page.inner_text("#calibre")
           and page.locator("#calibre .svc-pill", has_text="Library read").count() == 0)
     check("stale: no console errors", not errors, "; ".join(errors)[:200])
@@ -1440,7 +1444,7 @@ def services_checks(browser, url):
     check("services: with nothing set up the tab says so and points to Settings",
           "No services are set up" in page.inner_text("#services-empty") and page.locator("#services-empty a", has_text="Settings").is_visible())
     check("services: the tab is marked and no card shows", page.get_attribute("#tab-services", "aria-current") == "page"
-          and not any(page.is_visible(f"#{c}") for c in ("pihole", "nzbget", "arr", "plex")))
+          and not any(page.is_visible(f"#{c}") for c in ("pihole", "nzbget", "sonarr", "radarr", "plex")))
     ctx.close()
     row = {"error": None, "stale": False, "at": 1797984000, "streams": 1, "viewers": 1, "paused": 0, "libraries": [{"name": "Films", "items": 3}]}
     for name, width, height in (("services", 1280, 900), ("services-phone", 390, 844)):
@@ -1473,8 +1477,8 @@ def services_grid_checks(browser, url):
         page.goto(url + "#services")
         page.wait_for_selector("#plex:visible")
         page.wait_for_selector("#jellyfin:visible")
-        boxes = page.evaluate("(['plex','jellyfin'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }))")
-        (p_left, p_top, p_bottom), (j_left, j_top, j_bottom) = boxes
+        boxes = page.evaluate("(['internet','plex'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }))")
+        (p_left, p_top, p_bottom), (j_left, j_top, j_bottom) = boxes  # neighbours in the size order
         if width >= 900:
             check(f"{name}: two cards sit side by side", abs(p_top - j_top) < 2 and abs(p_left - j_left) > 100, str(boxes))
         else:
@@ -3766,8 +3770,8 @@ def service_trend_checks(browser, url):
               page.locator(f"{area} .svc-trend polyline.svc-trend-line").count() == 1
               and page.locator(f"{area} .svc-trend-none").count() == 0)
     check("trends: Sonarr with two readings gets a line, Radarr with none says so",
-          page.locator('#arr .pihole-card:has-text("Sonarr") polyline').count() == 1
-          and page.locator('#arr .pihole-card:has-text("Radarr") .svc-trend-none', has_text="Needs stored history").count() == 1)
+          page.locator('#sonarr .pihole-card polyline').count() == 1
+          and page.locator('#radarr .pihole-card .svc-trend-none', has_text="Needs stored history").count() == 1)
     check("trends: the line's dashes are set in the stylesheet",
           page.evaluate("getComputedStyle(document.querySelector('#nzbget .svc-trend polyline')).strokeDasharray") not in ("none", ""))
     check("trends: the line says how many readings it is drawn from", "3 saved readings" in page.inner_text("#nzbget"))
