@@ -246,3 +246,30 @@ def test_size_cap_never_drops_an_action_still_running(tmp_path):
     rows = capped.entries(limit=100)
     assert [r["id"] for r in rows] == [running]
     assert rows[0]["result"] == UNKNOWN
+
+
+def test_the_activity_cap_setting_accepts_zero_for_off_and_refuses_out_of_range():
+    from config_fields import activity_cap_bytes, check_activity_cap
+    assert check_activity_cap("0") == "0"
+    assert check_activity_cap("200") == "200"
+    for bad in ("-1", "10241", "many", ""):
+        with pytest.raises(ValueError):
+            check_activity_cap(bad)
+    assert activity_cap_bytes(None) == 0
+    assert activity_cap_bytes("0") == 0
+    assert activity_cap_bytes("junk") == 0
+    assert activity_cap_bytes("2") == 2 * 1024 * 1024
+
+
+def test_changing_the_cap_applies_at_the_next_prune(tmp_path):
+    clock = Clock()
+    path = tmp_path / "a.jsonl"
+    log = ActionLog(path, clock=clock)
+    for i in range(30):
+        log.finish(log.begin("Sam", f"VM {i} on pve", "stop"), True, "Done")
+        clock.now += 1
+    size = path.stat().st_size
+    assert log.prune() == 0  # off by default
+    log.set_max_bytes(size // 2)
+    assert log.prune() > 0
+    assert path.stat().st_size <= size // 2

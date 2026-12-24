@@ -9,7 +9,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from config_store import STORED_KEYS
@@ -102,6 +102,26 @@ def check_cap_mb(text: str) -> str:
     if value < 20 or value > 10240:
         raise ValueError("Use a number from 20 up to 10240")
     return str(value)
+
+
+def check_activity_cap(text: str) -> str:
+    """0 switches the size cap off (the default). Otherwise 1 to 10240 MB."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError("Use a whole number of megabytes, or 0 for no limit") from None
+    if value < 0 or value > 10240:
+        raise ValueError("Use 0 for no limit, or a number from 1 up to 10240")
+    return str(value)
+
+
+def activity_cap_bytes(text: Optional[str]) -> int:
+    """The activity log cap in bytes. Missing or bad text means no cap (the owner decides, #195)."""
+    try:
+        value = int((text or "0").strip() or "0")
+    except ValueError:
+        return 0
+    return value * 1024 * 1024 if 0 < value <= 10240 else 0
 
 
 def check_bool(text: str) -> str:
@@ -358,6 +378,8 @@ FIELDS: tuple[Field, ...] = (
     Field("PODMAN_HOSTS", "Container hosts", "Hosts", "text", check_hosts, "name:user@address, comma separated"),
     Field("CONTAINER_HISTORY_CAP_MB", "Container memory history size cap (MB)", "Hosts", "number", check_cap_mb,
           "Default 200. When the history is over this size, the oldest points go first."),
+    Field("ACTIVITY_LOG_CAP_MB", "Activity log size cap (MB)", "Logs", "number", check_activity_cap,
+          "Default 0 (no size limit). The 90-day age limit always applies. The oldest finished actions go first."),
     Field("PVE_EXTRA_HOSTS", "More Proxmox hosts", "Proxmox", "text", check_pve_hosts, "name|https://address:8006|node|tokenid, comma separated. Token secret: PVE_TOKEN_SECRET_<NAME> in .env"),
     Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
     Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),

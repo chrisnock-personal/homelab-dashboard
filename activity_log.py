@@ -61,6 +61,10 @@ class ActionLog:
             fh.seek(-1, os.SEEK_END)
             return fh.read(1) == b"\n"
 
+    def set_max_bytes(self, max_bytes: int) -> None:
+        """Changes the size cap (0 = off). Read from the settings, so a change applies at the next prune."""
+        self._max_bytes = max(0, int(max_bytes))
+
     def prune_if_due(self) -> None:
         """Runs prune() at most once a day. A failure is ignored: it must never stop an action."""
         now = self._clock()

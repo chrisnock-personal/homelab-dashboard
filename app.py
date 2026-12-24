@@ -2309,6 +2309,7 @@ def create_app(
     def action_started(request: Request, target: str, action: str) -> Optional[str]:
         """Writes the start of an action before it is sent (#22). If it cannot be written, nothing is sent."""
         person = signed_in(request)
+        activity.set_max_bytes(config_fields.activity_cap_bytes(card_env().get("ACTIVITY_LOG_CAP_MB")))
         activity.prune_if_due()
         try:
             return activity.begin(person["name"] if person else None, target, action)
