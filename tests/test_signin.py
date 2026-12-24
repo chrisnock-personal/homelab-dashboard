@@ -14,8 +14,10 @@ GATED_GET = [
     "/api/backups", "/api/jobs", "/api/history/host", "/api/disks", "/api/disks/forecast",
     "/api/storage", "/api/activity", "/api/certificates", "/api/config/fields",
 ]
-# Routes that stay open (family, bookmarks, Services, smart home, sign-in itself).
-OPEN_GET = ["/api/session", "/api/people/public", "/api/bookmarks", "/api/chores", "/api/pihole", "/api/plex"]
+# Routes that stay open: sign-in itself and the names the sign-in screen shows (#218).
+OPEN_GET = ["/api/session", "/api/people/public"]
+# Routes that used to be open and now need a sign-in like everything else (#218).
+CLOSED_GET = ["/api/bookmarks", "/api/chores", "/api/pihole", "/api/plex", "/api/calendar", "/api/smarthome", "/api/icons", "/api/service-history"]
 
 
 def make_app(tmp_path, **kwargs):
@@ -48,6 +50,12 @@ def test_signed_out_visitors_cannot_change_infrastructure(tmp_path):
 def test_open_pages_stay_open_without_a_sign_in(tmp_path, path):
     client = TestClient(make_app(tmp_path), base_url=SITE)
     assert client.get(path).status_code != 401
+
+
+@pytest.mark.parametrize("path", CLOSED_GET)
+def test_every_other_page_needs_a_sign_in(tmp_path, path):
+    client = TestClient(make_app(tmp_path), base_url=SITE)
+    assert client.get(path).status_code == 401
 
 
 def test_signed_in_admin_reads_infrastructure(tmp_path):

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 import service_history as sh
 from app import create_app
-from conftest import SITE, pve_settings
+from conftest import SITE, pve_settings, sign_in_admin
 
 NOW = 1_800_000_000.0
 
@@ -90,8 +90,8 @@ def test_route_is_public_read_only_and_lists_the_kept_numbers(tmp_path):
     seeded.record("calibre_books", 42, at=now - 300)
     seeded.close()
     app = create_app(pve_settings(), service_history_file=file, bookmarks_file=tmp_path / "bookmarks.json")
-    client = TestClient(app, base_url=SITE)
-    body = client.get("/api/service-history").json()  # no sign-in needed: the figures are numbers only
+    client = sign_in_admin(TestClient(app, base_url=SITE))
+    body = client.get("/api/service-history").json()  # signed in: the whole dashboard needs it (#218)
     assert body["keep_days"] == sh.KEEP_DAYS
     assert set(body["series"]) == set(sh.SERIES)
     assert body["series"]["calibre_books"]["label"] == sh.SERIES["calibre_books"][0]

@@ -270,6 +270,21 @@ class Sessions:
                 return None
             return found[0]
 
+    RENEW_BELOW_S = (SESSION_DAYS - 1) * 86400  # a kept session with less than this left is renewed (at most one save a day)
+
+    def renew(self, token: Optional[str]) -> bool:
+        """A kept session in use gets SESSION_DAYS again. True when the cookie should be set again."""
+        if not token:
+            return False
+        with self._lock:
+            found = self._by_hash.get(self._key(token))
+            now = time.time()
+            if not found or not found[2] or found[1] <= now or found[1] - now >= self.RENEW_BELOW_S:
+                return False
+            self._by_hash[self._key(token)] = (found[0], now + SESSION_DAYS * 86400, True)
+            self._save()
+            return True
+
     def drop(self, token: Optional[str]) -> None:
         if token:
             with self._lock:
