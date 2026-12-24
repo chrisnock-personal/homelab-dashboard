@@ -41,6 +41,7 @@ nav.sections a{padding:3px 10px;font-size:13px;border-radius:8px;color:var(--tex
 nav.sections a:hover{background:var(--surface2);text-decoration:none;color:var(--text)}
 .tools{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .tools input[type=search]{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:7px 11px;width:210px;font-size:13px}
+nav.sections input.filter-in-row{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:6px 11px;width:210px;max-width:100%;font-size:13px;color:var(--text)}
 .pill{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--text2);white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
 .dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.busy{background:var(--accent)}
@@ -490,6 +491,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   main{padding:16px 12px 40px;gap:22px}
   .tools{margin-left:0;width:100%;order:4}
   .tools input[type=search]{flex:1 1 150px;width:auto;min-width:150px}
+  nav.sections input.filter-in-row{flex:1 1 150px;width:auto;min-width:0}
   .tools .pill{order:3}
   .links{grid-template-columns:1fr;gap:8px}
   a.tile{padding:11px 13px}
@@ -603,6 +605,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#hosthealth" id="jump-hosthealth" hidden>Host health</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
     <span class="jump">Jump to</span><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#arr" id="jump-arr" hidden>Sonarr &amp; Radarr</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#internet" id="jump-internet" hidden>Internet outages</a>
@@ -610,7 +613,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
     <button type="button" id="person-button" class="person-button">Sign in</button>
-    <input type="search" id="filter" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
     <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
     <label class="fb-toggle" data-view="bookmarks"><input type="checkbox" id="use-fallback"> Use fallback addresses</label>
     <input type="search" id="smarthome-search" data-view="home" placeholder="Search rooms and devices  ( / )" aria-label="Search rooms and devices" hidden>
@@ -895,8 +897,11 @@ function matchesFilter(...fields) {
   const q = $("filter").value.trim().toLowerCase();
   return !q || fields.some(f => String(f ?? "").toLowerCase().includes(q));
 }
+const SECTION_NAMES = { host: "Proxmox host", vms: "VMs", disks: "Disks", storage: "Storage", containers: "Containers", linux: "Linux machines" };
 function errorNotice(entry, label) {
   if (!entry || !entry.error) return null;
+  // "Not configured" is said once in the Needs attention line at the top; each section only says that (#185).
+  if (/not configured/i.test(entry.error)) return h("div", { class: "notice", role: "status" }, h("b", {}, "Not configured. "), "See Needs attention at the top.");
   const when = entry.at ? `Showing data from ${fmtTime(entry.at)}.` : "No data yet.";
   return h("div", { class: "notice err", role: "alert" }, h("b", {}, `${label} could not be refreshed. `), `${entry.error}. ${when}`);
 }
@@ -1090,7 +1095,15 @@ function updateStatus() {
   const failing = MAIN_SOURCES.filter(isOld).length + sections.filter(s => s.error && !s.data).length + hostErrs;
   const allFailed = sections.every(s => s.error && !s.data);
   if (allFailed) setStatus("bad", "API error");
-  else if (failing) setStatus("warn", `Partly old · ${fmtTime(lastRefresh)}`);
+  else if (failing) {
+    // Name what is old and how old it is, not just the time (#185).
+    const oldKeys = MAIN_SOURCES.filter(k => isOld(k) || (store[k] && store[k].error && !store[k].data));
+    const ages = oldKeys.map(readAt).filter(at => at !== null);
+    const ago = ages.length ? `, oldest ${shortAge(Date.now() - Math.min(...ages))}` : "";
+    const names = oldKeys.map(k => SECTION_NAMES[k] || k);
+    // Two names fit the pill; the full list is in Needs attention (#185).
+    setStatus("warn", `Partly old: ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` +${names.length - 2}` : ""}${ago}`);
+  }
   else setStatus("ok", `Updated ${fmtTime(lastRefresh)}`);
 }
 
@@ -1145,9 +1158,14 @@ function attentionItems() {
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) items.push(`container host ${name} could not be read`);
   }
+  // Sections that failed for the same reason are named once, with that reason (#185).
+  const failedBy = new Map();
   for (const [key, label] of [["host", "Proxmox host"], ["vms", "VMs"], ["disks", "Disks"], ["storage", "Storage"], ["containers", "Containers"], ["backups", "Backups"], ["jobs", "Backup jobs"], ["certs", "Certificates"]]) {
-    if (store[key] && store[key].error) items.push(`${label} not refreshing`);
+    if (store[key] && store[key].error) failedBy.set(label, store[key].error);
   }
+  const groups = new Map();
+  for (const [label, reason] of failedBy) groups.set(reason, [...(groups.get(reason) || []), label]);
+  for (const [reason, labels] of groups) items.push(labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason.split(". ")[0]}`);
   return items;
 }
 /* ---------- backups ---------- */
@@ -1896,7 +1914,7 @@ function renderKpis() {
     kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, "host", "", true);
     kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, "host", "", true);
   } else {
-    kpi("Host CPU", "—", hostE && hostE.error ? hostE.error : "loading", null, "host");
+    kpi("Host CPU", "—", hostE && hostE.error ? (/not configured/i.test(hostE.error) ? "Not configured" : hostE.error) : "loading", null, "host");
     kpi("Host memory", "—", "loading", null, "host");
     kpi("System disk", "—", "loading", null, "host");
   }

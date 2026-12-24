@@ -3767,6 +3767,38 @@ def pihole_pair_checks(browser, url):
         ctx.close()
 
 
+def newest_card_checks(browser, url):
+    """Issue #185 (desktop): the filter sits in the Infrastructure row, one "not configured" line names the shared cause,
+    the status pill says which sections are old, and the containers table keeps State inside its box on a phone."""
+    not_set = "Proxmox is not configured (see .env.example)"
+    errors = {k: (503, not_set) for k in ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers")}
+    ctx, page, console = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=errors)
+    page.goto(url + "#infrastructure")
+    page.wait_for_function("document.querySelector('#status-text').textContent.trim() !== 'Loading…'")
+    filter_home = page.evaluate("(() => { const f = document.getElementById('filter'); const n = f && f.closest('nav'); return n ? n.getAttribute('aria-label') : null; })()")
+    check("#185 desktop: the filter is in the Infrastructure row, not the header tools", filter_home == "Sections", f"nav {filter_home}")
+    body = page.inner_text("body")
+    check("#185 desktop: 'Proxmox is not configured' is said once on the page", body.count("Proxmox is not configured") == 1, f"{body.count('Proxmox is not configured')} times")
+    check("#185 desktop: sections say 'Not configured' briefly", page.locator("#vms-notice", has_text="Not configured").count() == 1 and page.locator("#ct-notice", has_text="Not configured").count() == 1)
+    attn = page.inner_text("#attention-block")
+    check("#185 desktop: one shared cause, the failed sections are named together", "Containers" in attn and "VMs" in attn and attn.count("not refreshing") == 1, attn[:160])
+    status = page.inner_text("#status-text")
+    check("#185 desktop: the pill names the old sections", status.startswith("Partly old: Proxmox host, VMs") and status.endswith("+3"), status)
+    check("#185 desktop: no console errors besides the unset Proxmox reads", all("not configured" in e or "503" in e for e in console) or not console, "; ".join(console[:2]))
+    ctx.close()
+    ctx, page, console = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    wrap = page.locator("#ct-body .table-wrap").bounding_box()
+    state = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td[data-label=State]").bounding_box()
+    inside = bool(wrap) and bool(state) and state["x"] >= wrap["x"] - 1 and state["x"] + state["width"] <= wrap["x"] + wrap["width"] + 1
+    check("#185 phone 390px: the State column stays inside the containers box", inside, f"wrap {wrap and round(wrap['x'])} state {state and round(state['x'])}")
+    check("#185 phone 390px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3811,6 +3843,7 @@ def main():
             "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "linux": lambda: linux_checks(browser, url),
+            "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
