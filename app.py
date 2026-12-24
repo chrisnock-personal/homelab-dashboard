@@ -1234,6 +1234,13 @@ def create_app(
             if unknown:
                 vmid, host = unknown[0]
                 raise HTTPException(status_code=400, detail=f"{field.label}: VM {vmid} names {host}, which is not in Container hosts. Use a name from Container hosts, or add the host there first.")
+        if key == "PODMAN_HOSTS":
+            # Removing or renaming a Container host that VM memory still links to would silently drop that link, so it is refused here.
+            known = set(parse_podman_hosts(normalized))
+            unknown = config_fields.vm_memory_unknown_hosts(effective_env().get("VM_MEMORY_HOSTS", ""), known)
+            if unknown:
+                vmid, host = unknown[0]
+                raise HTTPException(status_code=400, detail=f"{field.label}: VM {vmid} still uses {host} in VM memory from hosts. Change or clear that VM first, then remove or rename the host.")
         if key == "PVE_EXTRA_HOSTS":
             # A Proxmox host token is never sent to a new address: a host whose address changes needs its token cleared first.
             old_hosts = secrets_store.host_addresses(effective_env().get("PVE_EXTRA_HOSTS", ""))

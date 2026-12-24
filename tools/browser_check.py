@@ -2435,6 +2435,16 @@ def vm_memory_host_checks(browser, url):
             break
         time.sleep(0.1)
     check("vm memory host: a container host name is saved", stored_value() == "101:box1", f"stored {stored_value()!r}")
+    # A VM link still uses box1: renaming that Container host is refused beside its field, and nothing is saved.
+    hosts_card = page.locator("section.block", has=hosts_row)
+    hosts_row.get_by_label("Container hosts", exact=True).fill("box2:deploy@192.0.2.11")
+    hosts_card.get_by_role("button", name=re.compile(r"^Save")).click()
+    hosts_row.locator("[role=alert]").wait_for()
+    host_alert = hosts_row.locator("[role=alert]").inner_text()
+    check("vm memory host: renaming a Container host that a VM uses is refused, and nothing is saved",
+          "VM 101 still uses box1" in host_alert and stored_value() == "101:box1"
+          and any(i["key"] == "PODMAN_HOSTS" and i["value"] == "box1:deploy@192.0.2.11" for i in httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()["items"]),
+          host_alert[:200])
     # Expected: the refused save (400) and the sample site having no Proxmox (503). Anything else is an error.
     real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
     check("vm memory host: no console errors", not real, "; ".join(real[:2]))
