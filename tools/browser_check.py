@@ -3860,8 +3860,8 @@ def phone_title_checks(browser, url):
     ctx, page, console = new_page(browser, 390, 844, theme="dark")
     install_routes(page)
     page.goto(url + "#metrics")
-    page.wait_for_selector("#ct-body p.ct-more", state="attached")
-    more = page.locator("#ct-body p.ct-more > button", has_text="Show all").first.bounding_box()
+    page.wait_for_selector("#ct-body p.ct-note", state="attached")
+    more = page.locator("#ct-body p.ct-note > button", has_text="Show all").first.bounding_box()
     check("#185 phone 390px: 'Show all' is a 44px target with space above it", bool(more) and more["height"] >= 43, f"height {more and round(more['height'])}px")
     ctx.close()
 
@@ -3926,6 +3926,49 @@ def review_fault_more_checks(browser, url):
     site.stop()
 
 
+def issue185_review_checks(browser, url):
+    """Bob's review of b71c9ca (#185): the header keeps tabs and tools on one row at 1280 px; the
+    'running containers are not listed' sentence is not a link; Home Assistant switches say On or Off and
+    media buttons have names (items 2 and 3). Sample data only."""
+    metrics_url = url + "#infrastructure"
+    for width in (1280, 1366):
+        ctx, page, console = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(metrics_url)
+        page.wait_for_timeout(800)  # the header tools appear once the page has its first data
+        tabs_y = page.locator("#tab-metrics").bounding_box()["y"]
+        tools_y = page.locator("#refresh-btn").bounding_box()["y"]
+        check(f"#185 header {width}px: tabs and tools share one row on Infrastructure", abs(tools_y - tabs_y) < 20, f"tabs {tabs_y:.0f}, tools {tools_y:.0f}")
+        check(f"#185 header {width}px: no page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"#185 header {width}px: the Homelab title is still in the page for screen readers", page.locator(".brand h1", has_text="Homelab").count() == 1)
+        ctx.close()
+
+    ctx, page, console = new_page(browser, 1280, 1000, theme="dark")
+    install_routes(page)
+    page.goto(metrics_url)
+    page.wait_for_selector("#ct-body p.ct-note", state="attached")
+    note = page.locator("#ct-body p.ct-note")
+    check("#185 containers note: the 'not listed' sentence is not underlined", note.evaluate("el => getComputedStyle(el).textDecorationLine") == "none")
+    check("#185 containers note: only the Show all button is a link-style control", note.locator("button", has_text="Show all").count() == 1)
+    check("#185 containers note: the sentence itself names the count", "are not listed." in note.inner_text() or "is not listed." in note.inner_text(), note.inner_text()[:80])
+    ctx.close()
+
+    for width in (1280, 390):
+        ctx, page, console = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/smarthome": SMART_REPLY})
+        page.goto(url + "#home")
+        page.wait_for_selector("[data-sm-key^='switch:']", state="attached")
+        words = page.eval_on_selector_all(".swrow .swword", "els => els.map(e => e.textContent.trim())")
+        check(f"#185 Home {width}px: every switch says On or Off as text", len(words) >= 3 and set(words) <= {"On", "Off"}, str(words))
+        check(f"#185 Home {width}px: a switch is named with its state", page.get_by_role("switch", name="Screen, On", exact=True).count() == 1)
+        media = page.eval_on_selector_all("[data-sm-key^='play:'], [data-sm-key^='quieter:'], [data-sm-key^='louder:']",
+                                          "els => els.map(e => e.getAttribute('aria-label') || '')")
+        check(f"#185 Home {width}px: every media play, minus and plus button has an accessible name", len(media) >= 6 and all(media), str(media[:6]))
+        check(f"#185 Home {width}px: a playing speaker is named Pause", page.get_by_role("button", name="Pause Speaker", exact=True).count() == 1)
+        check(f"#185 Home {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -3979,6 +4022,7 @@ def main():
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
+            "185-review": lambda: issue185_review_checks(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:
