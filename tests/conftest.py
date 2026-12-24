@@ -39,12 +39,14 @@ def app_folder_is_not_changed_by_tests():
 
 
 @pytest.fixture(autouse=True)
-def default_data_files_go_to_temp_folder(tmp_path, monkeypatch):
-    """create_app() defaults point at the app folder; send them to this test's temporary folder (#201)."""
+def default_data_files_go_to_temp_folder(tmp_path_factory, monkeypatch):
+    """create_app() defaults point at the app folder; send them to a temporary folder (#201).
+    The folder is a sibling of the test's own folder, so a test that checks its folder stays empty still works."""
     defaults = app_module.create_app.__kwdefaults__
+    data_dir = tmp_path_factory.mktemp("app-data")
     for name, value in list(defaults.items()):
         if isinstance(value, Path) and value.parent == app_module.BASE_DIR:
-            monkeypatch.setitem(defaults, name, tmp_path / value.name)
+            monkeypatch.setitem(defaults, name, data_dir / value.name)
 
 
 NODE = "pve-node"
