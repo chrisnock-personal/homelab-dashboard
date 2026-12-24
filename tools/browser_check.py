@@ -118,18 +118,27 @@ def wake_checks(browser, url):
     ctx.close()
 
 
-def container_memory_sample(range_name="day"):
-    """Made-up memory for one container (#196): 24 hours of 5-minute points, a gap where the host could not be read, one peak."""
+def container_history_sample(range_name="day", empty=False):
+    """Made-up history for one container (#224), shaped like the server's reply: CPU, Memory, Disk and Network over
+    24 hours of 5-minute points, with a gap where the host could not be read. empty=True is a container with no data yet."""
     now = int(time.time())
-    points = []
-    for i in range(288):
-        t = now - (288 - i) * 300
-        if 100 <= i < 130:  # the host could not be read: a gap, not zero
-            points.append({"t": t, "avg": None, "peak": None})
-            continue
-        used = (40 + i % 10) * 1048576
-        points.append({"t": t, "avg": used, "peak": used + (60 * 1048576 if i == 200 else 0)})
-    return {"host": "container-host-a", "name": "app_example_d", "range": range_name, "unit": "bytes", "points": points, "cap_mb": 200}
+    times = [now - (288 - i) * 300 for i in range(288)]
+    def value(i, base, span):
+        return None if empty or 100 <= i < 130 else round(base + i % span, 1)  # the gap: no value, never zero
+    specs = [("CPU", "% of a core", lambda i: value(i, 12, 7)),
+             ("Memory", "MiB", lambda i: value(i, 40, 10)),
+             ("Disk", "kB/s", lambda i: value(i, 50, 5)),
+             ("Network", "kB/s", lambda i: value(i, 120, 9))]
+    metrics = []
+    for label, unit, fn in specs:
+        pts = [{"t": t, "v": fn(i)} for i, t in enumerate(times)]
+        known = [p["v"] for p in pts if p["v"] is not None]
+        metrics.append({"label": label, "unit": unit, "points": pts,
+                        "current": known[-1] if known else None, "current_source": "saved",
+                        "average": round(sum(known) / len(known), 1) if known else None,
+                        "peak": max(known) if known else None})
+    return {"host": "container-host-a", "name": "app_example_d", "range": range_name, "subject": "container",
+            "metrics": metrics, "cap_mb": 200}
 
 
 def install_routes(page, overrides=None, actions=None, action_delay=0):
@@ -137,7 +146,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
-        "/api/container-memory": container_memory_sample(),
+        "/api/container-history": container_history_sample(),
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -904,10 +913,10 @@ def container_width_checks(browser, url):
         wait_containers(page)
         page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
         wrap = page.locator("#ct-body .table-wrap").bounding_box()
-        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")  # Start, Restart, Stop, Memory, Logs
+        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")  # Start, Restart, Stop, Logs (the Memory button was replaced by the row pop-up, #224)
         boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
         inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
-        check(f"containers {width}px: all five action buttons are inside the table", buttons.count() == 5 and inside, f"{buttons.count()} buttons")
+        check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
         check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         name_box = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.name-cell").bounding_box()
         check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
@@ -949,56 +958,122 @@ def container_cache_checks(browser, url):
     ctx.close()
 
 
-def container_memory_checks(browser, url):
-    """Issue #196: each container has a Memory button. The chart shows the average (solid) and the peak (dashed), a gap
-    where a host could not be read, and the day, week, month and year choices. Sample data only."""
+def container_history_checks(browser, url):
+    """Issue #224: clicking an app container opens the same over-time pop-up as a VM: CPU, Memory, Disk and Network in
+    that order, the Hour, Day and Week ranges plus Month and Year for containers, Enter and Space, buttons that keep
+    their own job, a container with no data yet, a phone width, and the VM pop-up unchanged. Sample data only."""
     requests = []
+    def remember(r):
+        if "/api/container-history" in r.url or "/api/history/vms/" in r.url:
+            requests.append(r.url)
+
+    # Desktop: click opens it, the four charts in order, every range, CSV, Pause, Close.
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-    page.on("request", lambda r: requests.append(r.url) if "/api/container-memory" in r.url else None)
+    page.on("request", remember)
     install_routes(page)
     page.goto(url + "#infrastructure")
     wait_containers(page)
-    page.locator("#ct-body .btn-memory").first.click()
-    page.wait_for_selector(".ct-memory svg")
-    solid = page.locator(".ct-memory polyline.hline:not(.peak-line)").count()
-    dashed = page.locator(".ct-memory polyline.peak-line").count()
-    check("container memory: the average and the peak are both drawn", solid >= 1 and dashed >= 1, f"solid {solid}, dashed {dashed}")
-    check("container memory: a gap splits each line in two", solid == 2 and dashed == 2, f"solid {solid}, dashed {dashed}")
-    stats = page.locator(".ct-memory").inner_text()
-    check("container memory: the average and the peak are named", "average" in stats and "peak" in stats, stats[:80])
-    check("container memory: the first request is for the day range", any("range=day" in u for u in requests), "; ".join(requests[:2]))
-    page.locator(".ct-memory .hrange button", has_text="Week").click()
-    page.wait_for_function("document.querySelector('.ct-memory .hrange button[aria-pressed=\"true\"]').textContent.trim() === 'Week'")
-    page.wait_for_timeout(300)
-    check("container memory: choosing Week asks for the week range", any("range=week" in u for u in requests), "; ".join(requests[-2:]))
-    check("container memory: no console errors", not errors, "; ".join(errors[:2]))
-    page.locator(".ct-memory button", has_text="Close").click()
-    check("container memory: Close hides the chart", page.locator(".ct-memory").count() == 0)
+    row = page.locator("#ct-body tr.clickable").first
+    name = row.get_attribute("aria-label").replace("History of ", "")
+    row.locator("td.name-cell").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("container history: a click on the row opens the pop-up", page.inner_text("#history-title") == f"History: {name}", page.inner_text("#history-title"))
+    labels = page.locator("#history-body .hchart figcaption b").all_inner_texts()
+    check("container history: four charts in the VM order", labels == ["CPU", "Memory", "Disk", "Network"], str(labels))
+    check("container history: the first request is for 1 hour and the container", any("range=hour" in u and f"name={name}" in u for u in requests), "; ".join(requests[:2]))
+    check("container history: the stats line names current, average and peak", all(w in page.inner_text("#history-body .hstats") for w in ["average", "peak"]))
+    check("container history: Month and Year are offered", page.is_visible("#history-range [data-range=month]") and page.is_visible("#history-range [data-range=year]"))
+    for key, word in (("week", "7 days"), ("month", "30 days"), ("year", "365 days"), ("day", "24 hours"), ("hour", "1 hour")):
+        page.click(f"#history-range [data-range={key}]")
+        page.wait_for_function(f"document.querySelector('#history-range [data-range={key}]').getAttribute('aria-pressed') === 'true'")
+        page.wait_for_timeout(300)
+        check(f"container history: the {key} range asks the server for {key}", any(f"range={key}" in u for u in requests), "; ".join(requests[-2:]))
+        check(f"container history: the {key} range is named in the header", word in page.inner_text("#history-sub"), page.inner_text("#history-sub"))
+    with page.expect_download() as info:
+        page.click("#history-csv")
+    text = pathlib.Path(info.value.path()).read_text(encoding="utf-8")
+    check("container history CSV: the four units are in the header", '"CPU (% of a core)"' in text and '"Memory (MiB)"' in text and '"Disk (kB/s)"' in text and '"Network (kB/s)"' in text)
+    page.click("#history-pause")
+    check("container history: Pause stops the live refresh", page.inner_text("#history-pause") == "Resume" and "paused" in page.inner_text("#history-sub"))
+    page.click("#history-pause")
+    page.click("#history-close")
+    check("container history: Close hides the pop-up", page.is_hidden("#history-modal"))
+    check("container history: focus goes back to the row", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == f"History of {name}")
+    check("container history: no console errors on the desktop path", not errors, "; ".join(errors)[:200])
     ctx.close()
 
-
-def container_memory_visible_checks(browser, url):
-    """Issue #196 review: a Memory chart opened from a row far down the list is scrolled into view, not left above it.
-    Sample data only."""
-    def ct(i):
-        return {"id": f"c{i}", "name": f"stopped-{i:02d}", "image": "registry.example.test/app", "status": "exited", "ports": [],
-                "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
-    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None,
-                        "containers": [ct(i) for i in range(1, 13)]}]}
-    ctx, page, errors = new_page(browser, 1280, 500, theme="dark")
-    install_routes(page, overrides={"/api/containers": hosts})
+    # Keyboard: Enter and Space on the focused row, Escape closes and returns focus.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
     page.goto(url + "#infrastructure")
     wait_containers(page)
-    last = page.locator("#ct-body .btn-memory").last
-    last.scroll_into_view_if_needed()
-    last.click()
-    page.wait_for_selector(".ct-memory svg")
-    page.wait_for_timeout(900)  # smooth scroll
-    chart = page.locator(".ct-memory").bounding_box()
-    viewport = page.viewport_size["height"]
-    on_screen = bool(chart) and chart["y"] < viewport and chart["y"] + chart["height"] > 0
-    check("container memory: a chart opened from a lower row is on screen", on_screen, f"chart top {round(chart['y']) if chart else None}px, viewport {viewport}px")
-    check("container memory (lower row): no console errors", not errors, "; ".join(errors[:2]))
+    row = page.locator("#ct-body tr.clickable").first
+    row.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("container history: Enter on the focused row opens it", not page.is_hidden("#history-modal"))
+    page.keyboard.press("Escape")
+    check("container history: Escape closes it", page.is_hidden("#history-modal"))
+    row.focus()
+    page.keyboard.press("Space")
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("container history: Space on the focused row opens it", not page.is_hidden("#history-modal"))
+    page.keyboard.press("Escape")
+    check("container history: no console errors on the keyboard path", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Buttons in the row keep their own job: Logs opens the logs pop-up, not the history.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    page.locator("#ct-body tr.clickable").first.locator("button.btn-logs").click()
+    page.wait_for_timeout(400)
+    check("container history: a button in the row does not open the history", page.is_hidden("#history-modal"))
+    if page.is_visible("#logs-modal"):
+        page.keyboard.press("Escape")
+    check("container history: the Memory button is gone", page.locator("#ct-body .btn-memory").count() == 0)
+    ctx.close()
+
+    # A container with no data yet: every chart says no data, none is drawn as zero.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/container-history": container_history_sample(empty=True)})
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    page.locator("#ct-body tr.clickable").first.locator("td.name-cell").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hgap")
+    gaps = page.locator("#history-body .hgap").all_inner_texts()
+    check("container history with no data: each chart says no data", len(gaps) == 4 and all(g == "no data" for g in gaps), str(gaps))
+    check("container history with no data: nothing is drawn as zero", page.locator("#history-body svg").count() == 0)
+    check("container history with no data: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Phone width: the row opens the pop-up and it fits the screen.
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    page.locator("#ct-body tr.clickable").first.locator("td.name-cell").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    box = page.locator("#history-modal .modal").bounding_box()
+    check("container history on a phone: the pop-up fits the width", box is not None and box["width"] <= 390 and box["x"] >= 0, str(box))
+    check("container history on a phone: four charts are there", page.locator("#history-body .hchart").count() == 4)
+    check("container history on a phone: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # The VM pop-up is unchanged: four charts, Hour, Day and Week only.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    page.on("request", remember)
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("text=vm_example_c", state="attached")
+    open_folded(page, "vms")
+    page.locator("#vms-body .card", has_text="vm_example_c").locator("h3").click()
+    page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+    check("VM pop-up: still four charts and the VM title", page.locator("#history-body .hchart").count() == 4 and page.inner_text("#history-title") == "History: vm_example_c")
+    check("VM pop-up: Month and Year stay hidden", page.is_hidden("#history-range [data-range=month]") and page.is_hidden("#history-range [data-range=year]"))
+    check("VM pop-up: asks the VM endpoint, not the container one", any("/api/history/vms/" in u for u in requests) and not any("/api/container-history" in u and "vm_example_c" in u for u in requests))
+    check("VM pop-up: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
 
@@ -4346,8 +4421,7 @@ def main():
             "container-width": lambda: container_width_checks(browser, url),
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
-            "container-memory": lambda: container_memory_checks(browser, url),
-            "container-memory-visible": lambda: container_memory_visible_checks(browser, url),
+            "container-history": lambda: container_history_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "phone-titles": lambda: phone_title_checks(browser, url),

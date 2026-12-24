@@ -1,4 +1,4 @@
-"""Container memory history (#196): parsing, sampling rules, age and size culls, the read-only route.
+"""Container history (#196, #224): memory, CPU, disk and network; parsing, rates, gaps, age and size culls, the read-only route.
 Offline: example host names and a made-up file in a temporary folder."""
 import json
 import os
@@ -116,15 +116,128 @@ def test_the_cap_setting_falls_back_to_the_default_when_not_usable():
     assert ch.cap_mb("lots") == ch.DEFAULT_CAP_MB
 
 
-def test_the_route_needs_sign_in_checks_its_inputs_and_returns_points(tmp_path):
+def test_the_route_needs_sign_in_checks_its_inputs_and_returns_the_view(tmp_path):
     app = create_app(pve_settings(podman_hosts={HOST: "deploy@192.0.2.10"}),
                      container_memory_file=tmp_path / "m.db", bookmarks_file=tmp_path / "b.json")
     client = TestClient(app, base_url=SITE)
-    url = f"/api/container-memory?host={HOST}&name=web&range=day"
+    url = f"/api/container-history?host={HOST}&name=web&range=day"
     assert client.get(url).status_code == 401
     sign_in_admin(client)
-    assert client.get(f"/api/container-memory?host={HOST}&name=web&range=decade").status_code == 400
-    assert client.get("/api/container-memory?host=nowhere&name=web&range=day").status_code == 404
-    assert client.get(f"/api/container-memory?host={HOST}&name=../etc&range=day").status_code == 400
+    assert client.get(f"/api/container-history?host={HOST}&name=web&range=decade").status_code == 400
+    assert client.get("/api/container-history?host=nowhere&name=web&range=day").status_code == 404
+    assert client.get(f"/api/container-history?host={HOST}&name=../etc&range=day").status_code == 400
     body = client.get(url).json()
-    assert body["unit"] == "bytes" and body["points"] == [] and body["cap_mb"] == ch.DEFAULT_CAP_MB
+    assert body["subject"] == "container" and body["range"] == "day" and body["cap_mb"] == ch.DEFAULT_CAP_MB
+    assert [m["label"] for m in body["metrics"]] == ["CPU", "Memory", "Disk", "Network"]
+    assert all(m["points"] == [] and m["average"] is None and m["peak"] is None for m in body["metrics"])
+    for window in ("hour", "month", "year"):
+        assert client.get(f"/api/container-history?host={HOST}&name=web&range={window}").status_code == 200
+
+
+def sample_output(started="2026-12-01T10:00:00Z", cpu="10s", net="1kB / 2kB", blk="0B / 4kB", mem="2MiB / 1GiB"):
+    boxes = json.dumps([{"Names": ["web"], "Id": "abc", "StartedAt": started, "State": "running"}])
+    stats_text = json.dumps([{"name": "web", "cpu_time": cpu, "mem_usage": mem, "net_io": net, "block_io": blk}])
+    return f"{boxes}\n---STATS---\n{stats_text}\n"
+
+
+def test_podman_output_becomes_readings_and_skips_bad_items():
+    out = ch.readings_from_output(sample_output(cpu="9.575299s", net="1kB / 2kB", blk="0B / 4kB"))
+    reading = out["web"]
+    assert reading.used == 2 * MIB
+    assert reading.cpu_s == pytest.approx(9.575299)
+    assert reading.net == (1000.0, 2000.0)
+    assert reading.blk == (0.0, 4000.0)
+    assert reading.started == "2026-12-01T10:00:00Z"
+    with pytest.raises(ValueError):
+        ch.readings_from_output("[]")  # no stats section at all
+
+
+def rec(store, cpu, net, blk, t, started="A", used=MIB):
+    store.record(HOST, {"web": ch.Reading(used=used, cpu_s=cpu, net=net, blk=blk, started=started)}, t)
+
+
+def stored_rates(store, t):
+    row = store._db.execute("SELECT cpu, disk, net FROM raw WHERE host=? AND name=? AND t=?", (HOST, "web", t)).fetchone()
+    return row
+
+
+def test_rates_come_from_growth_between_two_samples(tmp_path):
+    store = ch.ContainerMemoryHistory(tmp_path / "m.db")
+    t0 = 300 * 1000
+    rec(store, 10.0, (0, 0), (0, 0), t0)
+    rec(store, 13.0, (3000, 6000), (0, 300000), t0 + 300)
+    cpu, disk, net = stored_rates(store, t0 + 300)
+    assert cpu == pytest.approx(1.0)  # 3 CPU seconds over 300 s is 1% of a core
+    assert disk == pytest.approx(1000.0)  # 300000 bytes in 300 s
+    assert net == pytest.approx(30.0)  # 9000 bytes in 300 s
+    store.close()
+
+
+def test_a_restart_or_counter_drop_is_a_gap_never_negative(tmp_path):
+    store = ch.ContainerMemoryHistory(tmp_path / "m.db")
+    t0 = 300 * 1000
+    rec(store, 10.0, (0, 0), (0, 0), t0)
+    rec(store, 0.5, (0, 0), (0, 0), t0 + 300, started="B")  # new run: the totals start again
+    assert stored_rates(store, t0 + 300) == (None, None, None)
+    rec(store, 0.2, (0, 0), (0, 0), t0 + 600, started="B")  # CPU total went down within a run: a reset
+    assert stored_rates(store, t0 + 600)[0] is None
+    rec(store, 0.4, (0, 0), (0, 4000), t0 + 900, started="B")  # disk total grew: a real rate
+    assert stored_rates(store, t0 + 900)[1] == pytest.approx(13.3)
+    rec(store, 0.6, (0, 0), (0, 1000), t0 + 1200, started="B")  # disk total went down: no disk rate, never negative
+    cpu, disk, net = stored_rates(store, t0 + 1200)
+    assert disk is None and cpu is not None
+    store.close()
+
+
+def test_a_gap_that_is_too_long_or_too_short_gives_no_rate(tmp_path):
+    store = ch.ContainerMemoryHistory(tmp_path / "m.db")
+    t0 = 300 * 1000
+    rec(store, 10.0, (0, 0), (0, 0), t0)
+    rec(store, 20.0, (0, 0), (0, 0), t0 + 3600)  # an hour with no samples: not "now"
+    assert stored_rates(store, t0 + 3600)[0] is None
+    rec(store, 21.0, (0, 0), (0, 0), t0 + 3610)  # 10 s after the last sample: too close for a steady rate
+    assert stored_rates(store, t0 + 3600)[0] is None
+    store.close()
+
+
+def test_missing_counters_store_no_value_not_zero(tmp_path):
+    store = ch.ContainerMemoryHistory(tmp_path / "m.db")
+    t0 = 300 * 1000
+    store.record(HOST, {"web": ch.Reading(used=MIB)}, t0)
+    store.record(HOST, {"web": ch.Reading(used=MIB)}, t0 + 300)
+    assert stored_rates(store, t0 + 300) == (None, None, None)
+    store.close()
+
+
+def test_a_file_from_before_this_change_gains_the_new_columns(tmp_path):
+    path = tmp_path / "m.db"
+    import sqlite3
+    db = sqlite3.connect(str(path))
+    db.executescript("""
+        CREATE TABLE raw (host TEXT NOT NULL, name TEXT NOT NULL, t INTEGER NOT NULL, used REAL NOT NULL, PRIMARY KEY (host, name, t));
+        CREATE TABLE hourly (host TEXT NOT NULL, name TEXT NOT NULL, t INTEGER NOT NULL, avg REAL NOT NULL, peak REAL NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (host, name, t));
+        INSERT INTO raw VALUES ('container-host-a', 'web', 1800000000, 1048576.0);
+    """)
+    db.commit()
+    db.close()
+    store = ch.ContainerMemoryHistory(path)
+    assert [p["avg"] for p in store.query(HOST, "web", ch.RANGES["year"], NOW + 600) if p["avg"] is not None] == [MIB]
+    store.record(HOST, {"web": ch.Reading(used=MIB, cpu_s=1.0, started="A")}, NOW)
+    store.close()
+
+
+def test_history_view_has_the_same_shape_and_units_as_the_vm_pop_up():
+    points = [
+        {"t": 0, "step": 300, "mem": (MIB, MIB), "cpu": (50.0, 60.0), "disk": (None, None), "net": (None, None)},
+        {"t": 300, "step": 300, "mem": (None, None), "cpu": (None, None), "disk": (None, None), "net": (None, None)},
+        {"t": 600, "step": 300, "mem": (2 * MIB, 3 * MIB), "cpu": (70.0, 80.0), "disk": (1000.0, 1000.0), "net": (2000.0, 2000.0)},
+    ]
+    view = ch.history_view(HOST, "web", "day", points)
+    assert [m["label"] for m in view["metrics"]] == ["CPU", "Memory", "Disk", "Network"]
+    cpu, mem, disk, net = view["metrics"]
+    assert cpu["unit"] == "% of a core" and cpu["current"] == 70.0 and cpu["peak"] == 80.0
+    assert mem["unit"] == "MiB" and mem["current"] == 2.0 and mem["peak"] == 3.0
+    assert disk["current"] == 1.0 and net["current"] == 2.0
+    assert mem["points"][1] == {"t": 300, "v": None}, "a gap is no value, never zero"
+    assert disk["points"][0]["v"] is None
+    assert cpu["average"] == 60.0
