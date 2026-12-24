@@ -211,3 +211,13 @@ def test_a_token_needs_an_address_first(tmp_path, people_file, monkeypatch):
     admin = admin_client(people_file, make_app(tmp_path, people_file))
     reply = admin.put("/api/config/secrets/PLEX_TOKEN", json={"value": SECRET})
     assert reply.status_code == 400 and SECRET not in reply.text
+
+
+def test_speedtest_address_saves_with_its_token(tmp_path, people_file, monkeypatch):
+    monkeypatch.setattr(app_module, "read_env", lambda *a, **k: {})
+    admin = admin_client(people_file, make_app(tmp_path, people_file))
+    saved = admin.put("/api/config/settings/SPEEDTEST_TRACKER_URL", json={"value": "https://speed.example.com", "secret": SECRET})
+    assert saved.status_code == 200
+    assert SECRET not in saved.text
+    listing = {item["key"]: item for item in admin.get("/api/config/secrets").json()["items"]}
+    assert listing["SPEEDTEST_TRACKER_TOKEN"]["set"] is True
