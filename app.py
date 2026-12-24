@@ -2048,8 +2048,10 @@ def create_app(
         except ValueError:
             return {"configured": False, "error": "The internet check addresses in Settings are not valid.", **internet_outages.state_of(outage_log, now, None)}
         monitor = outage_monitor.get("monitor")
-        last = monitor.last_check if monitor and outage_monitor.get("targets") == targets else None
-        data = await run_in_threadpool(internet_outages.state_of, outage_log, now, last)
+        current = monitor if monitor and outage_monitor.get("targets") == targets else None
+        last = current.last_check if current else None
+        failing = current.failing if current else 0
+        data = await run_in_threadpool(internet_outages.state_of, outage_log, now, last, failing)
         return {"configured": bool(targets), "targets": targets, "error": None, **data}
 
     @app.get("/api/service-history")

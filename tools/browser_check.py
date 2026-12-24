@@ -130,6 +130,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/alerts/history": {"keep_days": 30, "entries": [], "summary": {"sent_down": 0, "recovered": 0, "failed": 0, "still_down": [], "still_down_since": {}}},  # nothing sent, no red strip (#63)
         "/api/changes": {"since": 0, "now": 0, "total": 0, "lines": [], "items": []},  # nothing changed (#21)
         "/api/pihole": {"hosts": []},  # the four cards, not set up
+        "/api/host-report": {"available": False, "problem": "", "hosts": [], "checked": None, "age_s": None, "stale": False},  # no report file, section hidden (#181)
         "/api/linux-machines": {"machines": [], "problems": []},  # not set up
         "/api/service-history": {"keep_days": 30, "sample_minutes": 5, "series": {}},  # no kept readings: no trend lines (#144)
         "/api/internet-outages": {"configured": False, "targets": [], "error": None, "state": "up", "since": None, "last_check": None, "keep_days": 30, "outages": []},  # checks off (#167)
@@ -2239,40 +2240,72 @@ def smarthome_dial_checks(browser, url):
 
 
 def internet_outage_checks(browser, url):
-    """#167: the Internet outages card on Services: connected, down, off by default, and the phone width."""
+    """#167 and #184: the Internet outages card on Services. One status block per state (Online, Checking, Outage now,
+    Status unknown, Waiting, Off), the key figures, the 30-day strip with no-data days, hover and keyboard focus,
+    light and dark themes, and the phone width. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
     up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
-          "last_check": now - 40, "keep_days": 30,
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 20,
           "outages": [{"started": now - 86400 * 7, "ended": now - 86400 * 7 + 400, "seconds": 400},
                       {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 1260, "seconds": 1260}]}
-    down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}]}
+    down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}, *up["outages"]]}
+    checking = {**up, "failing": 1}
+    stale = {**up, "last_check": now - 900}
+    waiting = {**up, "last_check": None, "watch_since": None, "outages": []}
     off = {"configured": False, "targets": [], "error": None, "state": "up", "since": None, "last_check": None, "keep_days": 30, "outages": []}
-
-    for name, width, reply, checks in (
-        ("internet", 1280, up, "connected"),
-        ("internet-phone", 390, up, "connected"),
-        ("internet-down", 1280, down, "down"),
-        ("internet-off", 1280, off, "off"),
-    ):
-        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+    cases = (
+        ("internet", 1280, up, "dark", "good", "Online"),
+        ("internet-light", 1280, up, "light", "good", "Online"),
+        ("internet-checking", 1280, checking, "dark", "warn", "Checking"),
+        ("internet-down", 1280, down, "dark", "bad", "Outage now"),
+        ("internet-stale", 1280, stale, "dark", "off", "Status unknown"),
+        ("internet-waiting", 1280, waiting, "dark", "off", "Waiting for the first check"),
+        ("internet-off", 1280, off, "dark", None, None),
+        ("internet-phone", 390, up, "dark", "good", "Online"),
+    )
+    for name, width, reply, theme, level, word in cases:
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
         install_routes(page, overrides={"/api/internet-outages": reply})
         page.goto(url + "#services")
         page.wait_for_selector("#internet:not([hidden])")
         body = page.inner_text("#internet")
         check(f"{name}: the card is on Services and its jump link shows",
               page.is_visible("#internet") and page.is_visible("#jump-internet"))
-        if checks == "connected":
-            check(f"{name}: it says Connected since, with the last check and the outage rows",
-                  "Connected since" in body and "Last check" in body and "6 min 40 s" in body and "21 min" in body, body[:200])
-            check(f"{name}: each outage row names the addresses it was checked against",
-                  page.locator("#internet tbody tr").count() == 2 and "example.net, 192.0.2.53" in body)
-            check(f"{name}: one address failing is not an outage (said on the card)",
-                  "One address failing is not an outage" in body)
-        if checks == "down":
-            check(f"{name}: an open outage says Down since and Still down", "Down since" in body and "Still down" in body, body[:200])
-        if checks == "off":
+        if level is None:
             check(f"{name}: off by default, with the Settings place to turn it on",
                   "Off by default" in body and "Settings, Services (Internet check addresses)" in body, body[:200])
+        else:
+            block = page.locator("#internet .net-status")
+            check(f"{name}: the status block says {word} with its level", block.count() == 1 and word in block.inner_text()
+                  and f"net-status {level}" in (block.get_attribute("class") or ""), block.first.get_attribute("class") if block.count() else "none")
+            icon = page.locator("#internet .net-icon").inner_text().strip() if block.count() else ""
+            check(f"{name}: the state has an icon as well as colour", icon in ("✓", "!", "✕", "○"), repr(icon))
+            if level == "good":
+                check(f"{name}: the key figures show no outage in the last hour and two outages",
+                      "Outages, last 30 days" in body and "21 min" in body and "2" in page.locator(".net-fig").nth(1).inner_text())
+                check(f"{name}: the 30 days have one mark each, and the days before the first check are no data",
+                      page.locator("#internet .net-day").count() == 30
+                      and page.locator("#internet .net-day.nodata").count() == 9
+                      and page.locator("#internet .net-day.outage").count() == 2)
+                check(f"{name}: the explanation is footer text", "One address failing is not an outage" in body)
+            if level == "bad":
+                check(f"{name}: an open outage says Outage now and counts the running time",
+                      "Down for" in body and "Still down" in body and page.locator("#internet .net-fig").nth(0).inner_text().strip().endswith("Now"))
+            if level == "warn":
+                check(f"{name}: the amber state names the failing address count",
+                      "1 of 2 addresses did not answer" in body)
+            if level == "off" and word == "Status unknown":
+                check(f"{name}: stale data is never shown as Online", "Online" not in block.inner_text())
+            if page.locator("#internet .net-day.outage").count():
+                page.locator("#internet .net-day.outage").first.hover()
+                check(f"{name}: a strip mark names its day and downtime on hover",
+                      "outage" in page.locator("#internet .net-info").inner_text() and "down" in page.locator("#internet .net-info").inner_text(),
+                      page.locator("#internet .net-info").inner_text())
+        if name == "internet":
+            page.locator("#internet .net-day").nth(20).focus()
+            check("internet: a strip mark names its day on keyboard focus", "no data" not in page.locator("#internet .net-info").inner_text()
+                  and page.locator("#internet .net-info").inner_text() != "Hover or focus a day for its details.")
+            check("internet: a day mark can be reached with the keyboard", page.locator("#internet .net-day").first.get_attribute("tabindex") == "0")
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         if name == "internet-phone":
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
