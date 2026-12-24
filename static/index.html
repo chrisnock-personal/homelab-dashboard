@@ -2447,7 +2447,7 @@ function chartCard(m) {
       h("span", {}, "peak ", h("b", {}, fmtVal(m.peak, m.unit)))),
     chartSvg(m),
     m.peakKey ? h("div", { class: "sm peak-key" }, "Solid line: average. Dashed line: peak (the highest value in each step, so spikes show on the longer ranges).") : null,
-    h("div", { class: "sm" }, `${m.label}: ${now}${fmtVal(m.current, m.unit)}, average ${fmtVal(m.average, m.unit)}, peak ${fmtVal(m.peak, m.unit)}, over the last ${RANGE_WORDS[historyWindow]}.`));
+    h("div", { class: "sm" }, `${m.label}: ${now} ${fmtVal(m.current, m.unit)}, average ${fmtVal(m.average, m.unit)}, peak ${fmtVal(m.peak, m.unit)}, over the last ${RANGE_WORDS[historyWindow]}.`));
 }
 const SVG_NS = "http://www.w3.org/2000/svg";
 function svgEl(tag, attrs, text) {

@@ -987,6 +987,9 @@ def container_history_checks(browser, url):
     check("container history: four charts in the VM order", labels == ["CPU", "Memory", "Disk", "Network"], str(labels))
     check("container history: the first request is for 1 hour and the container", any("range=hour" in u and f"name={name}" in u for u in requests), "; ".join(requests[:2]))
     check("container history: the stats line names current, average and peak", all(w in page.inner_text("#history-body .hstats") for w in ["average", "peak"]))
+    summaries = page.evaluate("[...document.querySelectorAll('#history-body .hchart > .sm:not(.peak-key)')].map(e => e.textContent)")
+    spaced = all(re.search(r"^[A-Za-z]+: (now|latest saved) (\d|no data)", t) for t in summaries)
+    check("container history: the chart summary has a space before the current value", len(summaries) == 4 and spaced, " | ".join(summaries)[:300])
     check("container history: Month and Year are offered", page.is_visible("#history-range [data-range=month]") and page.is_visible("#history-range [data-range=year]"))
     for key, word in (("week", "7 days"), ("month", "30 days"), ("year", "365 days"), ("day", "24 hours"), ("hour", "1 hour")):
         page.click(f"#history-range [data-range={key}]")
