@@ -2362,6 +2362,41 @@ def morning_settings_checks(browser, url):
     site.stop()
 
 
+def ntfy_topic_checks(browser, url):
+    """#207: Settings, Services, ntfy: a topic with a space is refused in the field and nothing is saved; a valid topic is saved.
+    Sample addresses only (192.0.2.10); a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "services")
+    row = page.locator(".cfg-row", has=page.get_by_label("ntfy topic", exact=True))
+    row.wait_for()
+    card = page.locator("section.block", has=row)
+    field = row.get_by_label("ntfy topic", exact=True)
+
+    def stored_topic():
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        return next(i["value"] for i in stored["items"] if i["key"] == "NTFY_TOPIC")
+
+    field.fill("homelab alerts")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    row.locator("[role=alert]").wait_for()
+    alert = row.locator("[role=alert]").inner_text()
+    check("ntfy topic: a topic with a space is refused in the field, and nothing is saved",
+          "letters, digits" in alert and stored_topic() != "homelab alerts", alert[:200])
+    field.fill("homelab-alerts")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    for _ in range(50):
+        if stored_topic() == "homelab-alerts":
+            break
+        time.sleep(0.1)
+    check("ntfy topic: a valid topic is saved", stored_topic() == "homelab-alerts", f"stored {stored_topic()!r}")
+    # Expected: the refused save (400) and the sample site having no Proxmox (503). Anything else is an error.
+    real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+    check("ntfy topic: no console errors", not real, "; ".join(real[:2]))
+    ctx.close()
+
+
 def internet_settings_checks(browser, url):
     """#167 review: Settings, Services, Internet check addresses: enter, save, shown back after a reload, invalid refused.
     Real server with its settings in a temp folder. Sample addresses only (example.net, 192.0.2.53)."""
@@ -4028,6 +4063,7 @@ def main():
             "phone-titles": lambda: phone_title_checks(browser, url),
             "review-faults": lambda: (review_fault_checks(browser, url), review_fault_more_checks(browser, url)),
             "speedtracker": lambda: speedtracker_checks(browser, url),
+            "ntfy-topic": lambda: ntfy_topic_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
