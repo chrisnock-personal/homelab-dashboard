@@ -2395,6 +2395,42 @@ def ntfy_topic_checks(browser, url):
     real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
     check("ntfy topic: no console errors", not real, "; ".join(real[:2]))
     ctx.close()
+    site.stop()
+
+
+def settings_day_checks(browser, url):
+    """#206: Settings, Advanced, Clean-up and backups: a 0 for a backup or certificate day is refused in the field,
+    nothing is saved, and a valid value is saved and shown back. Sample addresses only; a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "advanced")
+    row = page.locator(".cfg-row", has_text="Backup turns amber after (days)")
+    row.wait_for()
+    card = page.locator("section.block", has=row)
+    field = row.locator("input")
+    field.fill("0")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    row.locator("[role=alert]").wait_for()
+    alert = row.locator("[role=alert]").inner_text()
+    stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+    value = next(i["value"] for i in stored["items"] if i["key"] == "BACKUP_WARN_DAYS")
+    check("settings days: a 0 is refused in the field, and nothing is saved",
+          "above 0" in alert and value != "0", alert[:200])
+    field.fill("5")  # amber must stay below red (7 by default)
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    for _ in range(50):
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        value = next(i["value"] for i in stored["items"] if i["key"] == "BACKUP_WARN_DAYS")
+        if value == "5":
+            break
+        time.sleep(0.1)
+    check("settings days: a valid value is saved", value == "5", f"stored {value!r}")
+    # Expected: the refused 0 save (400) and the sample site having no Proxmox (503). Anything else is an error.
+    real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+    check("settings days: no console errors", not real, "; ".join(real[:2]))
+    ctx.close()
+    site.stop()
 
 
 def internet_settings_checks(browser, url):
@@ -4064,6 +4100,7 @@ def main():
             "review-faults": lambda: (review_fault_checks(browser, url), review_fault_more_checks(browser, url)),
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "ntfy-topic": lambda: ntfy_topic_checks(browser, url),
+            "settings-days": lambda: settings_day_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),

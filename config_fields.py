@@ -259,13 +259,17 @@ def check_plan_mbps(text: str) -> str:
     return f"{value:g}"
 
 
-def check_days(lo: float, hi: float) -> Callable[[str], str]:
+def check_days(lo: float, hi: float, above_zero: bool = False) -> Callable[[str], str]:
+    """A number of days from lo to hi. With above_zero, lo itself is refused (the parsers in
+    app.py need more than 0, so a saved 0 would be dropped for the defaults)."""
     def check(text: str) -> str:
         try:
             value = float(text)
         except ValueError:
             raise ValueError("Use a number of days") from None
-        if not (lo <= value <= hi):
+        if above_zero and value <= lo or not above_zero and value < lo or value > hi:
+            if above_zero:
+                raise ValueError(f"Use a number above {lo:g} up to {hi:g}")
             raise ValueError(f"Use a number from {lo:g} to {hi:g}")
         return f"{value:g}"
     return check
@@ -317,11 +321,11 @@ FIELDS: tuple[Field, ...] = (
     Field("PODMAN_HOSTS", "Container hosts", "Hosts", "text", check_hosts, "name:user@address, comma separated"),
     Field("PVE_EXTRA_HOSTS", "More Proxmox hosts", "Proxmox", "text", check_pve_hosts, "name|https://address:8006|node|tokenid, comma separated. Token secret: PVE_TOKEN_SECRET_<NAME> in .env"),
     Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
-    Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650)),
-    Field("BACKUP_BAD_DAYS", "Backup turns red after (days)", "Backups", "number", check_days(0, 3650)),
+    Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
+    Field("BACKUP_BAD_DAYS", "Backup turns red after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
     Field("BACKUP_SKIP_VMS", "VMs not backed up on purpose", "Backups", "text", check_vm_ids, "VM IDs, comma separated"),
-    Field("CERT_WARN_DAYS", "Certificate turns amber under (days left)", "Certificates", "number", check_days(0, 3650)),
-    Field("CERT_BAD_DAYS", "Certificate turns red under (days left)", "Certificates", "number", check_days(0, 3650)),
+    Field("CERT_WARN_DAYS", "Certificate turns amber under (days left)", "Certificates", "number", check_days(0, 3650, above_zero=True)),
+    Field("CERT_BAD_DAYS", "Certificate turns red under (days left)", "Certificates", "number", check_days(0, 3650, above_zero=True)),
     Field("STORAGE_WARN_PCT", "Storage turns amber at (% full)", "Storage", "number", check_pct, "Default 90"),
     Field("STORAGE_BAD_PCT", "Storage turns red at (% full)", "Storage", "number", check_pct, "Default 95"),
     Field("STORAGE_SILENT", "Storage not to warn about", "Storage", "text", check_names, "Storage names, comma separated, for example a NAS that is meant to be full"),
