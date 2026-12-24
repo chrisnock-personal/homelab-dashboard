@@ -152,3 +152,73 @@ def test_off_and_waiting():
     waiting = {"ok": None, "state": "waiting", "words": "First run due 27 Dec"}
     got = jobs.with_status(job, {"Checks/a": entry(), "Checks/b": waiting}, NOW)
     assert (got["state"], got["words"]) == ("waiting", "First run due 27 Dec")
+
+
+# Restore tests (#133, step 1): read from an optional restore_test on a job or item in job-status.json.
+RNOW = 1_800_000_000.0
+
+
+@pytest.mark.parametrize("raw, state, label", [
+    (None, "never", "Never tested"),
+    ({"at": RNOW - 3 * 86400, "ok": True, "scope": "stored", "words": "25 tables, 0 errors"}, "tested", "Restore tested 3 days ago"),
+    ({"at": RNOW - 3 * 86400, "ok": True, "scope": "method"}, "method", "Method tested only, 3 days ago"),
+    ({"at": RNOW - 3 * 86400, "ok": False, "scope": "stored"}, "failed", "Restore test failed 3 days ago"),
+    ({"at": RNOW - 100 * 86400, "ok": True, "scope": "stored"}, "due", "Restore test due, last 100 days ago"),
+    ({"at": RNOW - 2 * 3600, "ok": True, "scope": "stored"}, "tested", "Restore tested 2 h ago"),
+    ({"at": RNOW - 60, "ok": True, "scope": "stored"}, "tested", "Restore tested less than an hour ago"),
+])
+def test_restore_states(raw, state, label):
+    got = jobs.restore_status(raw, RNOW)
+    assert (got["state"], got["label"]) == (state, label)
+
+
+def test_restore_default_is_90_days_and_can_be_set():
+    stored = {"at": RNOW - 70 * 86400, "ok": True, "scope": "stored"}
+    assert jobs.restore_status(stored, RNOW)["state"] == "tested"
+    assert jobs.restore_status({**stored, "max_age_days": 60}, RNOW)["state"] == "due"
+    assert jobs.restore_status({**stored, "max_age_days": 0}, RNOW)["state"] == "tested"  # out of range: the default
+
+
+@pytest.mark.parametrize("raw", [
+    {"at": RNOW, "ok": True},  # no scope
+    {"at": RNOW, "ok": "yes", "scope": "stored"},  # ok is not a true or false
+    {"at": RNOW, "ok": True, "scope": "everything"},
+    {"at": None, "ok": True, "scope": "stored"},
+    {"at": RNOW + 3600, "ok": True, "scope": "stored"},  # a time in the future
+    "not a record",
+])
+def test_bad_restore_records_count_as_never_tested(raw):
+    assert jobs.restore_status(raw, RNOW)["state"] == "never"
+
+
+def test_restore_words_keep_ip_addresses_off_the_page():
+    got = jobs.restore_status({"at": RNOW, "ok": True, "scope": "stored", "words": "restored to 192.0.2.10"}, RNOW)
+    assert got["detail"] == ""
+    got = jobs.restore_status({"at": RNOW, "ok": True, "scope": "stored", "words": "25 tables, 0 errors"}, RNOW)
+    assert got["detail"] == "25 tables, 0 errors"
+
+
+def test_a_group_takes_its_worst_restore_test():
+    job = {"name": "Weekly", "items": [{"name": "A"}, {"name": "B"}]}
+    entries = {"Weekly/A": {"restore_test": {"at": RNOW, "ok": True, "scope": "stored"}},
+                "Weekly/B": {"restore_test": {"at": RNOW - 100 * 86400, "ok": True, "scope": "stored"}}}
+    got = jobs.with_restore(job, entries, RNOW)
+    assert got["restore"]["state"] == "due"
+    assert [item["restore"]["state"] for item in got["items"]] == ["tested", "due"]
+
+
+def test_automation_jobs_have_no_restore_test():
+    job = {"name": "Tidy-up", "kind": "automation", "items": [{"name": "Old logs"}]}
+    assert jobs.with_restore(job, {}, RNOW) == job
+
+
+def test_api_shows_restore_tests_and_old_files_still_work(tmp_path):
+    client = client_for(tmp_path, healthy_routes(), write(tmp_path, {"name": "Proxy"}, {"name": "Group", "items": [{"name": "Files"}]}))
+    now = time.time()
+    (tmp_path / "job-status.json").write_text(json.dumps({"generated": now, "jobs": {
+        "Proxy": {"last_run": now - 60, "ok": True, "max_age_hours": 26, "restore_test": {"at": now - 86400, "ok": True, "scope": "stored", "words": "3 files"}},
+        "Group/Files": {"last_run": now - 60, "ok": True, "max_age_hours": 26}}}))
+    got = client.get("/api/jobs").json()
+    proxy, group = got["jobs"]
+    assert (proxy["state"], proxy["restore"]["state"], proxy["restore"]["label"]) == ("ok", "tested", "Restore tested 1 day ago")
+    assert group["items"][0]["restore"]["state"] == "never" and group["restore"]["state"] == "never"

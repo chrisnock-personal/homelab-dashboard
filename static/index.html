@@ -132,6 +132,11 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .job.green{border-color:var(--good)}
 .job.green .svc-state{background:var(--good);color:var(--on);border-color:var(--good);font-weight:600}
 .job dl .failed dd{color:var(--bad)}
+/* Restore test (#133): the words say the state; colour is only added to them. */
+.job .restore{margin:0;font-size:13px;color:var(--text2)}
+.job .restore.tested{color:var(--good)}
+.job .restore.due{color:var(--warn)}
+.job .restore.failed{color:var(--bad)}
 .job dl .missed dd{color:var(--warn)}
 @media (max-width:720px){.job-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.job dl{grid-template-columns:minmax(0,1fr)}}
 .svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
@@ -4241,7 +4246,7 @@ function jobCard(job) {
     : job.age !== null ? ago(job.age) : job.state === "off" || job.state === "waiting" ? "None" : "Not checked";
   const next = !job.source ? "Not read" : job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
   const field = (name, value, state) => h("div", { class: state || "" }, h("dt", {}, name), h("dd", {}, value || "Not listed"));
-  const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.note].filter(Boolean).join(" · ");
+  const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.note].filter(Boolean).join(" · ");
   // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
   const green = job.state === "ok" && job.items.every(item => item.state === "ok") && !store.jobs.error;
   return h("article", { class: `job ${job.state}${green ? " green" : ""}` },
@@ -4251,6 +4256,7 @@ function jobCard(job) {
       ? h("dl", {}, job.items.map(item => field(item.name, itemLine(item), item.state)))
       : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.result || job.words),
           job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
+    job.restore ? h("p", { class: `restore ${job.restore.state}` }, h("span", {}, job.restore.label), job.restore.detail ? h("span", { class: "sm" }, ` · ${job.restore.detail}`) : null) : null,
     job.note ? h("span", { class: "sm" }, job.note) : null);
 }
 function renderJobs() {
