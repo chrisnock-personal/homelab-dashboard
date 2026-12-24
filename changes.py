@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+import history_cap
+
 log = logging.getLogger("homelab-dashboard")
 
 KEEP_DAYS = 14
@@ -164,6 +166,7 @@ class ChangeStore:
         self._clock = clock
         self._keep = keep_days * 86400
         self._max = max_events
+        self.max_bytes = 0  # the size cap in bytes for the whole file; 0 means no size cap (#195)
         self._lock = threading.Lock()
 
     def _load(self) -> dict[str, Any]:
@@ -198,7 +201,13 @@ class ChangeStore:
             data = self._load()
             cutoff = t - self._keep
             kept = [e for e in data["events"] if e["time"] >= cutoff] + events
-            self._write({"last_poll": t, "snapshot": snapshot, "events": kept[-self._max:]})
+            kept = kept[-self._max:]
+            base = len(json.dumps({"last_poll": t, "snapshot": snapshot, "events": []}, separators=(",", ":")))
+            sizes = [len(json.dumps(e, separators=(",", ":"))) + 1 for e in kept]
+            start = history_cap.first_kept(sizes, self.max_bytes, base)
+            if start:
+                log.info("changes: %d oldest entries removed to stay under the size cap", start)
+            self._write({"last_poll": t, "snapshot": snapshot, "events": kept[start:]})
 
     def events(self, since: float, now: float) -> list[dict[str, Any]]:
         with self._lock:

@@ -62,6 +62,7 @@ import speedtracker
 import arr
 import plex
 import media
+import history_cap
 import service_history
 import container_history
 import internet_outages
@@ -2054,7 +2055,11 @@ def create_app(
                 linux_rows = await run_in_threadpool(lin.read_all) if lin.machines else []
                 await run_in_threadpool(service_history.record_readings, trend_log, now, nzbget=nzbget_row,
                                         speedtracker=speed, arr_rows=arr_rows, calibre=calibre_row, linux_rows=linux_rows)
-                await run_in_threadpool(trend_log.prune, now)
+                cap = history_cap.cap_bytes(card_env().get("HISTORY_CAP_MB"))
+                alert_log.max_bytes = change_store.max_bytes = cap
+                culled = await run_in_threadpool(trend_log.prune, now, cap)
+                if culled:
+                    log.info("service history: %d points removed to stay under the size cap", culled)
             except Exception:
                 log.warning("service history sample failed; trying again")
             await asyncio.sleep(service_history.SAMPLE_SECONDS)
@@ -2099,7 +2104,9 @@ def create_app(
                         outage_monitor.update(targets=targets, monitor=internet_outages.Monitor(outage_log, targets))
                     monitor = outage_monitor["monitor"]
                     await run_in_threadpool(monitor.run, int(time.time()))
-                    await run_in_threadpool(outage_log.prune, time.time())
+                    culled = await run_in_threadpool(outage_log.prune, time.time(), history_cap.cap_bytes(card_env().get("HISTORY_CAP_MB")))
+                    if culled:
+                        log.info("internet outage history: %d outages removed to stay under the size cap", culled)
             except Exception:
                 log.warning("internet check failed; trying again")
             await asyncio.sleep(60)

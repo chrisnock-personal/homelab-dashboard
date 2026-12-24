@@ -3223,7 +3223,7 @@ const PAGE_KEYS = {
   proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB", "VM_MEMORY_HOSTS"],
   thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
   access: ["ALLOWED_HOSTS"],
-  advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB"],
+  advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB", "HISTORY_CAP_MB"],
 };
 const SERVICES = [
   { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
@@ -4576,7 +4576,7 @@ function makeLogCard(card, job) {
   card.classList.add("openable");
   card.setAttribute("role", "button");
   card.setAttribute("tabindex", "0");
-  card.setAttribute("aria-label", `Open the log of ${job.name}`);
+  // No aria-label: the name comes from the card text (name, status, last run), so a screen reader reads all of it.
   card.setAttribute("data-testid", "job-log-card");
   card.addEventListener("click", event => {
     if (event.target.closest("a, button, input, select, textarea, summary, label")) return;

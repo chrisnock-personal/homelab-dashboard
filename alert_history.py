@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+import history_cap
+
 log = logging.getLogger("homelab-dashboard")
 
 KEEP_DAYS = 30
@@ -33,6 +35,7 @@ class AlertHistory:
         self._clock = clock
         self._keep = keep_days * 86400
         self._max = max_entries
+        self.max_bytes = 0  # the size cap in bytes; 0 means no size cap (#195)
         self._lock = threading.Lock()
 
     def _lines(self) -> list[dict[str, Any]]:
@@ -68,7 +71,12 @@ class AlertHistory:
                 cutoff = entry["time"] - self._keep
                 records = [r for r in records if r.get("time", 0) >= cutoff]
                 records.append(entry)
-                self._write(records[-self._max:])
+                records = records[-self._max:]
+                sizes = [len(json.dumps(r, separators=(",", ":"))) + 1 for r in records]
+                start = history_cap.first_kept(sizes, self.max_bytes)
+                if start:
+                    log.info("alert history: %d oldest entries removed to stay under the size cap", start)
+                self._write(records[start:])
             except (OSError, TypeError, ValueError) as exc:
                 log.warning("alert history could not be written: %s", exc.__class__.__name__)
 

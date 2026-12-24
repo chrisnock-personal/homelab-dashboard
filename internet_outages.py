@@ -15,6 +15,8 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
+import history_cap
+
 DAY = 86400
 KEEP_DAYS = 30
 PROBE_PORT = 443
@@ -99,10 +101,14 @@ class OutageLog:
             self._db.execute("UPDATE outages SET ended = ? WHERE id = ? AND ended IS NULL", (int(at), outage_id))
             self._db.commit()
 
-    def prune(self, now: float) -> None:
+    def prune(self, now: float, max_bytes: int = 0) -> int:
+        """Drop outages that ended more than KEEP_DAYS ago, then the oldest finished ones over the size cap.
+        An outage still running is never removed. Returns how many the size cap removed."""
         with self._lock:
             self._db.execute("DELETE FROM outages WHERE ended IS NOT NULL AND ended < ?", (int(now - KEEP_DAYS * DAY),))
             self._db.commit()
+        return history_cap.enforce(self._db, self._lock, "outages", "started", "24",
+                                   "ended IS NULL", max_bytes)
 
     def recent(self, now: float) -> list[tuple[int, int, Optional[int]]]:
         """Outages that started in the last KEEP_DAYS, newest first: (id, started, ended or None)."""
