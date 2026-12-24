@@ -1227,6 +1227,13 @@ def create_app(
             if address_changes and normalized and entered_secret is None and raw_card_secret(secret_key):
                 # A saved or .env token is never sent to a new address; it is entered again with the address.
                 raise HTTPException(status_code=409, detail=f"Changing this address needs the {label} entered again. Send it with the new address.")
+        if key == "VM_MEMORY_HOSTS":
+            # A VM is linked only to a name in Container hosts; any other name is skipped on read, so it is refused here.
+            known = set(parse_podman_hosts(effective_env().get("PODMAN_HOSTS", "")))
+            unknown = config_fields.vm_memory_unknown_hosts(normalized, known)
+            if unknown:
+                vmid, host = unknown[0]
+                raise HTTPException(status_code=400, detail=f"{field.label}: VM {vmid} names {host}, which is not in Container hosts. Use a name from Container hosts, or add the host there first.")
         if key == "PVE_EXTRA_HOSTS":
             # A Proxmox host token is never sent to a new address: a host whose address changes needs its token cleared first.
             old_hosts = secrets_store.host_addresses(effective_env().get("PVE_EXTRA_HOSTS", ""))
