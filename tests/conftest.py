@@ -45,6 +45,17 @@ def app_folder_is_not_changed_by_tests():
     assert not changed, f"the test run changed data files in the app folder: {changed}"
 
 
+@pytest.fixture(autouse=True)
+def local_env_file_is_not_read(monkeypatch):
+    """#230: a developer's own .env (copied from .env.example) or the system env file must not change test results.
+    Only a file a test names itself, with HOMELAB_ENV_FILE, is read."""
+    def only_a_named_file(env):
+        named = env.get("HOMELAB_ENV_FILE")
+        return Path(named) if named and Path(named).is_file() else None
+
+    monkeypatch.setattr(app_module, "_find_env_file", only_a_named_file)
+
+
 NODE = "pve-node"
 SITE = "http://192.0.2.80"  # where the tests "open" the dashboard
 HOSTS = {"container-host-a": "deploy@192.0.2.10", "container-host-b": "deploy@192.0.2.11"}
