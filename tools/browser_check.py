@@ -2996,6 +2996,34 @@ def stored_data_checks(browser, url):
         site.stop()
 
 
+def touch_button_checks(browser, url):
+    """#154 step 4: on a touch phone width (390 px) the VM and container actions and the Settings secret buttons are
+    at least 44 px high. Sample data only; the VM action is only read, the confirm dialog is cancelled."""
+    # Infrastructure: VM Reboot button
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    open_folded(page, "vms")
+    reboot = page.locator("#vms-body .card", has_text="vm_example_b").get_by_role("button", name="Reboot")
+    height = reboot.bounding_box()["height"] if reboot.count() else 0
+    check("touch 390px: VM Reboot button is at least 44 px high", height >= 44, f"{height:.1f}px")
+    ctx.close()
+
+    # Settings: secret Set/Replace/Clear buttons
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 390, 844, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "services")
+    # Only buttons that are shown (a hidden one has no size); the count of hidden ones is in the detail
+    shown = page.eval_on_selector_all("button[data-key^='secret-']", "els => els.filter(e => e.offsetParent !== null).map(e => e.getBoundingClientRect().height)")
+    total = page.locator("button[data-key^='secret-']").count()
+    check("touch 390px: shown Settings secret buttons are at least 44 px high",
+          bool(shown) and all(hh >= 44 for hh in shown), f"{len(shown)} shown of {total}, smallest {min(shown) if shown else 'none'} px")
+    ctx.close()
+    site.stop()
+
+
 def vm_memory_host_checks(browser, url):
     """#208: Settings, Proxmox hosts: VM memory from hosts with a name that is not a Container host is refused in the field;
     a name from Container hosts is saved. Sample addresses only (192.0.2.11); a temporary settings folder."""
@@ -4877,6 +4905,7 @@ def main():
             "activity-cap": lambda: activity_cap_checks(browser, url),
             "history-cap": lambda: history_cap_checks(browser, url),
             "stored-data": lambda: stored_data_checks(browser, url),
+            "touch-buttons": lambda: touch_button_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
