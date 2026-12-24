@@ -1574,56 +1574,160 @@ def services_grid_checks(browser, url):
 
 
 def host_report_checks(browser, url):
-    """Host health (#181): the Infrastructure section with one card per host, Good / Warn / Bad, the copy's age,
-    the full report in a sandboxed frame (no scripts, same origin for the sign-in cookie only), desktop and phone.
-    Sample data only: placeholder host names and a sample page. Nothing is read from a real copy."""
+    """Hourly checks (#217), folded into the cards: a VM, a Physical machine and a Linux machine inside a VM each get one badge
+    (the worse of live and hourly) with the reasons under it; a row that names no card goes to Other machines; an old copy is said so;
+    the Linux readings of a VM sit in a collapsed "Inside the VM" block that stays open across refreshes; a Physical machine opens a
+    24 h history pop-up. Desktop, 900 px and phone, plus an old copy. Sample data only (vm_example_*, pi-01, lab-vm-b)."""
     now = int(time.time())
-    payload = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
-        {"name": "dev-services", "status": "good", "reasons": []},
-        {"name": "lab-services", "status": "warning", "reasons": ["disk /srv 94% full"]},
-        {"name": "dashboard", "status": "bad", "reasons": ["pihole2 unreachable"]},
-        {"name": "home-services", "status": "good", "reasons": []},
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 0, "lists_stale": False, "os": "debian 12"}
+    linux = {"machines": [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "lab-vm-b", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "vm_example_d", "status": "warning", "reasons": ["disk /srv 94% full"], "figures": figs, "at": now - 60, "stale": False, "error": None},
+    ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+    history = {"window_hours": 24, "sample_minutes": 5, "machines": {"pi-01": {
+        "cpu": [[now - 1800 * k, 10 + 3 * (6 - k)] for k in range(6, -1, -1)],
+        "mem": [[now - 1800 * k, 50 + 2 * (6 - k)] for k in range(6, -1, -1)]}}}
+    hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
+        {"name": "pi-01", "status": "bad", "reasons": ["sensor offline"]},
+        {"name": "vm_example_b", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "vm_example_c", "status": "good", "reasons": []},
+        {"name": "vm_example_d", "status": "good", "reasons": []},
         {"name": "pihole2", "status": "good", "reasons": []},
     ]}
     page_html = b"<!doctype html><html><body><h1>Sample host report</h1><p>No scripts run here.</p></body></html>"
-    for name, width, height, theme in (("hosthealth", 1280, 900, "dark"), ("hosthealth-900", 900, 900, "light"), ("hosthealth-phone", 390, 844, "dark")):
+    frame_route = lambda route: route.fulfill(status=200, body=page_html, content_type="text/html; charset=utf-8",
+                                              headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+    for name, width, height, theme in (("hourly", 1280, 900, "dark"), ("hourly-900", 900, 900, "light"), ("hourly-phone", 390, 844, "dark")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
-        install_routes(page, overrides={"/api/host-report": payload})
-        page.route("**/api/host-report/page", lambda route: route.fulfill(status=200, body=page_html, content_type="text/html; charset=utf-8",
-                                                                          headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"}))
+        install_routes(page, overrides={"/api/linux-machines": linux, "/api/linux-history": history, "/api/host-report": hourly})
+        page.route("**/api/host-report/page", frame_route)
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#hosthealth:visible")
-        check(f"{name}: the section and its jump link show on Infrastructure", page.is_visible("#jump-hosthealth"))
-        check(f"{name}: one card per host", page.locator("#hosthealth-body .host-card").count() == 5)
-        check(f"{name}: the top section is named VM Hosts", page.text_content("#overview h2").strip() == "VM Hosts")
-        check(f"{name}: the section is named Hourly checks, not Host health",
-              page.inner_text("#hosthealth h2").strip() == "Hourly checks" and page.inner_text("#jump-hosthealth").strip() == "Hourly checks")
-        colours = page.evaluate("""() => { const good = document.querySelector('#hosthealth-body .badge.good');
-            const ref = document.createElement('span'); ref.className = 'badge running'; document.body.append(ref);
-            const of = e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor];
-            const out = [of(good), of(ref)]; ref.remove(); return out; }""")
-        check(f"{name}: a Good badge is the same green as the other badges", colours[0] == colours[1], str(colours))
-        check(f"{name}: states read Good, Warn and Bad, with the reasons",
-              page.locator("#hosthealth .badge", has_text="Failing").count() == 1
-              and page.locator("#hosthealth .badge", has_text="Needs attention").count() == 1
-              and "disk /srv 94% full" in page.inner_text("#hosthealth-body")
-              and "pihole2 unreachable" in page.inner_text("#hosthealth-body"))
-        check(f"{name}: the copy's age is shown and the page is marked read only",
-              "Read only" in page.inner_text("#hosthealth-sub") and "copied" in page.inner_text("#hosthealth-sub"))
+        page.wait_for_selector("#linux:visible")
+        check(f"{name}: no Hourly checks section or jump link", page.locator("#jump-hosthealth").count() == 0
+              and page.locator("h2", has_text="Hourly checks").count() == 0)
+        check(f"{name}: the Linux section is named Physical machines, in its jump link too",
+              page.inner_text("#linux h2").strip() == "Physical machines" and page.inner_text("#jump-linux").strip() == "Physical machines")
+        check(f"{name}: the VM Hosts section keeps its name", page.text_content("#overview h2").strip() == "VM Hosts")
+        check(f"{name}: a VM's hourly reason shows, and its badge is Needs attention",
+              page.locator("#vms .card.vm:has-text('vm_example_b') .badge", has_text="Needs attention").count() == 1
+              and "disk /srv 94% full" in page.inner_text("#vms .card.vm:has-text('vm_example_b')"))
+        check(f"{name}: a Physical machine's hourly Failing badge is one badge, the worse of the two",
+              page.locator("#linux .linux-card[aria-label='pi-01'] .badge", has_text="Failing").count() == 1
+              and page.locator("#linux .linux-card[aria-label='pi-01'] .badge").count() == 1)
+        check(f"{name}: a Linux machine that is a VM is not a Physical card; its VM card carries its warning",
+              page.locator("#linux .linux-card[aria-label='vm_example_d']").count() == 0
+              and page.locator("#vms .card.vm:has-text('vm_example_d') .badge", has_text="Needs attention").count() == 1
+              and "Inside the VM: disk /srv 94% full" in page.inner_text("#vms .card.vm:has-text('vm_example_d')"))
+        check(f"{name}: a Linux machine linked to a VM by name in Settings shows inside that VM",
+              page.locator("#vms .card.vm:has-text('vm_example_c') .inside-vm").count() == 1
+              and page.locator("#linux .linux-card[aria-label='lab-vm-b']").count() == 0)
+        check(f"{name}: the Inside the VM block starts collapsed", page.evaluate("document.querySelector('#vms .inside-vm').open") is False)
+        page.click("#vms .inside-vm > summary")
+        page.wait_for_timeout(150)  # the toggle event records the open state
+        page.evaluate("renderVms(); renderLinux()")
+        check(f"{name}: the Inside the VM block stays open after a redraw", page.evaluate("document.querySelector('#vms .inside-vm').open") is True)
+        check(f"{name}: an unmatched row is listed under Other machines", "pihole2" in page.inner_text("#linux-body .other-machines"))
+        check(f"{name}: no trend lines on Physical machine cards", page.locator("#linux .svc-trend").count() == 0)
+        check(f"{name}: the badge does not wrap the machine name to two lines", page.evaluate("""() => {
+            const h = document.querySelector('#linux .linux-card h3'); return h.getBoundingClientRect().height < 26; }"""))
+        page.click("#linux .linux-card[aria-label='pi-01'] h3")
+        page.wait_for_selector("#history-modal:not([hidden])")
+        page.wait_for_selector("#history-body .hchart")
+        check(f"{name}: a Physical machine opens its 24 h history with two labelled charts",
+              page.inner_text("#history-title").strip() == "History: pi-01" and "last 24 hours" in page.inner_text("#history-sub")
+              and page.locator("#history-body .hchart").count() == 2)
+        page.click("#history-close")
+        check(f"{name}: the old-copy note is absent when the copy is fresh", page.locator("#vms-notice", has_text="Hourly copy is old").count() == 0)
         sandbox = page.get_attribute("#hosthealth-frame", "sandbox") or ""
         check(f"{name}: the full report frame is sandboxed with no scripts", "allow-scripts" not in sandbox and "allow-same-origin" in sandbox, sandbox)
         page.click("#hosthealth-full > summary")
-        frame_text = page.frame_locator("#hosthealth-frame").locator("h1")
         try:
-            frame_text.first.wait_for(timeout=8000)
+            page.frame_locator("#hosthealth-frame").locator("h1").first.wait_for(timeout=8000)
             loaded = True
         except Exception:
             loaded = False
-        check(f"{name}: the full report loads in the frame", loaded)
-        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
-        check(f"{name}: no sideways scroll", not overflow)
+        check(f"{name}: the full report loads under Physical machines", loaded and page.locator("#linux #hosthealth-full").count() == 1)
+        check(f"{name}: no sideways scroll", not page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1"))
         check(f"{name}: no page errors", not errors, "; ".join(errors)[:200])
         ctx.close()
+    stale = {**hourly, "stale": True, "age_s": 7200}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": linux, "/api/linux-history": history, "/api/host-report": stale})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    check("hourly old: VM Hosts, Virtual machines and Physical machines say the copy is old",
+          page.locator("#overview-notice", has_text="Hourly copy is old").count() == 1
+          and page.locator("#vms-notice", has_text="Hourly copy is old").count() == 1
+          and page.locator("#linux-notice", has_text="Hourly copy is old").count() == 1)
+    check("hourly old: an old verdict is not shown as current", page.locator("#vms .card.vm:has-text('vm_example_b') .badge", has_text="(old)").count() == 1)
+    check("hourly old: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
+def attention_checks(browser, url):
+    """Physical machines and VMs need attention (#217 review): a VM heading and card count an unreachable machine inside it and an
+    hourly warning or failing verdict; a Physical heading counts its own cards and the Other rows, not the machines inside a VM;
+    the Physical history pop-up has no Pause; a VM's Inside block names its OS. Sample data only (vm_example_*, pi-01, nas-01)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 0, "lists_stale": False, "os": "debian 12"}
+    linux = {"machines": [
+        {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "nas-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+    history = {"window_hours": 24, "sample_minutes": 5, "machines": {"pi-01": {
+        "cpu": [[now - 1800 * k, 10 + 3 * (6 - k)] for k in range(6, -1, -1)],
+        "mem": [[now - 1800 * k, 50 + 2 * (6 - k)] for k in range(6, -1, -1)]}}}
+    # pi-01 is failing by its hourly check, pihole2 (no card) is a warning, vm_example_b is a warning.
+    hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
+        {"name": "pi-01", "status": "bad", "reasons": ["sensor offline"]},
+        {"name": "vm_example_b", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "pihole2", "status": "warning", "reasons": ["backup late"]},
+    ]}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": linux, "/api/linux-history": history, "/api/host-report": hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    page.wait_for_selector("#vms .card.vm")
+    vms_pill = page.inner_text("#vms .fold-pill") if page.locator("#vms .fold-pill").count() else ""
+    check("attention: a VM with an unreachable linked machine is Needs attention, and says why",
+          page.locator("#vms .card.vm:has-text('vm_example_c') .badge", has_text="Needs attention").count() == 1
+          and "Inside the VM: not answering" in page.inner_text("#vms .card.vm:has-text('vm_example_c')"))
+    check("attention: the VM heading counts the VM with an unreachable machine and the hourly warning",
+          "2 need attention" in vms_pill, vms_pill)
+    check("attention: the VM heading is not All good when a VM needs attention", "All good" not in vms_pill)
+    check("attention: the Inside the VM block names the OS of the machine inside",
+          "debian 12" in (page.text_content("#vms .card.vm:has-text('vm_example_c') .inside-vm") or ""))
+    check("attention: the Physical section starts open when a card or Other row needs attention",
+          page.evaluate("document.getElementById('linux').classList.contains('collapsed')") is False)
+    pill = page.inner_text("#linux .fold-pill")
+    check("attention: the Physical heading counts its cards and the Other rows", "2 need attention" in pill, pill)
+    sub = page.inner_text("#linux-sub")
+    check("attention: the Physical summary counts only the Physical cards, not the machine inside a VM",
+          "1 up" in sub and "1 need attention" in sub, sub)
+    check("attention: the Other row is still listed", "pihole2" in page.inner_text("#linux-body .other-machines"))
+    page.click("#linux .linux-card[aria-label='pi-01'] h3")
+    page.wait_for_selector("#history-modal:not([hidden])")
+    page.wait_for_selector("#history-body .hchart")
+    check("attention: the Physical history pop-up has no Pause button", not page.is_visible("#history-pause"))
+    page.click("#history-close")
+    check("attention: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+    # Everything up, the only VM is fine: nothing needs attention, so the VM heading stays All good and Physical is folded.
+    ok_hourly = {**hourly, "hosts": [{"name": "pi-01", "status": "good", "reasons": []}]}
+    ok_linux = {**linux, "machines": [linux["machines"][0], linux["machines"][1]], "links": {}}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": ok_linux, "/api/host-report": ok_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux:visible")
+    page.wait_for_selector("#vms .card.vm")
+    check("attention quiet: with nothing to act on, the Physical section is folded and says All good",
+          page.evaluate("document.getElementById('linux').classList.contains('collapsed')") and "All good" in page.inner_text("#linux .fold-pill"))
+    check("attention quiet: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
 
 
 def linux_checks(browser, url):
@@ -2700,7 +2804,8 @@ def home_layout_checks(browser, url):
 
 
 def linux_trend_checks(browser, url):
-    """#161: CPU and memory trend lines on each Linux machine card, the switch, a short history, desktop and phone."""
+    """#161, moved by #217: Physical machine cards have no trend lines; a click opens the 24 h pop-up with CPU and memory charts.
+    With no kept readings the pop-up says so. Desktop and phone. Sample data only."""
     now = int(time.time())
     figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
             "security": 0, "lists_stale": False, "os": "debian 12"}
@@ -2713,48 +2818,37 @@ def linux_trend_checks(browser, url):
         "nas-01": {"cpu": [[now - 300, 30]], "mem": []},
     }}
     payload = {"machines": machines, "problems": []}
-
-    def trend_lines(page):
-        return page.evaluate("""() => [...document.querySelectorAll('#linux .linux-card')].map(c => ({
-          name: c.getAttribute('aria-label'), lines: c.querySelectorAll('polyline.svc-trend-line').length,
-          none: c.textContent.includes('Needs stored history: CPU and memory')}))""")
-
     for name, width, height, theme in (("linux-trends", 1280, 900, "dark"), ("linux-trends-phone", 390, 844, "dark")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": history})
         page.goto(url + "#infrastructure")
         page.wait_for_selector("#linux .linux-card")
-        page.wait_for_selector("#linux .svc-trend-line")
-        lines = {x["name"]: x for x in trend_lines(page)}
-        check(f"{name}: pi-01 has a CPU and a memory trend line", lines["pi-01"]["lines"] == 2, str(lines))
-        check(f"{name}: nas-01 with one reading says it needs stored history, no line", lines["nas-01"]["lines"] == 0 and lines["nas-01"]["none"], str(lines))
-        check(f"{name}: the trend lines name the window", "CPU, last 24 h" in page.inner_text("#linux-body"))
+        check(f"{name}: no inline trend lines on the cards", page.locator("#linux .svc-trend").count() == 0)
+        page.click("#linux .linux-card[aria-label='pi-01'] h3")
+        page.wait_for_selector("#history-modal:not([hidden])")
+        page.wait_for_selector("#history-body .hchart")
+        check(f"{name}: a click opens CPU and Memory charts for the last 24 hours",
+              page.locator("#history-body .hchart").count() == 2 and "last 24 hours" in page.inner_text("#history-sub")
+              and "CPU" in page.inner_text("#history-body") and "Memory" in page.inner_text("#history-body"))
+        check(f"{name}: the charts have value and time labels", page.locator("#history-body svg .htick").count() >= 4)
         check(f"{name}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        check(f"{name}: the trend lines stay inside the card", page.evaluate("""() => {
-          const c = document.querySelector('#linux .linux-card').getBoundingClientRect();
-          return [...document.querySelectorAll('#linux .svc-trend svg')].every(s => { const r = s.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1; });
+        check(f"{name}: the chart stays inside the pop-up", page.evaluate("""() => {
+          const m = document.querySelector('#history-modal .modal').getBoundingClientRect();
+          return [...document.querySelectorAll('#history-body svg')].every(s => { const r = s.getBoundingClientRect(); return r.left >= m.left - 1 && r.right <= m.right + 1; });
         }"""))
+        page.click("#history-close")
         if name == "linux-trends-phone":
             check(f"{name}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
-    ctx.add_init_script("localStorage.setItem('homelab_trend_lines', '0')")
-    install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": history})
-    page.goto(url + "#infrastructure")
-    page.wait_for_selector("#linux .linux-card")
-    page.wait_for_timeout(300)
-    lines = trend_lines(page)
-    check("linux-trends off: the switch hides the Linux trend lines", all(x["lines"] == 0 and not x["none"] for x in lines), str(lines))
-    ctx.close()
-
-    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/linux-machines": payload, "/api/linux-history": {"window_hours": 24, "sample_minutes": 5, "machines": {}}})
     page.goto(url + "#infrastructure")
     page.wait_for_selector("#linux .linux-card")
-    page.wait_for_timeout(300)
-    check("linux-trends no history: cards still show, no trend lines", page.locator("#linux .linux-card").count() == 2
-          and page.locator("#linux polyline.svc-trend-line").count() == 0)
+    page.click("#linux .linux-card[aria-label='nas-01'] h3")
+    page.wait_for_selector("#history-modal:not([hidden])")
+    check("linux-trends no history: the pop-up says no data, and draws no line", page.locator("#history-body .hgap").count() == 2
+          and page.locator("#history-body polyline").count() == 0)
     check("linux-trends no history: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
@@ -4115,9 +4209,9 @@ def review_fault_checks(browser, url):
         tops = down_cell.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map(x => Math.round(x.top)))]; }")
         check(f"review {width}px: the outage duration stays on one line", len(tops) == 1, f"{len(tops)} lines")
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#hosthealth:not([hidden])")
-        gap = page.evaluate("""() => { const c = [...document.querySelectorAll('#hosthealth-body .host-card')][0];
-            const name = c.querySelector('.card-top b').getBoundingClientRect(), pill = c.querySelector('.card-top .badge').getBoundingClientRect();
+        page.wait_for_selector("#vms .card.vm:visible")
+        gap = page.evaluate("""() => { const c = document.querySelector('#vms .card.vm');
+            const name = c.querySelector('h3').getBoundingClientRect(), pill = c.querySelector('.row .badge').getBoundingClientRect();
             return {across: Math.round(pill.left - name.right), below: Math.round(pill.top - name.bottom)}; }""")
         check(f"review {width}px: host name and status pill do not touch", gap["across"] >= 6 or gap["below"] >= 4, f"gap {gap}")
         ctx.close()
@@ -4273,6 +4367,7 @@ def main():
             "linux": lambda: linux_checks(browser, url),
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
+            "attention": lambda: attention_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),

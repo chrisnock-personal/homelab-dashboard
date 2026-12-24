@@ -1906,9 +1906,10 @@ def create_app(
         """Read-only. Standalone Linux machines over SSH (forced lab-report command): status, figures, age. Not available is null."""
         reader, problems = linux_now()
         wakeable = sorted(wake_macs_now(reader)[0])
+        links = linux_machines.parse_links(card_env().get("LINUX_VM_LINKS", ""))  # machine name to VM name (#217)
         if not reader.machines:
-            return {"machines": [], "problems": problems, "wakeable": wakeable}
-        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems, "wakeable": wakeable}
+            return {"machines": [], "problems": problems, "wakeable": wakeable, "links": links}
+        return {"machines": await run_in_threadpool(reader.read_all), "problems": problems, "wakeable": wakeable, "links": links}
 
     def wake_macs_now(reader: linux_machines.LinuxMachineReader) -> tuple[dict[str, bytes], list[str]]:
         names = {name for name, _ in reader.machines}

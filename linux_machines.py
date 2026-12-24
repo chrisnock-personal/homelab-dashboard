@@ -32,6 +32,17 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}@[A-Za-z0-9._:-]{1,253}$")
 
 
+def parse_links(text: str) -> dict[str, str]:
+    """LINUX_VM_LINKS: machine=VM name, comma separated. Bad entries are left out here; the Settings check refuses them."""
+    links = {}
+    for part in (text or "").split(","):
+        machine, sep, vm = part.strip().partition("=")
+        machine, vm = machine.strip(), vm.strip()
+        if sep and NAME_RE.match(machine) and NAME_RE.match(vm) and machine not in links:
+            links[machine] = vm
+    return links
+
+
 def parse_machines(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     """LINUX_MACHINES: name|user@address, comma separated. Returns the valid machines and a plain message per bad entry."""
     machines, problems, names = [], [], set()
