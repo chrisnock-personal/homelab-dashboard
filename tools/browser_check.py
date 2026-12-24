@@ -3173,8 +3173,8 @@ def signin_checks(browser, url):
         "/api/bookmarks/settings": (403, "Only admins can change settings and people."),
     })
     page.goto(url)
-    page.wait_for_selector("#person-button")
-    check("sign-in: header offers Sign in", page.inner_text("#person-button") == "Sign in")
+    page.wait_for_selector("#person-button", state="attached")
+    check("sign-in: the header does not repeat Sign in while signed out (the gate has it)", page.locator("#person-button").is_hidden())
     dialog = page.locator("#signin-dialog")
     dialog.wait_for()
     check("sign-in: the keypad opens on load while signed out", dialog.get_attribute("open") is not None)
@@ -3198,6 +3198,48 @@ def signin_checks(browser, url):
 
 
 PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/containers", "/api/certificates", "/api/backups", "/api/jobs", "/api/thresholds", "/api/linux-machines")
+
+
+def signin_fixes_checks(browser, url):
+    """Issue #227, signed out, desktop and phone: a Cancel on the person step that leaves the gate, empty PIN dots that
+    do not look filled, one Sign in button (the gate's), Theme on the logo row on a phone, gate text that reads behind
+    the keypad, and no sideways scroll. Sample data only (Sam and Mia)."""
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 844 if width < 800 else 900, theme="dark")
+        asked = []
+        page.on("request", lambda req: asked.append(req.url) if any(part in req.url for part in PROTECTED_CALLS) else None)
+        install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": None}})
+        page.goto(url + "#home")
+        page.wait_for_selector("#signin-dialog[open] .person-tile")
+        check(f"sign-in fixes {label}: the person step has a Cancel button", page.locator("#signin-dialog").get_by_role("button", name="Cancel").count() == 1)
+        page.locator("#signin-dialog").get_by_role("button", name="Cancel").click()
+        page.wait_for_selector("#signin-gate:not([hidden])")
+        check(f"sign-in fixes {label}: Cancel closes the keypad and leaves the gate", page.locator("#signin-dialog[open]").count() == 0 and page.locator("#gate-sign-in").is_visible())
+        check(f"sign-in fixes {label}: one Sign in button is shown while signed out", page.locator("#person-button").is_hidden())
+        page.locator("#gate-sign-in").click()
+        page.wait_for_selector("#signin-dialog[open] .person-tile", timeout=5000)
+        check(f"sign-in fixes {label}: the gate's Sign in reopens the keypad", page.locator("#signin-dialog[open]").count() == 1)
+        page.locator("#signin-dialog .person-tile").first.click()
+        page.wait_for_selector("#signin-dialog .pin-dots")
+        dots = page.evaluate("[...document.querySelectorAll('#signin-dialog .pin-dots .dot')].map(d => getComputedStyle(d).backgroundColor)")
+        check(f"sign-in fixes {label}: empty PIN dots are not filled", all(c in ("rgba(0, 0, 0, 0)", "transparent") for c in dots), str(dots))
+        page.keyboard.press("1")
+        dots = page.evaluate("[...document.querySelectorAll('#signin-dialog .pin-dots .dot')].map(d => getComputedStyle(d).backgroundColor)")
+        check(f"sign-in fixes {label}: one digit fills exactly one dot", sum(1 for c in dots if c not in ("rgba(0, 0, 0, 0)", "transparent")) == 1, str(dots))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#signin-gate:not([hidden])")
+        page.wait_for_timeout(200)
+        gate_color = page.evaluate("getComputedStyle(document.querySelector('#signin-gate p')).color")
+        text_color = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--text').trim()")
+        check(f"sign-in fixes {label}: gate text uses the main text colour", gate_color == "rgb(234, 241, 251)" and text_color.upper() == "#EAF1FB", f"{gate_color} / {text_color}")
+        check(f"sign-in fixes {label}: gate fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        if width < 800:
+            logo = page.evaluate("Math.round(document.querySelector('header.top .brand, header.top h1, header.top img, header.top a').getBoundingClientRect().top)")
+            theme_top = page.evaluate("Math.round(document.getElementById('theme-btn').getBoundingClientRect().top)")
+            check("sign-in fixes phone: Theme sits on the logo row, not a second row", abs(theme_top - logo) <= 6, f"logo {logo}, theme {theme_top}")
+        check("sign-in fixes " + label + ": no protected source is read while signed out", not asked, ", ".join(asked[:3]))
+        check("sign-in fixes " + label + ": no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
 
 
 def gate_checks(browser, url):
@@ -3235,7 +3277,7 @@ def gate_checks(browser, url):
                 page.keyboard.press("Escape")
                 page.wait_for_selector("#signin-gate:not([hidden])")
         check(f"gate {label}: no protected source is read on any view while signed out", not asked, ", ".join(asked[:3]))
-        check(f"gate {label}: the header Sign in button is visible", page.locator("#person-button").is_visible())
+        check(f"gate {label}: one Sign in button, in the gate", page.locator("#person-button").is_hidden() and page.locator("#gate-sign-in").is_visible())
         # The mock has no route for Calendar or the Settings reads made after sign-in, so their 404s are expected here.
         unexpected = [e for e in errors if "status of 401" not in e and "status of 404" not in e]
         check(f"gate {label}: no console errors", not unexpected, "; ".join(unexpected[:3]))
@@ -4366,6 +4408,7 @@ def main():
             "service-trends": lambda: service_trend_checks(browser, url),
             "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
+            "signin-fixes": lambda: signin_fixes_checks(browser, url),
             "linux": lambda: linux_checks(browser, url),
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),

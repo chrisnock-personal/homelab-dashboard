@@ -69,12 +69,14 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .bar i{display:block;height:100%;background:var(--accent);border-radius:9px;transition:width .3s ease}
 .bar i.w{background:var(--warn)}.bar i.g{background:var(--good)}
 
+/* Signed out, only Theme is left in the tools row: it sits on the logo row, not a row of its own on a phone (#227). */
+body.signed-out .tools{width:auto;order:0;margin-left:auto}
 .signin-gate{max-width:26rem;margin:3rem auto;padding:0 1rem;text-align:center}
 body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tabs,body.signed-out .sections,body.signed-out #alert-strip,body.signed-out #changes,body.signed-out #config-warning,body.signed-out #search-dialog{display:none !important}
 .signin .note{font-size:12.5px;text-align:left;background:var(--surface2);border-radius:8px;padding:8px 10px;margin:0 0 .8rem}
 .signin-gate[hidden]{display:none}
 .signin-gate h2{font-size:1.25rem;margin:0 0 .5rem}
-.signin-gate p{color:var(--text2);margin:0 0 1rem}
+.signin-gate p{color:var(--text);margin:0 0 1rem}
 .notice{padding:9px 13px;border-radius:10px;font-size:13px;background:var(--surface2);color:var(--text2);border:1px solid var(--border)}
 .notice.err{background:var(--badbg);color:var(--text);border-color:transparent}
 .notice.warn{background:var(--warnbg);color:var(--text);border-color:transparent}
@@ -587,11 +589,13 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .found{outline:3px solid var(--accent);outline-offset:2px}
 @media (max-width:720px){.search-btn kbd{display:none}}
 #signin-dialog { max-width: 22rem; width: calc(100% - 2rem); text-align: center; }
+#signin-dialog::backdrop { background: rgba(4,8,14,.5); } /* lighter, so the gate behind stays readable (#227) */
 .person-tiles { display: grid; gap: .6rem; margin: 1rem 0; }
 .person-tile { display: flex; align-items: center; gap: .7rem; text-align: left; font-size: 1rem; padding: .6rem .8rem; }
 .avatar { display: inline-grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 50%; color: #fff; font-weight: 700; flex: none; }
 .pin-dots { display: flex; justify-content: center; gap: .9rem; margin: 1rem 0; }
 .pin-dots .dot { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid currentColor; }
+.pin-dots .dot { background: transparent; } /* the global .dot is green: an empty PIN dot must not look filled (#227) */
 .pin-dots .dot.on { background: currentColor; }
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .keypad button { font-size: 1.25rem; padding: .7rem 0; }
@@ -3498,6 +3502,8 @@ const sendJson = (method, body) => ({ method, headers: { "Content-Type": "applic
 function paintPerson() {
   const button = $("person-button");
   button.textContent = session.person ? `${session.person.name} · Switch person` : "Sign in";
+  // Signed out, the sign-in gate has the one Sign in button, so the header does not repeat it (#227).
+  button.hidden = sessionKnown && !session.person && !session.setup_needed;
 }
 async function loadSession() {
   try { session = await getJson("/api/session"); }
@@ -3599,7 +3605,8 @@ function openSignIn() {
         h("h2", { id: "signin-title" }, "Who is using this device?"),
         h("div", { class: "person-tiles" }, people_cache.length ? people_cache.map(p => h("button", { type: "button", class: "person-tile", "aria-label": `Sign in as ${p.name}`,
           onclick: () => { who = p; pin = ""; render(); dialog.querySelector(".keypad button")?.focus(); } },
-          h("span", { class: "avatar", style: `background:${p.colour}`, "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()), p.name)) : h("div", { class: "empty" }, "Nobody is set up yet. An admin adds people in Settings."))));
+          h("span", { class: "avatar", style: `background:${p.colour}`, "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()), p.name)) : h("div", { class: "empty" }, "Nobody is set up yet. An admin adds people in Settings.")),
+        h("p", {}, h("button", { type: "button", onclick: close }, "Cancel"))));
       return;
     }
     const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "blank", "0", "back"];
