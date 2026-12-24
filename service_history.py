@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import history_cap
+
 SAMPLE_SECONDS = 300
 KEEP_DAYS = 30
 DAY = 86400
@@ -76,10 +78,15 @@ class ServiceHistory:
             self._db.commit()
             return cursor.rowcount == 1
 
-    def prune(self, now: float) -> None:
+    def prune(self, now: float, max_bytes: int = 0) -> int:
+        """Drop points older than KEEP_DAYS, then the oldest points over the size cap (never the newest point of a
+        series). Returns how many points the size cap removed."""
         with self._lock:
             self._db.execute("DELETE FROM samples WHERE at < ?", (int(now - KEEP_DAYS * DAY),))
             self._db.commit()
+        return history_cap.enforce(self._db, self._lock, "samples", "at", "length(series) + 16",
+                                   "at = (SELECT MAX(at) FROM samples s2 WHERE s2.series = samples.series)",
+                                   max_bytes)
 
     def points(self, series: str, now: float) -> list[list[float]]:
         """The points of one series inside its window, oldest first: [[unix time, value], ...]."""

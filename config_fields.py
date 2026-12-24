@@ -104,6 +104,11 @@ def check_cap_mb(text: str) -> str:
     return str(value)
 
 
+def check_history_cap(text: str) -> str:
+    """Size cap for the trend and outage history: 0 is no limit. The default is 200 MB (history_cap.DEFAULT_MB)."""
+    return check_activity_cap(text)
+
+
 def check_activity_cap(text: str) -> str:
     """0 switches the size cap off (the default). Otherwise 1 to 10240 MB."""
     try:
@@ -380,6 +385,8 @@ FIELDS: tuple[Field, ...] = (
           "Default 200. When the history is over this size, the oldest points go first."),
     Field("ACTIVITY_LOG_CAP_MB", "Activity log size cap (MB)", "Logs", "number", check_activity_cap,
           "Default 0 (no size limit). The 90-day age limit always applies. The oldest finished actions go first."),
+    Field("HISTORY_CAP_MB", "History size cap (MB)", "Logs", "number", check_history_cap,
+          "Default 200 MB for the trend and outage history (its 30-day age limit always applies). 0 = no size limit. The oldest go first; the newest point and any running outage stay."),
     Field("PVE_EXTRA_HOSTS", "More Proxmox hosts", "Proxmox", "text", check_pve_hosts, "name|https://address:8006|node|tokenid, comma separated. Token secret: PVE_TOKEN_SECRET_<NAME> in .env"),
     Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
     Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
