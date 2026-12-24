@@ -2433,6 +2433,61 @@ def settings_day_checks(browser, url):
     site.stop()
 
 
+def vm_memory_host_checks(browser, url):
+    """#208: Settings, Proxmox hosts: VM memory from hosts with a name that is not a Container host is refused in the field;
+    a name from Container hosts is saved. Sample addresses only (192.0.2.11); a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+    page.goto(site.url + "#settings")
+    settings_page(page, "proxmox")
+    row = page.locator(".cfg-row", has=page.get_by_label("VM memory from hosts", exact=True))
+    row.wait_for()
+    card = page.locator("section.block", has=row)
+    field = row.get_by_label("VM memory from hosts", exact=True)
+
+    def stored_value():
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        return next(i["value"] for i in stored["items"] if i["key"] == "VM_MEMORY_HOSTS")
+
+    hosts_row = page.locator(".cfg-row", has=page.get_by_label("Container hosts", exact=True))
+    hosts_row.wait_for()
+    hosts_row.get_by_label("Container hosts", exact=True).fill("box1:deploy@192.0.2.11")
+    page.locator("section.block", has=hosts_row).get_by_role("button", name=re.compile(r"^Save")).click()
+    for _ in range(50):
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        if any(i["key"] == "PODMAN_HOSTS" and i["value"] == "box1:deploy@192.0.2.11" for i in stored["items"]):
+            break
+        time.sleep(0.1)
+    before = stored_value()
+    field.fill("101:boxx")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    row.locator("[role=alert]").wait_for()
+    alert = row.locator("[role=alert]").inner_text()
+    check("vm memory host: a name that is not a container host is refused in the field, and nothing is saved",
+          "not in Container hosts" in alert and stored_value() == before, alert[:200])
+    field.fill("101:box1")
+    card.get_by_role("button", name=re.compile(r"^Save")).click()
+    for _ in range(50):
+        if stored_value() == "101:box1":
+            break
+        time.sleep(0.1)
+    check("vm memory host: a container host name is saved", stored_value() == "101:box1", f"stored {stored_value()!r}")
+    # A VM link still uses box1: renaming that Container host is refused beside its field, and nothing is saved.
+    hosts_card = page.locator("section.block", has=hosts_row)
+    hosts_row.get_by_label("Container hosts", exact=True).fill("box2:deploy@192.0.2.11")
+    hosts_card.get_by_role("button", name=re.compile(r"^Save")).click()
+    hosts_row.locator("[role=alert]").wait_for()
+    host_alert = hosts_row.locator("[role=alert]").inner_text()
+    check("vm memory host: renaming a Container host that a VM uses is refused, and nothing is saved",
+          "VM 101 still uses box1" in host_alert and stored_value() == "101:box1"
+          and any(i["key"] == "PODMAN_HOSTS" and i["value"] == "box1:deploy@192.0.2.11" for i in httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()["items"]),
+          host_alert[:200])
+    # Expected: the refused save (400) and the sample site having no Proxmox (503). Anything else is an error.
+    real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+    check("vm memory host: no console errors", not real, "; ".join(real[:2]))
+    ctx.close()
+
+
 def internet_settings_checks(browser, url):
     """#167 review: Settings, Services, Internet check addresses: enter, save, shown back after a reload, invalid refused.
     Real server with its settings in a temp folder. Sample addresses only (example.net, 192.0.2.53)."""
@@ -4101,6 +4156,7 @@ def main():
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "ntfy-topic": lambda: ntfy_topic_checks(browser, url),
             "settings-days": lambda: settings_day_checks(browser, url),
+            "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),

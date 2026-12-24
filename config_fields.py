@@ -213,6 +213,16 @@ def check_vm_memory(text: str) -> str:
     return ",".join(items)
 
 
+def vm_memory_unknown_hosts(text: str, known_names: set[str]) -> list[tuple[str, str]]:
+    """The (vmid, host name) pairs whose host name is not one of the container hosts, so they would be skipped."""
+    unknown = []
+    for item in _split(text):
+        vmid, host = (part.strip() for part in item.split(":", 1))
+        if host not in known_names:
+            unknown.append((vmid, host))
+    return unknown
+
+
 def check_vm_ids(text: str) -> str:
     items = _split(text)
     for item in items:
