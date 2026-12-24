@@ -52,10 +52,11 @@ def test_plan_from_proxmox():
     assert jobs.proxmox_plan([])["next_run"] is None
 
 
-def client_for(tmp_path, routes, path, **kwargs):
+def client_for(tmp_path, routes, path, logs_dir=None, **kwargs):
     app = create_app(pve_settings(), pve_transport=make_pve_transport(routes, **kwargs),
                      people_file=tmp_path / "people.json", jobs_file=path,
-                     job_status_file=tmp_path / "job-status.json")
+                     job_status_file=tmp_path / "job-status.json",
+                     job_logs_dir=logs_dir or tmp_path / "job-logs")
     return sign_in_admin(TestClient(app, base_url=SITE))
 
 
@@ -86,6 +87,53 @@ def test_api_returns_the_log_of_the_newest_backup_run(tmp_path):
     assert reply.json()["task"]["running"] is False and reply.json()["task"]["status"] == "OK"
     other = client.get("/api/jobs/1/log").json()
     assert other["log"] is None and "does not keep a log" in other["message"]
+
+
+PROXY = {"name": "Proxy config backup", "kind": "backup"}
+
+
+def saved(tmp_path, entry, generated=None, files=None):
+    """A job-status.json with one entry for the proxy job, and any log files the test writes."""
+    status = {"generated": generated or time.time(), "jobs": {"Proxy config backup": entry}}
+    (tmp_path / "job-status.json").write_text(json.dumps(status))
+    logs = tmp_path / "job-logs"
+    logs.mkdir(exist_ok=True)
+    for name, text in (files or {}).items():
+        (logs / name).write_text(text)
+    return logs
+
+
+def test_api_shows_the_log_a_script_saved_for_a_job(tmp_path):
+    logs = saved(tmp_path, {"last_run": time.time() - 100, "ok": True, "words": "done", "max_age_hours": 26, "log_file": "proxy.log"},
+                 files={"proxy.log": "INFO: copied\npass=VALUE\nINFO: done\n"})
+    client = client_for(tmp_path, healthy_routes(), write(tmp_path, VM_JOB, PROXY), logs_dir=logs)
+    reply = client.get("/api/jobs/1/log").json()
+    assert reply["log"] == ["INFO: copied", "[line removed: it may hold a secret]", "INFO: done"]
+    assert reply["task"]["status"] == "OK" and reply["task"]["started"] and reply["task"]["ended"] is None
+
+
+@pytest.mark.parametrize("entry,files,detail", [
+    ({"ok": True, "log_file": "missing.log"}, {}, "No log has been saved"),
+    ({"ok": True, "log_file": "../secret.log"}, {}, "No log has been saved"),
+    ({"ok": True}, {}, "does not keep a log"),
+    ({"ok": True, "log_file": "link.log"}, {"target.txt": "INFO: linked"}, "could not be read"),
+])
+def test_saved_log_refusals_are_said_plainly(tmp_path, entry, files, detail):
+    logs = saved(tmp_path, entry, files=files)
+    if entry.get("log_file") == "link.log":
+        (logs / "link.log").symlink_to(logs / "target.txt")
+    client = client_for(tmp_path, healthy_routes(), write(tmp_path, VM_JOB, PROXY), logs_dir=logs)
+    reply = client.get("/api/jobs/1/log")
+    if "could not be read" in detail:
+        assert reply.status_code == 503
+    else:
+        assert reply.status_code == 200 and detail in reply.json()["message"]
+
+
+def test_saved_log_with_an_old_status_file_is_not_shown(tmp_path):
+    logs = saved(tmp_path, {"ok": True, "log_file": "proxy.log"}, generated=time.time() - 5 * 3600, files={"proxy.log": "INFO: x"})
+    client = client_for(tmp_path, healthy_routes(), write(tmp_path, VM_JOB, PROXY), logs_dir=logs)
+    assert client.get("/api/jobs/1/log").status_code == 503
 
 
 def test_api_says_not_read_when_refused(tmp_path):

@@ -8,7 +8,9 @@ Only the newest lines are kept, and each line is cut to a fixed length, so a lon
 from __future__ import annotations
 
 import re
-from typing import Callable, Iterable
+import stat
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
 
 MAX_LINES = 500  # newest lines kept
 MAX_CHARS = 500  # longest line shown, the rest is cut
@@ -20,6 +22,8 @@ SECRET = re.compile(
 KEY_BEGIN = "-----BEGIN"
 KEY_END = "-----END"
 REMOVED = "[line removed: it may hold a secret]"
+LOG_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,94}\.log")  # the only file names read from job-logs/
+MAX_FILE_BYTES = 2_000_000  # a saved log: only its last part is read
 
 
 class TooLong(Exception):
@@ -57,3 +61,28 @@ def clean(lines: Iterable[object]) -> tuple[list[str], bool]:
     cut = len(texts) > MAX_LINES
     shown = [REMOVED if removed[i] else texts[i][:MAX_CHARS] for i in range(len(texts))][-MAX_LINES:]
     return shown, cut
+
+
+def read_job_log(folder: Path, name: Any) -> tuple[Optional[list[str]], Optional[str]]:
+    """The lines of one saved log in ``folder``, or why there are none: ``missing`` or ``unreadable``.
+
+    The file is written by a lab script. A name that is not a plain file name, a symlink, or anything other
+    than a regular file is refused, so only files the script wrote in that folder are read.
+    """
+    if not isinstance(name, str) or not LOG_NAME.fullmatch(name):
+        return None, "missing"
+    path = folder / name
+    try:
+        if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
+            return None, "unreadable"
+        size = path.stat().st_size
+        with open(path, "rb") as handle:
+            if size > MAX_FILE_BYTES:
+                handle.seek(size - MAX_FILE_BYTES)
+                handle.readline()  # the cut can fall inside a line; drop that partial line
+            raw = handle.read(MAX_FILE_BYTES)
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "unreadable"
+    return raw.decode("utf-8", "replace").splitlines(), None

@@ -132,6 +132,7 @@ API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi
 SMARTHOME_FILE = DATA_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = DATA_DIR / "backup_jobs.json"
 JOB_STATUS_FILE = DATA_DIR / "job-status.json"
+JOB_LOGS_DIR = DATA_DIR / "job-logs"  # logs the lab scripts save for jobs without a source (#219)
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 HOST_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -797,6 +798,7 @@ def create_app(
     host_report_dir: Path | None = None,
     jobs_file: Path = BACKUP_JOBS_FILE,
     job_status_file: Path = JOB_STATUS_FILE,
+    job_logs_dir: Path = JOB_LOGS_DIR,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -2219,6 +2221,28 @@ def create_app(
         return {"configured": True, "error": None, "jobs": out,
                 "status_read": entries is not None, "status_problem": status_problem}
 
+    def saved_job_log(job: dict[str, Any]) -> dict[str, Any]:
+        """The log a lab script saved for the job's last run (job-status.json names the file; see README)."""
+        no_log = {"name": job["name"], "log": None, "truncated": False, "task": None,
+                  "message": "This job does not keep a log yet. Only its status is read."}
+        entries, problem = jobs.load_status(job_status_file, time.time())
+        if problem:
+            raise HTTPException(status_code=503, detail=problem)
+        entry = (entries or {}).get(job["name"]) if not job["items"] else None
+        if not isinstance(entry, dict) or entry.get("log_file") is None:
+            return no_log
+        lines, reason = job_logs.read_job_log(job_logs_dir, entry.get("log_file"))
+        if reason == "missing":
+            return {**no_log, "message": "No log has been saved for the last run yet."}
+        if reason:
+            raise HTTPException(status_code=503, detail="The saved log could not be read")
+        shown, cut = job_logs.clean(lines)
+        last, ok = entry.get("last_run"), entry.get("ok")
+        started = last if type(last) in (int, float) and 0 < last < 1e11 else None
+        return {"name": job["name"], "log": shown, "truncated": cut, "message": None,
+                "task": {"started": started, "ended": None,
+                         "status": "OK" if ok is True else "Failed" if ok is False else "", "running": False}}
+
     @app.get("/api/jobs/{index}/log")
     def job_log(index: int) -> dict[str, Any]:
         """Read-only. The log of the newest backup run of a Proxmox job (#219). Secret-looking lines are
@@ -2231,8 +2255,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Unknown job")
         job = listed[index]
         if job["source"] != jobs.PROXMOX:
-            return {"name": job["name"], "log": None, "truncated": False, "task": None,
-                    "message": "This job does not keep a log yet. Only its status is read."}
+            return saved_job_log(job)
         try:
             tasks = backups.valid_tasks(pve_call("GET", "/nodes/{node}/tasks?typefilter=vzdump&source=all&limit=20", HINT_SYS_AUDIT))
         except (HTTPException, ValueError):
