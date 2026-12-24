@@ -1088,10 +1088,10 @@ def folded_card_checks(browser, url):
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/storage": {"items": [dict(i, used_pct=92) if n == 0 else i for n, i in enumerate(S.STORAGE["items"])]}})
     page.goto(url + "#infrastructure")
-    page.wait_for_function("document.querySelector('#storage .fold-pill') && document.querySelector('#storage .fold-pill').textContent.includes('nearly full')")
+    page.wait_for_function("document.querySelector('#storage .fold-pill') && document.querySelector('#storage .fold-pill').textContent.includes('Nearly full')")
     folded = lambda sid: "collapsed" in (page.locator(f"#{sid}").get_attribute("class") or "")
     pill = page.locator("#storage .fold-pill").inner_text()
-    check("problem state: an open card shows a warning pill and a Hide control", not folded("storage") and re.fullmatch(r"\d+ nearly full", pill) is not None and page.locator("#storage .collapse-btn").inner_text() == "Hide", pill)
+    check("problem state: an open card shows a warning pill and a Hide control", not folded("storage") and pill == "Nearly full" and page.locator("#storage .collapse-btn").inner_text() == "Hide", pill)
     check("problem state: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
@@ -1420,10 +1420,10 @@ def services_chart_checks(browser, url):
     page.wait_for_selector("#nzbget:visible")
     page.wait_for_selector("#calibre:visible")
     for area in ("#nzbget", "#arr", "#calibre"):
-        check(f"stale {area}: the card says Not answering in a warning word, not a fine one", page.locator(f"{area} .svc-pill.warn", has_text="Not answering").count() >= 1
+        check(f"stale {area}: the card says Not answering in a red word, not a fine one", page.locator(f"{area} .svc-pill.bad", has_text="Not answering").count() >= 1
               and page.locator(f"{area} .svc-pill.good").count() == 0)
     check("stale: NZBGet keeps its old figures and says when they were taken", "12.5 MB/s" in page.inner_text("#nzbget") and "Figures at" in page.inner_text("#nzbget"))
-    check("stale: Sonarr and Radarr keep their old counts under warning words", page.locator("#arr .svc-pill.warn", has_text="Not answering").count() == 2
+    check("stale: Sonarr and Radarr keep their old counts under red words", page.locator("#arr .svc-pill.bad", has_text="Not answering").count() == 2
           and "10 stuck" in page.inner_text("#arr"))
     check("stale: Calibre keeps its count with a warning word, and does not say Library read", "515 books" in page.inner_text("#calibre")
           and page.locator("#calibre .svc-pill", has_text="Library read").count() == 0)
@@ -1520,8 +1520,8 @@ def host_report_checks(browser, url):
         check(f"{name}: the section and its jump link show on Infrastructure", page.is_visible("#jump-hosthealth"))
         check(f"{name}: one card per host", page.locator("#hosthealth-body .host-card").count() == 5)
         check(f"{name}: states read Good, Warn and Bad, with the reasons",
-              page.locator("#hosthealth .badge", has_text="Bad").count() == 1
-              and page.locator("#hosthealth .badge", has_text="Warn").count() == 1
+              page.locator("#hosthealth .badge", has_text="Failing").count() == 1
+              and page.locator("#hosthealth .badge", has_text="Needs attention").count() == 1
               and "disk /srv 94% full" in page.inner_text("#hosthealth-body")
               and "pihole2 unreachable" in page.inner_text("#hosthealth-body"))
         check(f"{name}: the copy's age is shown and the page is marked read only",
@@ -2240,7 +2240,7 @@ def smarthome_dial_checks(browser, url):
 
 
 def internet_outage_checks(browser, url):
-    """#167 and #184: the Internet outages card on Services. One status block per state (Online, Checking, Outage now,
+    """#167 and #184: the Internet outages card on Services. One status block per state (Online, Checking, Down now,
     Status unknown, Waiting, Off), the key figures, the 30-day strip with no-data days, hover and keyboard focus,
     light and dark themes, and the phone width. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
@@ -2257,7 +2257,7 @@ def internet_outage_checks(browser, url):
         ("internet", 1280, up, "dark", "good", "Online"),
         ("internet-light", 1280, up, "light", "good", "Online"),
         ("internet-checking", 1280, checking, "dark", "warn", "Checking"),
-        ("internet-down", 1280, down, "dark", "bad", "Outage now"),
+        ("internet-down", 1280, down, "dark", "bad", "Down now"),
         ("internet-stale", 1280, stale, "dark", "off", "Status unknown"),
         ("internet-waiting", 1280, waiting, "dark", "off", "Waiting for the first check"),
         ("internet-off", 1280, off, "dark", None, None),
@@ -2289,7 +2289,7 @@ def internet_outage_checks(browser, url):
                       and page.locator("#internet .net-day.outage").count() == 2)
                 check(f"{name}: the explanation is footer text", "One address failing is not an outage" in body)
             if level == "bad":
-                check(f"{name}: an open outage says Outage now and counts the running time",
+                check(f"{name}: an open outage says Down now and counts the running time",
                       "Down for" in body and "Still down" in body and page.locator("#internet .net-fig").nth(0).inner_text().strip().endswith("Now"))
             if level == "warn":
                 check(f"{name}: the amber state names the failing address count",
@@ -2549,10 +2549,10 @@ def backup_checks(browser, url):
         page.goto(url)
         page.wait_for_selector(".backup.ok", state="attached")
         looks = {n: colour(page, f"vm_example_{n}") for n in "abcd"}
-        check(f"backups {theme}: age in words", [looks[n][0] for n in "abcd"] == ["Backed up 9 days ago", "Backed up 14 h ago", "Backed up 3 days ago", "No backup found"], str(looks))
+        check(f"backups {theme}: age in words", [looks[n][0] for n in "abcd"] == ["Backup 9 days old", "Backup 14 h old", "Backup 3 days old", "No backup found"], str(looks))
         check(f"backups {theme}: green, amber and red differ, no backup is red", len({looks[n][1] for n in "abc"}) == 3 and looks["d"][1] == looks["a"][1], str(looks))
         card = page.locator("#vms-body .card", has_text="vm_example_c").inner_text()
-        check(f"backups {theme}: failed try and running backup are said", "Last try failed, 14 h ago" in card and "A backup is running now" in card, card)
+        check(f"backups {theme}: failed try and running backup are said", "Last try failed" in card and "A backup is running now" in card, card)
         attention = page.inner_text("#attention-block")
         check(f"backups {theme}: summary lists old, missing and failed", all(x in attention for x in (
             "vm_example_a last backed up 9 days ago", "vm_example_c last backed up 3 days ago", "vm_example_c last backup try failed", "vm_example_d has no backup")) and "vm_example_b last" not in attention, attention)
@@ -2958,8 +2958,8 @@ def overview_checks(browser, url):
     check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c memory" not in attention)
     check("dark: old guest reading gives no memory warning", "vm_example_d memory" not in attention)
     check("dark: Proxmox figure is labelled includes cache", page.locator("#vms-body .card", has_text="vm_example_c").get_by_text("includes cache").count() == 1)
-    check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("old, read").count() == 1)
-    check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="old, read").count() == 1
+    check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("Old: read").count() == 1)
+    check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="Old: read").count() == 1
           and "from inside the VM" not in page.inner_text("#vms-body"))
     gap = memory_gap(page, "vm_example_b")
     check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
