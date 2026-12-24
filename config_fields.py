@@ -5,6 +5,7 @@ Secrets (tokens) are not listed here: they stay in .env until issue 52.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from config_store import STORED_KEYS
+from ntfy import TOPIC_RE
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TOKEN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+$")
@@ -23,6 +25,13 @@ VMID_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 
 def _split(text: str) -> list[str]:
     return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def check_ntfy_topic(text: str) -> str:
+    # The same pattern ntfy.from_env uses; a topic it would drop must be refused here.
+    if text and not TOPIC_RE.match(text):
+        raise ValueError("Use letters, digits, _ or - only, up to 64 characters, or leave empty")
+    return text
 
 
 def check_plain_text(text: str) -> str:
@@ -259,6 +268,8 @@ def check_days(lo: float, hi: float, above_zero: bool = False) -> Callable[[str]
             value = float(text)
         except ValueError:
             raise ValueError("Use a number of days") from None
+        if not math.isfinite(value):  # "nan" and "inf" pass the comparisons below, so refuse them first
+            raise ValueError("Use a number of days")
         if above_zero and value <= lo or not above_zero and value < lo or value > hi:
             if above_zero:
                 raise ValueError(f"Use a number above {lo:g} up to {hi:g}")
@@ -346,7 +357,7 @@ FIELDS: tuple[Field, ...] = (
     Field("MORNING_SUMMARY", "Morning summary", "Cards", "text", check_morning_mode, "off, attention (only when something needs attention) or always. Sent by ntfy, once a day"),
     Field("MORNING_SUMMARY_TIME", "Morning summary time", "Cards", "text", check_morning_time, "HH:MM, local time, for example 07:30"),
     Field("MORNING_SUMMARY_TZ", "Morning summary time zone", "Cards", "text", check_morning_zone, "Time zone for the time above, for example Europe/London. Blank means Europe/London"),
-    Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_plain_text, "The topic name only, for example homelab-alerts"),
+    Field("NTFY_TOPIC", "ntfy topic", "Cards", "text", check_ntfy_topic, "The topic name only, for example homelab-alerts"),
     Field("PIHOLE_HOSTS", "Pi-hole hosts", "Cards", "text", check_pihole_hosts, "name|https://address, comma separated. Each token is entered in its own field"),
     Field("LINUX_MACHINES", "Linux machines", "Cards", "text", check_linux_machines, "name|user@address, comma separated. Each machine runs the lab-report command; see docs/linux-machines.md"),
     Field("LINUX_WAKE_MACS", "Wake-on-LAN MAC addresses", "Cards", "text", check_wake_macs, "name=MAC, comma separated, for machines in Linux machines. Empty turns Wake off"),
