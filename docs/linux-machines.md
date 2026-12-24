@@ -37,7 +37,7 @@ Use the dashboard's own address for `from=` below. Keys live on the machine, nev
 - The systemd unit has not been run on Fedora; only `systemd-analyze verify` has checked it.
 - Raspberry Pi OS reboot detection shows "not known" unless the marker file `/run/reboot-required` is present.
 
-## Host health report (#181)
+## Hourly checks report (#181)
 
 The Infrastructure tab can show the host health report that the monitor writes on another machine. An hourly copy job puts two files in one folder (`HOST_REPORT_DIR`, default `/var/lib/homelab-dashboard/monitor-copy`): `last-status.json` (one list of entries per host) and `report/index.html` (the full report).
 

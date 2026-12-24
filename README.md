@@ -13,7 +13,7 @@ The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infr
 
 - **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
 - **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
-- **Host overview**: CPU, memory, system disk, VM and container counts.
+- **VM Hosts**: CPU, memory, system disk, VM and container counts.
 - **LXC containers** appear in the VM list, labelled **LXC** (read only: no start, stop or restart), with memory, disk, backup age, history and an All / VMs / LXC / Stopped filter. The token needs `VM.Audit` on `/vms` (the PVEAuditor role there; with privilege separation, on both the token and its user). Proxmox sends an empty list without it, so the page then says **LXC containers not checked**.
 - **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported". Temperature always shows **Not reported** for now.
 - **Full in about N days** (system disk and each storage pool): the trend over the last 14 days of Proxmox's own history, kept for 30 minutes. A single large write is left out, and a size change or a big clean-up starts again. No number with under 7 days (**Not enough history**) or without growth (**Not growing**); **Not checked** if Proxmox refuses the history. It is an estimate, not a promise.
@@ -181,7 +181,7 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `MORNING_SUMMARY` | Optional. Morning summary by ntfy (needs `NTFY_URL` and `NTFY_TOPIC`): `off` (default), `attention` (one message a day only when something needs attention) or `always` (also an all-clear message). The text lists names and numbers only: certificates ending, storage over the warning level, and services that are down. Backups, disks and Linux machines are not in the message yet (they are read in the page only). |
 | `MORNING_SUMMARY_TIME` | Optional. The time of the morning summary, `HH:MM` in local time. Default `07:30`. |
 | `LINUX_WAKE_MACS` | Optional. Wake-on-LAN for Linux machines, comma-separated `name=MAC`, for example `pi-01=00:00:5E:00:53:01`. The name must be listed in `LINUX_MACHINES`. An admin sees a **Send wake packet** button on an unreachable machine that has a MAC; after a confirm step the server sends one magic packet as a UDP broadcast on the local network (port 9) and logs who sent it. The card then says "sent", not "awake": the packet is not checked. Empty turns Wake off. |
-| `HOST_REPORT_DIR` | Optional. Folder with the hourly copy of the host health report: `last-status.json` and `report/index.html`. Default `/var/lib/homelab-dashboard/monitor-copy`. The dashboard only reads these files and never writes them. Shown as **Host health** on the Infrastructure tab (signed in). See the section below. |
+| `HOST_REPORT_DIR` | Optional. Folder with the hourly copy of the host health report: `last-status.json` and `report/index.html`. Default `/var/lib/homelab-dashboard/monitor-copy`. The dashboard only reads these files and never writes them. Shown as **Hourly checks** on the Infrastructure tab (signed in). See the section below. |
 | `NZBGET_URL` | Optional. Address of the NZBGet server for the NZBGet card, for example `https://192.0.2.60:6789`. Read-only: the card shows download speed, queue size and time left. |
 | `NZBGET_USERNAME` | Optional. The NZBGet login for the card. Use the restricted (read-only) account. |
 | `NZBGET_PASSWORD` | Optional. The password for `NZBGET_USERNAME`. It stays on the server and is never shown on the page. If the server cannot be read, the last good figures show as old data. |
@@ -277,7 +277,7 @@ Give the API token only what each panel needs.
 
 | Panel | Proxmox permission | Without it |
 |---|---|---|
-| Host overview, VMs list, disks, backup age | `Sys.Audit` on the node (PVEAuditor role) | 403 names `Sys.Audit`; that panel shows an error |
+| VM Hosts, VMs list, disks, backup age | `Sys.Audit` on the node (PVEAuditor role) | 403 names `Sys.Audit`; that panel shows an error |
 | Storage space | `Datastore.Audit` on `/storage` | Storage lists only the pools it can audit. An empty list says so and names the permission. |
 | VM start, reboot, shutdown | VM power permission (`VM.PowerMgmt` on the VM) | 403 names the permission |
 

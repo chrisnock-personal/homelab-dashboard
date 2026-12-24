@@ -200,7 +200,7 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 
 .badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
 .backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}.cert,.cert-day,.cert-addr{white-space:nowrap}
-.badge.running{background:var(--goodbg);color:var(--good)}
+.badge.running,.badge.good{background:var(--goodbg);color:var(--good)}
 .badge.bad{background:var(--badbg);color:var(--bad)}
 .badge.warn{background:var(--warnbg);color:var(--warn)}
 .badge.stopped{background:var(--badbg);color:var(--bad)}
@@ -629,7 +629,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
   <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
-    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#hosthealth" id="jump-hosthealth" hidden>Host health</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
+    <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Linux machines</a><a href="#hosthealth" id="jump-hosthealth" hidden>Hourly checks</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
@@ -666,7 +666,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <section id="changes" class="changes" aria-label="What changed since your last visit" hidden></section>
   <section class="block" id="attention-block" aria-live="polite"></section>
   <section class="block" id="overview">
-    <div class="head"><div class="head-l"><h2>Host overview</h2></div><span class="sm" id="overview-sub"></span></div>
+    <div class="head"><div class="head-l"><h2>VM Hosts</h2></div><span class="sm" id="overview-sub"></span></div>
     <div id="kpis-body"></div>
   </section>
 
@@ -701,10 +701,10 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </section>
 
   <section class="block" id="hosthealth" hidden>
-    <div class="head"><div class="head-l"><h2>Host health</h2></div><span class="sm" id="hosthealth-sub"></span></div>
+    <div class="head"><div class="head-l"><h2>Hourly checks</h2></div><span class="sm" id="hosthealth-sub"></span></div>
     <div id="hosthealth-notice"></div>
     <div id="hosthealth-body" class="grid"></div>
-    <details class="hosthealth-full" id="hosthealth-full" hidden><summary>Full report</summary><p class="sm">Read only. Copied hourly from the monitor host; the copy's own scripts are not run here.</p><iframe id="hosthealth-frame" class="hosthealth-frame" title="Full host health report" sandbox="allow-same-origin" loading="lazy"></iframe></details>
+    <details class="hosthealth-full" id="hosthealth-full" hidden><summary>Full report</summary><p class="sm">Read only. Copied hourly from the monitor host; the copy's own scripts are not run here.</p><iframe id="hosthealth-frame" class="hosthealth-frame" title="Full hourly check report" sandbox="allow-same-origin" loading="lazy"></iframe></details>
     <p class="sm hosthealth-foot">Read only · refreshed hourly</p>
   </section>
 
@@ -1495,7 +1495,7 @@ function renderHostReport() {
   setFoldState("hosthealth", level, pill, rows.length ? `Show ${rows.length} host${rows.length === 1 ? "" : "s"}` : "");
   const age = data && data.available && data.age_s != null ? agoWords(data.age_s) : "";
   $("hosthealth-sub").textContent = rows.length ? `Read only · copied ${age}` : "";
-  clear($("hosthealth-notice"), errorNotice(entry, "Host health"),
+  clear($("hosthealth-notice"), errorNotice(entry, "Hourly checks"),
     data && !data.available && data.problem ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not available. "), data.problem) : null,
     data && data.stale ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "The copy is old. "), "It has not been updated for over two hours, so these states may be out of date.") : null);
   const pillFor = { good: ["Good", "good"], warning: ["Needs attention", "warn"], bad: ["Failing", "bad"] };
