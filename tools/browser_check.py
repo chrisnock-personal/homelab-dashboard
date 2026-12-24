@@ -3273,7 +3273,8 @@ def job_log_checks(browser, url):
     saved = {"name": "Health checks", "log": ["INFO: saved log line"], "truncated": False, "message": None,
              "task": {"started": None, "ended": None, "status": "OK", "running": False}}  # a saved log with no start time
     replies = {0: saved, 2: short, 3: long_log, 4: nolog}
-    for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark")):
+    for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark"),
+                                      ("job logs light", 1280, 900, "light"), ("job logs phone light", 390, 844, "light")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
 
@@ -3295,6 +3296,12 @@ def job_log_checks(browser, url):
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
         text = page.locator("[data-testid=job-log-text]").inner_text()
         check(f"{name}: a card opens the newest run's log", "INFO: 101: OK" in text and "Backup finished" in text, text[:120])
+        ratio = page.eval_on_selector("[data-testid=job-log-text]", """el => {
+            const light = c => { const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+                                 return .2126 * r + .7152 * g + .0722 * b; };
+            const st = getComputedStyle(el), [hi, lo] = [light(st.color), light(st.backgroundColor)].sort((a, b) => b - a);
+            return (hi + .05) / (lo + .05); }""")
+        check(f"{name}: the log text is readable against its box", ratio >= 4.5, f"contrast {ratio:.1f}")
         check(f"{name}: a line that may hold a secret is shown as a removed line", "[line removed: it may hold a secret]" in text)
         box = page.locator("#job-log-dialog").bounding_box()
         centre_x = box["x"] + box["width"] / 2
