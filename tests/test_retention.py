@@ -33,7 +33,7 @@ def test_retention_is_admin_only_and_lists_each_store(tmp_path):
     (tmp_path / "activity.jsonl").write_text('{"who":"Owner","what":"sample"}\n' * 20, encoding="utf-8")
     body = admin_client(tmp_path / "p.json", app).get("/api/retention").json()
     stores = {s["name"]: s for s in body["stores"]}
-    assert set(stores) == {"Activity log", "Alert history", "Changes", "Trend and outage history",
+    assert set(stores) == {"Activity log", "Alert history", "Changes", "Trend history", "Outage history",
                            "Settings change history", "Service logs (journald)"}
     assert stores["Activity log"]["size_bytes"] > 0 and stores["Activity log"]["status"] == "owner"  # cap off by default
     assert stores["Alert history"]["cap_bytes"] == 200 * 1024 * 1024  # default 200 MB

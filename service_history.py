@@ -78,6 +78,12 @@ class ServiceHistory:
             self._db.commit()
             return cursor.rowcount == 1
 
+    def bytes_used(self) -> int:
+        """The size the cap measures: the summed size of the rows (same expression as prune). A file on disk can stay
+        larger after rows are deleted, so the page uses this, not the file size."""
+        with self._lock:
+            return int(self._db.execute("SELECT COALESCE(SUM(length(series) + 16), 0) FROM samples").fetchone()[0])
+
     def prune(self, now: float, max_bytes: int = 0) -> int:
         """Drop points older than KEEP_DAYS, then the oldest points over the size cap (never the newest point of a
         series). Returns how many points the size cap removed."""

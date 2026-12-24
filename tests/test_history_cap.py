@@ -96,3 +96,15 @@ def test_changes_over_the_cap_drop_old_events_and_keep_the_snapshot(tmp_path):
         store.save(snap, NOW + n, [{"time": NOW + n, "kind": "started", "target": "#vms", "subject": "vm_example_a", "detail": ""}])
     data = store.state()
     assert data["snapshot"] == snap and len(data["events"]) == 1 and data["events"][0]["time"] == NOW + 4
+
+
+def test_the_size_measure_ignores_space_left_in_the_file_after_deletes(tmp_path):
+    """The page compares the same measure the cap uses (row contents), not the file size: SQLite does not shrink
+    after rows are deleted, so a file can stay large while its rows are under the cap."""
+    store = service_history.ServiceHistory(tmp_path / "history.db")
+    for n in range(3000):
+        store.record("nzbget_mbps", 1.25, at=NOW - n * 60)
+    before = store.bytes_used()
+    store.prune(NOW, max_bytes=before // 10)
+    assert store.bytes_used() <= before // 10 + 200
+    assert (tmp_path / "history.db").stat().st_size > store.bytes_used()  # the file still holds the freed pages
