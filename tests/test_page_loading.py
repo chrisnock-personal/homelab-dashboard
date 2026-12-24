@@ -47,6 +47,8 @@ def test_cards_do_not_hold_up_or_fail_the_page():
 def test_the_cards_are_on_the_services_tab():
     services = body('<main id="services-view"', "</main>")
     infrastructure = body('<main id="top"', "</main>")
-    for card in names("CARD_SOURCES"):
+    # "arr" is one data source with a card each for Sonarr and Radarr.
+    cards = [c for key in names("CARD_SOURCES") for c in (["sonarr", "radarr"] if key == "arr" else [key])]
+    for card in cards:
         assert f'id="{card}"' in services and f'id="{card}"' not in infrastructure
         assert f'href="#{card}"' in body('aria-label="Service cards"', "</nav>")
