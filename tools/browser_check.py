@@ -3150,7 +3150,7 @@ def memory_gap(page, name):
 
 
 def job_log_checks(browser, url):
-    """#219: a card's "View log" opens the newest run's log in a centred pop-up. A job without a log says so; a long
+    """#219: a card opens the newest run's log in a centred pop-up. A job without a log says so; a long
     log shows the newest lines; a failed read says why. Secret-looking lines are removed by the server (unit tests).
     Log replies are mocked in the browser; sample names only."""
     def job(name, kind, state, words, source=None, **more):
@@ -3191,7 +3191,7 @@ def job_log_checks(browser, url):
         page.route("**/api/jobs/*/log", answer)
         page.goto(url + "#backups")
         page.wait_for_selector("article.job")
-        page.locator(".job", has_text="VM backups").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="VM backups").click()
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
         text = page.locator("[data-testid=job-log-text]").inner_text()
         check(f"{name}: a card opens the newest run's log", "INFO: 101: OK" in text and "Backup finished" in text, text[:120])
@@ -3203,19 +3203,33 @@ def job_log_checks(browser, url):
         check(f"{name}: the pop-up is centred on the screen", abs(centre_x - vw / 2) < 40 and abs(centre_y - vh / 2) < 60,
               f"centre {centre_x:.0f},{centre_y:.0f} in {vw}x{vh}")
         page.keyboard.press("Escape")
-        page.locator(".job", has_text="Weekly tidy-up").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="Weekly tidy-up").click()
         page.wait_for_selector("[data-testid=job-log-missing]")
         check(f"{name}: a job without a log says so, and shows no log box",
               "does not keep a log yet" in page.locator("[data-testid=job-log-missing]").inner_text()
               and page.locator("[data-testid=job-log-text]").count() == 0)
         page.keyboard.press("Escape")
-        page.locator(".job", has_text="Health checks").get_by_role("button", name="View log").click()
+        # The whole card is the control: labelled, focusable, Enter and Space open it, and it holds no button.
+        card = page.locator(".job", has_text="Weekly tidy-up")
+        check(f"{name}: each card is a labelled button with no View log button inside",
+              card.get_attribute("role") == "button" and card.get_attribute("aria-label") == "Open the log of Weekly tidy-up"
+              and card.locator("button").count() == 0 and page.locator("button", has_text="View log").count() == 0)
+        card.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("[data-testid=job-log-missing]")
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Weekly tidy-up").focus()
+        page.keyboard.press(" ")
+        page.wait_for_selector("[data-testid=job-log-missing]")
+        page.keyboard.press("Escape")
+        check(f"{name}: Enter and Space open the log from the keyboard", True)
+        page.locator(".job", has_text="Health checks").click()
         page.wait_for_selector("[data-testid=job-log-text]")
         saved_text = page.locator("#job-log-dialog").inner_text()
         check(f"{name}: a saved log with no start time shows its lines and no made-up date",
               "INFO: saved log line" in saved_text and "1970" not in saved_text and "Started" not in saved_text, saved_text[:120])
         page.keyboard.press("Escape")
-        page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="Photo library backup").click()
         page.wait_for_selector("[data-testid=job-log-text]")
         log_box = page.locator("[data-testid=job-log-text]")
         scrolls = log_box.evaluate("el => el.scrollHeight > el.clientHeight && el.scrollTop > 0")
@@ -3223,17 +3237,30 @@ def job_log_checks(browser, url):
               scrolls and "Older lines are left out" in page.locator("#job-log-dialog").inner_text(),
               f"scrolled {scrolls}")
         page.keyboard.press("Escape")
-        page.locator(".job", has_text="Proxy config").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="Proxy config").click()
         page.wait_for_selector("#job-log-dialog[open] [role=alert]")
         check(f"{name}: a failed read shows its reason", "could not be read" in page.locator("#job-log-dialog[open] [role=alert]").inner_text())
+        page.keyboard.press("Escape")
+        # A drag that selects card text must not open the pop-up.
+        card = page.locator(".job", has_text="Photo library backup")
+        start, end = card.locator("h3").bounding_box(), card.locator("dl").bounding_box()
+        page.mouse.move(start["x"] + 2, start["y"] + start["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(end["x"] + end["width"] - 4, end["y"] + end["height"] - 4, steps=8)
+        page.mouse.up()
+        selected = page.evaluate("String(window.getSelection())")
+        opened = page.locator("#job-log-dialog[open]").count()
+        page.evaluate("window.getSelection().removeAllRanges()")
+        check(f"{name}: selecting card text does not open the log", len(selected) > 0 and opened == 0,
+              f"selected {len(selected)} characters, dialog open {opened}")
         # A slow reply for an earlier pop-up must not replace the one that is open now.
         page.keyboard.press("Escape")
         hold[0] = True
-        page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="Photo library backup").click()
         page.wait_for_timeout(300)
         page.keyboard.press("Escape")
         hold[0] = False
-        page.locator(".job", has_text="VM backups").get_by_role("button", name="View log").click()
+        page.locator(".job", has_text="VM backups").click()
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
         if held:
             held[0].fulfill(json=long_log)

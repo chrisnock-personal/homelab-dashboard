@@ -106,7 +106,9 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 #job-log-dialog .job-log-body{padding:16px 18px;display:grid;gap:10px}
 #job-log-dialog pre.log{font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;max-height:min(640px,60vh);margin:0;padding:10px 12px;border-radius:8px;background:var(--surface-2,#0e1420);color:var(--text)}
 #job-log-dialog .job-log-actions{display:flex;justify-content:flex-end}
-.job-log-btn{min-height:44px;justify-self:start}
+.job.openable{cursor:pointer}
+.job.openable:hover{border-color:var(--accent)}
+.job.openable:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
 .alert-filters{display:flex;flex-wrap:wrap;gap:8px}
 .alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
@@ -4556,7 +4558,7 @@ function jobCard(job) {
   const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.note].filter(Boolean).join(" · ");
   // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
   const green = job.state === "ok" && job.items.every(item => item.state === "ok") && !store.jobs.error;
-  return h("article", { class: `job ${job.state}${green ? " green" : ""}` },
+  const card = h("article", { class: `job ${job.state}${green ? " green" : ""}` },
     h("div", { class: "svc-head" }, h("h3", {}, job.name), h("span", { class: "svc-state" }, job.words)),
     h("span", { class: "sm" }, [job.what, job.runs_on && `Runs on: ${job.runs_on}.`].filter(Boolean).join(" ")),
     job.items.length
@@ -4564,8 +4566,28 @@ function jobCard(job) {
       : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.result || job.words),
           job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
     job.restore ? h("p", { class: `restore ${job.restore.state}` }, h("span", {}, job.restore.label), job.restore.detail ? h("span", { class: "sm" }, ` · ${job.restore.detail}`) : null) : null,
-    job.note ? h("span", { class: "sm" }, job.note) : null,
-    job.index !== undefined ? h("button", { type: "button", class: "job-log-btn", "data-testid": "job-log-open", onclick: () => openJobLog(job.index, job.name) }, "View log") : null);
+    job.note ? h("span", { class: "sm" }, job.note) : null);
+  if (job.index !== undefined) makeLogCard(card, job);
+  return card;
+}
+// The whole card opens the job's log (#219). Links, buttons and text being selected do not open it.
+function makeLogCard(card, job) {
+  const open = () => openJobLog(job.index, job.name);
+  card.classList.add("openable");
+  card.setAttribute("role", "button");
+  card.setAttribute("tabindex", "0");
+  card.setAttribute("aria-label", `Open the log of ${job.name}`);
+  card.setAttribute("data-testid", "job-log-card");
+  card.addEventListener("click", event => {
+    if (event.target.closest("a, button, input, select, textarea, summary, label")) return;
+    if (window.getSelection && String(window.getSelection())) return; // the reader is selecting text
+    open();
+  });
+  card.addEventListener("keydown", event => {
+    if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault(); // Space would otherwise scroll the page
+    open();
+  });
 }
 /* The newest run's log, in a centred pop-up (#219). Secrets are removed by the server; the text is shown as plain text. */
 let jobLogOpened = 0; // the latest pop-up opened; a reply for an earlier one is dropped
