@@ -104,7 +104,7 @@ def wake_checks(browser, url):
     page.wait_for_function("document.body.innerText.includes('Wake packet sent to old-box')")
     check("wake: one POST to the wake route, nothing else", [a[:2] for a in actions] == [("POST", "/api/linux-machines/old-box/wake")], str(actions))
     card_text = page.inner_text("#linux .linux-card[aria-label='old-box']")
-    check("wake: the card then says sent, not awake", "Wake packet sent" in card_text and "the card shows \"sent\", not \"awake\"" in card_text and "Unreachable" in card_text, card_text[:160])
+    check("wake: the card then says sent, not awake", "Wake packet sent" in card_text and "the card shows \"sent\", not \"awake\"" in card_text and "Not answering" in card_text, card_text[:160])
     check("wake: no console errors (admin)", not errors, "; ".join(errors)[:200])
     ctx.close()
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -815,6 +815,12 @@ def alert_history_checks(browser, url):
         rows = page.locator(".alert-history tbody tr")
         check(f"alerts {label}: Failed sends only shows the one failed send", rows.count() == 1 and "Plex" in rows.first.inner_text())
         check(f"alerts {label}: the failed send says why", "ntfy refused the message (HTTP 500)" in rows.first.inner_text())
+        sent_cell = rows.first.locator("td").nth(3)
+        plain_cell = rows.first.locator("td").nth(2)
+        sent_colour = sent_cell.evaluate("el => getComputedStyle(el).color")
+        plain_colour = plain_cell.evaluate("el => getComputedStyle(el).color")
+        check(f"alerts {label}: a failed send is red and says Failed, in a colour the other cells do not have",
+              sent_cell.inner_text() == "Failed" and sent_colour != plain_colour, f"failed {sent_colour} other {plain_colour}")
         check(f"alerts {label}: the selected filter is marked by aria-pressed", page.get_by_role("button", name="Failed sends only").get_attribute("aria-pressed") == "true" and page.get_by_role("button", name="All").get_attribute("aria-pressed") == "false")
         check(f"alerts {label}: the selected filter is bold, not colour only", page.get_by_role("button", name="Failed sends only").evaluate("el => getComputedStyle(el).fontWeight") in ("700", "bold"))
         check(f"alerts {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
@@ -2007,10 +2013,10 @@ def linux_checks(browser, url):
             return Math.abs(a.width - b.width) < 1 && ps.padding === pv.padding && ps.borderRadius === pv.borderRadius;
         }""") if page.locator("#vms .card.vm").count() else None
         check(f"{name}: a Linux card has the VM card's width, padding and corners", same is True, f"result {same}")
-        check(f"{name}: status words read Up, Warning with reasons, and Unreachable",
+        check(f"{name}: status words read Up, Warning with reasons, and Not answering",
               "Warning: disk /srv 94% full, 1 failed service" in page.inner_text("#linux-body")
               and page.locator("#linux .badge", has_text="Up").count() == 1
-              and page.locator("#linux .badge", has_text="Unreachable").count() == 1)
+              and page.locator("#linux .badge", has_text="Not answering").count() == 1)
         check(f"{name}: a value that is missing reads Not available, never 0", page.locator("#linux .linux-na").count() >= 2)
         check(f"{name}: an unreachable machine says how old its last values are", "Last values from" in page.inner_text("#linux-body"))
         check(f"{name}: a bad LINUX_MACHINES entry is named in the section", "is not name|user@address" in page.inner_text("#linux-notice"))
@@ -2365,10 +2371,10 @@ def smarthome_checks(browser, url):
     check("room temperature", "15°" in page.inner_text('[data-room="Lounge"] h3') and "°C" not in page.inner_text('[data-room="Lounge"] h3'))
     check("room humidity is shown", "Humidity" in page.inner_text('[data-room="Lounge"]') and "48%" in page.inner_text('[data-room="Lounge"]'))
     check("a room without humidity shows no empty line", "Humidity" not in page.inner_text('[data-room="Guest room"]'))
-    check("unavailable reads Not responding, with no switch",
-          "Not responding" in page.inner_text('[data-room="Hallway"]') and page.locator('[data-room="Hallway"] [data-sm-key="switch:hall-lights"]').count() == 0)
+    check("unavailable reads Not answering, with no switch",
+          "Not answering" in page.inner_text('[data-room="Hallway"]') and page.locator('[data-room="Hallway"] [data-sm-key="switch:hall-lights"]').count() == 0)
     check("a media player that does not answer has no play button, in red",
-          "Not responding" in page.inner_text('[data-room="Lounge"]')
+          "Not answering" in page.inner_text('[data-room="Lounge"]')
           and page.locator('[data-room="Lounge"] [data-sm-key="play:lounge-tv"]').count() == 0
           and page.locator('[data-room="Lounge"] b.bad').count() >= 1)
     check("a scene that was never used can still be pressed", page.is_enabled('[data-sm-key="scene:hall-scene-night"]'))
@@ -2619,9 +2625,9 @@ def smarthome_dial_checks(browser, url):
           and page.get_attribute('[data-sm-key="switch:dial-fan"]', "aria-label") == "Office fan, Off")
     check("switch: is a real switch control", page.get_attribute('[data-sm-key="switch:dial-fan"]', "role") == "switch")
 
-    # Not responding: red word with an icon, no dial or buttons
+    # Not answering: red word with an icon, no dial or buttons
     dead = page.locator('[data-room="Dial room"] .st-bad')
-    check("not responding: a red word with an icon", dead.count() == 1 and "Not responding" in dead.inner_text() and dead.locator("svg").count() == 1,
+    check("not responding: a red word with an icon", dead.count() == 1 and "Not answering" in dead.inner_text() and dead.locator("svg").count() == 1,
           dead.first.inner_text() if dead.count() else "missing")
     check("not responding: no set-point buttons for that unit", page.locator('[data-sm-key="warmer:dial-dead"]').count() == 0)
 
@@ -3116,13 +3122,13 @@ def home_layout_checks(browser, url):
     page.wait_for_selector('[data-room="Bedroom"]')
     check("layout desktop: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
     info = page.evaluate("""() => {
-      const pill = [...document.querySelectorAll('[data-room="Hall"] .ln b')].find(b => b.textContent.includes('Not responding'));
+      const pill = [...document.querySelectorAll('[data-room="Hall"] .ln b')].find(b => b.textContent.includes('Not answering'));
       const hall = document.querySelector('[data-room="Hall"]').getBoundingClientRect();
       const bed = document.querySelector('[data-room="Bedroom"]').getBoundingClientRect();
       return {pillHeight: pill ? pill.getBoundingClientRect().height : -1, hallH: hall.height, bedH: bed.height,
               sameRow: Math.abs(hall.top - bed.top) < 4};
     }""")
-    check("layout desktop: the Not responding label stays on one line", 0 < info["pillHeight"] < 26, str(info))
+    check("layout desktop: the Not answering label stays on one line", 0 < info["pillHeight"] < 26, str(info))
     check("layout desktop: a short room card does not stretch to the tall one beside it",
           info["sameRow"] and info["bedH"] < info["hallH"] - 20, str(info))
     check("layout desktop: the legend is one tap away, not four lines",
