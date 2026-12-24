@@ -5,6 +5,7 @@ Secrets (tokens) are not listed here: they stay in .env until issue 52.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -267,6 +268,8 @@ def check_days(lo: float, hi: float, above_zero: bool = False) -> Callable[[str]
             value = float(text)
         except ValueError:
             raise ValueError("Use a number of days") from None
+        if not math.isfinite(value):  # "nan" and "inf" pass the comparisons below, so refuse them first
+            raise ValueError("Use a number of days")
         if above_zero and value <= lo or not above_zero and value < lo or value > hi:
             if above_zero:
                 raise ValueError(f"Use a number above {lo:g} up to {hi:g}")
