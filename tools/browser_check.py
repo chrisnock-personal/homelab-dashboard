@@ -3969,6 +3969,28 @@ def issue185_review_checks(browser, url):
         ctx.close()
 
 
+def header_one_row_checks(browser, url):
+    """Bob's follow-up on #197 (refs #185): the tab links and the header tools share one row on every tab at
+    1280 and 1366 px. The 'Jump to' links on Infrastructure and Services are a second line and are not checked here."""
+    tabs = ["bookmarks", "metrics", "backups", "services", "family", "settings"]
+    for width in (1280, 1366):
+        for tab in tabs:
+            ctx, page, console = new_page(browser, width, 900, theme="dark")
+            install_routes(page)
+            page.goto(url + "#" + ("infrastructure" if tab == "metrics" else tab))
+            page.wait_for_timeout(700)
+            tab_tops = page.eval_on_selector_all("nav.tabs a", "els => els.filter(e => e.offsetParent !== null).map(e => Math.round(e.getBoundingClientRect().top))")
+            tool_tops = page.eval_on_selector_all("header.top .tools button, header.top .tools input, header.top .tools label",
+                                                  "els => els.filter(e => e.offsetParent !== null).map(e => Math.round(e.getBoundingClientRect().top))")
+            header_h = page.locator("header.top").bounding_box()["height"]
+            top_row = min(tab_tops)
+            ok = all(abs(t - top_row) < 6 for t in tab_tops) and all(abs(t - top_row) < 12 for t in tool_tops)
+            check(f"header {width}px on {tab}: tabs and tools share one row", ok,
+                  f"tabs {sorted(set(tab_tops))}, tools {sorted(set(tool_tops))}, header {header_h:.0f}px")
+            check(f"header {width}px on {tab}: no page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -4023,6 +4045,7 @@ def main():
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),
+            "header-row": lambda: header_one_row_checks(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:

@@ -494,12 +494,13 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 /* One row of tabs and tools at laptop widths (#185 review of b71c9ca): the Homelab title stays for screen readers only, and the
    tabs and tools fit side by side up to 1560 px. Wider and narrower screens keep their layout. */
 @media (min-width:721px) and (max-width:1560px){
-  header.top{padding:12px 20px;gap:12px 14px}
+  header.top{padding:10px 14px;gap:10px 10px}
   .brand h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  nav.tabs a{padding:6px 8px}
+  nav.tabs{gap:2px}
+  nav.tabs a{padding:6px 7px}
   .search-btn kbd{display:none}
-  .tools{gap:8px}
-  .tools input[type=search]{width:150px}
+  .tools{gap:6px}
+  .tools input[type=search]{width:120px}
 }
 @media (max-width:720px){
   header.top{padding:10px 14px;gap:10px;position:static}
