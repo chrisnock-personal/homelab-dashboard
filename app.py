@@ -63,6 +63,7 @@ import arr
 import plex
 import media
 import service_history
+import container_history
 import internet_outages
 import causes
 import cleanup
@@ -113,6 +114,7 @@ ALERT_HISTORY_FILE = DATA_DIR / "alert_history.jsonl"
 MORNING_FILE = DATA_DIR / "morning_summary.json"  # last day sent and the log; not committed
 SERVICE_HISTORY_FILE = DATA_DIR / "service-history.db"  # numbers only, for the Services trend lines (#144)
 INTERNET_OUTAGES_FILE = DATA_DIR / "internet-outages.db"  # times of outages only, for the Services card (#167)
+CONTAINER_MEMORY_FILE = DATA_DIR / "container-memory.db"  # memory of app containers over time, for the Containers chart (#196)
 CHANGES_FILE = DATA_DIR / "changes.json"
 CHANGES_INTERVAL = 120.0  # seconds between change checks
 SESSION_COOKIE = "homelab_session"
@@ -779,6 +781,7 @@ def create_app(
     alert_history_file: Path = ALERT_HISTORY_FILE,
     service_history_file: Path = SERVICE_HISTORY_FILE,
     internet_outages_file: Path = INTERNET_OUTAGES_FILE,
+    container_memory_file: Path = CONTAINER_MEMORY_FILE,
     changes_file: Path = CHANGES_FILE,
     status_checker: Optional[StatusChecker] = None,
     certificate_checker: Optional[certificates.CertificateChecker] = None,
@@ -904,6 +907,7 @@ def create_app(
     alert_log = AlertHistory(alert_history_file)
     trend_log = service_history.ServiceHistory(service_history_file)
     outage_log = internet_outages.OutageLog(internet_outages_file)
+    memory_log = container_history.ContainerMemoryHistory(container_memory_file)
     outage_monitor: dict = {}  # the monitor for the current addresses, rebuilt when they change
 
     async def send_alert(address: str, state: str) -> None:
@@ -961,6 +965,7 @@ def create_app(
         tasks = [asyncio.create_task(job.run()) for job in (checker, certs, change_watcher)]
         tasks.append(asyncio.create_task(history_sampler()))
         tasks.append(asyncio.create_task(internet_sampler()))
+        tasks.append(asyncio.create_task(container_memory_sampler()))
         tasks.append(asyncio.create_task(morning_job()))
         yield
         for task in tasks:
@@ -2039,6 +2044,25 @@ def create_app(
                 log.warning("service history sample failed; trying again")
             await asyncio.sleep(service_history.SAMPLE_SECONDS)
 
+    async def container_memory_sampler() -> None:
+        """Every five minutes, keep each app container's memory for the Containers chart (#196). It reads the hosts
+        itself, so it does not need an open page. A host that fails is skipped: nothing is stored for it."""
+        while True:
+            try:
+                now = time.time()
+                memory_log.cap_bytes = container_history.cap_mb(card_env().get("CONTAINER_HISTORY_CAP_MB")) * 1024 * 1024
+                for name, target in list(settings.podman_hosts.items()):
+                    try:
+                        out = await run_in_threadpool(run_ssh, target, "podman stats --no-stream --format json", HOST_QUERY_TIMEOUT)
+                        readings = container_history.memory_from_stats(out)
+                    except Exception:
+                        continue
+                    await run_in_threadpool(memory_log.record, name, readings, now)
+                await run_in_threadpool(memory_log.cull, time.time())
+            except Exception:
+                log.warning("container memory sample failed; trying again")
+            await asyncio.sleep(container_history.SAMPLE_SECONDS)
+
     async def internet_sampler() -> None:
         """Every minute, when addresses are set: one connection attempt each, and only changes are kept."""
         while True:
@@ -2063,6 +2087,19 @@ def create_app(
             except Exception:
                 log.warning("internet check failed; trying again")
             await asyncio.sleep(60)
+
+    @app.get("/api/container-memory")
+    async def get_container_memory(host: str = Query(""), name: str = Query(""), window: str = Query("day", alias="range")):
+        """Read-only, needs sign-in. Memory of one app container over a range (#196). Gaps are points with no value."""
+        if window not in container_history.RANGES:
+            raise HTTPException(status_code=400, detail="Use day, week, month or year")
+        if host not in settings.podman_hosts:
+            raise HTTPException(status_code=404, detail="Unknown container host")
+        if not container_history.valid_name(name):
+            raise HTTPException(status_code=400, detail="Unknown container name")
+        points = await run_in_threadpool(memory_log.query, host, name, container_history.RANGES[window], time.time())
+        return {"host": host, "name": name, "range": window, "unit": "bytes", "points": points,
+                "cap_mb": container_history.cap_mb(card_env().get("CONTAINER_HISTORY_CAP_MB"))}
 
     @app.get("/api/internet-outages")
     async def get_internet_outages():
