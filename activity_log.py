@@ -34,10 +34,13 @@ def _clip(value: Any) -> str:
 
 
 class ActionLog:
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time, retention_days: int = RETENTION_DAYS):
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time, retention_days: int = RETENTION_DAYS,
+                 max_bytes: int = 0):
         self.path = Path(path)
         self._clock = clock
         self._retention = retention_days * 86400
+        # 0 = no size cap. The log is "owner decides" data, so the cap is off unless the owner sets it (#195).
+        self._max_bytes = max(0, int(max_bytes))
         self._lock = threading.Lock()
         self._pruned_at: Optional[float] = None
 
@@ -117,12 +120,16 @@ class ActionLog:
         return out[:limit]
 
     def prune(self) -> int:
-        """Drops entries older than the retention period. Returns how many lines were removed."""
+        """Drops entries older than the retention period, then, if a size cap is set, the oldest
+        finished entries until the file fits. An action with no result yet is never dropped.
+        Returns how many lines were removed."""
         cutoff = self._clock() - self._retention
         with self._lock:
             records = list(self._read())
             starts_old = {r["id"] for r in records if r.get("kind") == "started" and r["time"] < cutoff}
             keep = [r for r in records if r["id"] not in starts_old]
+            if self._max_bytes > 0:
+                keep = self._fit_size(keep)
             removed = len(records) - len(keep)
             if removed:
                 tmp = self.path.with_suffix(".tmp")
@@ -133,6 +140,24 @@ class ActionLog:
                     os.fsync(fh.fileno())
                 os.replace(tmp, self.path)
             return removed
+
+    def _fit_size(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Drops the oldest finished actions (both lines) until the lines fit the cap.
+        A start with no result yet is kept, so a running action is never lost."""
+        lines = {id(r): len(json.dumps(r, separators=(",", ":"))) + 1 for r in records}
+        total = sum(lines.values())
+        if total <= self._max_bytes:
+            return records
+        finished = {r["id"] for r in records if r.get("kind") == "finished"}
+        order = sorted((r for r in records if r.get("kind") == "started" and r["id"] in finished),
+                       key=lambda r: r["time"])
+        drop: set[str] = set()
+        for start in order:
+            if total <= self._max_bytes:
+                break
+            drop.add(start["id"])
+            total -= sum(lines[id(r)] for r in records if r["id"] == start["id"])
+        return [r for r in records if r["id"] not in drop]
 
     def _read(self) -> list[dict[str, Any]]:
         if not self.path.exists():

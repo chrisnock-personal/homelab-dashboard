@@ -199,3 +199,50 @@ def test_adding_a_person_is_logged_by_name_without_the_pin(tmp_path):
     raw = (tmp_path / "activity.jsonl").read_text()
     assert "5566" not in raw
     assert json.loads(raw.splitlines()[0])["kind"] == "started"
+
+
+# ---------- size cap (#195) ----------
+
+def test_no_size_cap_by_default_keeps_every_recent_entry(tmp_path):
+    clock = Clock()
+    log = ActionLog(tmp_path / "a.jsonl", clock=clock)
+    for i in range(20):
+        log.finish(log.begin("Sam", f"VM {i} on pve", "stop"), True, "Done")
+        clock.now += 1
+    assert log.prune() == 0
+    assert len(log.entries(limit=100)) == 20
+
+
+def test_size_cap_drops_the_oldest_finished_actions_first(tmp_path):
+    clock = Clock()
+    path = tmp_path / "a.jsonl"
+    log = ActionLog(path, clock=clock)
+    for i in range(30):
+        log.finish(log.begin("Sam", f"VM {i} on pve", "stop"), True, "Done")
+        clock.now += 1
+    before = path.stat().st_size
+    capped = ActionLog(path, clock=clock, max_bytes=before // 2)
+    removed = capped.prune()
+    assert removed > 0
+    assert path.stat().st_size <= before // 2
+    rows = capped.entries(limit=100)
+    assert rows, "newest entries must remain"
+    # The newest entry survives; the oldest is the one removed.
+    assert any(r["target"] == "VM 29 on pve" for r in rows)
+    assert not any(r["target"] == "VM 0 on pve" for r in rows)
+
+
+def test_size_cap_never_drops_an_action_still_running(tmp_path):
+    clock = Clock()
+    path = tmp_path / "a.jsonl"
+    log = ActionLog(path, clock=clock)
+    running = log.begin("Sam", "VM 1 on pve", "stop")  # no finish yet
+    clock.now += 1
+    for i in range(10):
+        log.finish(log.begin("Sam", f"VM {i + 2} on pve", "stop"), True, "Done")
+        clock.now += 1
+    capped = ActionLog(path, clock=clock, max_bytes=1)
+    capped.prune()
+    rows = capped.entries(limit=100)
+    assert [r["id"] for r in rows] == [running]
+    assert rows[0]["result"] == UNKNOWN
