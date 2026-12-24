@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import Settings, create_app
 from smarthome import SmartHomeError, parse_home
+from conftest import sign_in_admin
 
 SITE = "http://192.0.2.80"
 TOKEN = "test-token-not-real-0123456789"
@@ -107,7 +108,7 @@ def home_file(tmp_path):
 
 def make_client(ha, home_file, **overrides):
     settings = Settings(ha_url="http://192.0.2.30:8123", ha_token=TOKEN, **overrides)
-    return TestClient(create_app(settings, smarthome_file=home_file, ha_transport=ha.transport()), base_url=SITE)
+    return sign_in_admin(TestClient(create_app(settings, smarthome_file=home_file, ha_transport=ha.transport()), base_url=SITE))
 
 
 @pytest.fixture
@@ -147,7 +148,7 @@ def test_a_large_number_that_is_not_a_ping_stays(ha, home_file):
 
 
 def test_not_configured_hides_the_tab(tmp_path):
-    client = TestClient(create_app(Settings(), smarthome_file=tmp_path / "none.json"), base_url=SITE)
+    client = sign_in_admin(TestClient(create_app(Settings(), smarthome_file=tmp_path / "none.json"), base_url=SITE))
     assert client.get("/api/smarthome").json() == {"configured": False}
 
 
@@ -356,7 +357,7 @@ def test_listed_sensor_is_shown_read_only(ha, home_file):
 
 def test_a_bad_ha_url_is_a_settings_mistake(ha, home_file):
     settings = Settings(ha_url="http://192.0.2.30:notaport", ha_token=TOKEN)
-    client = TestClient(create_app(settings, smarthome_file=home_file, ha_transport=ha.transport()), base_url=SITE)
+    client = sign_in_admin(TestClient(create_app(settings, smarthome_file=home_file, ha_transport=ha.transport()), base_url=SITE))
     body = client.get("/api/smarthome").json()
     assert body["error"]["kind"] == "settings" and "HA_URL" in body["error"]["message"]
     assert TOKEN not in json.dumps(body)

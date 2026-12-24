@@ -123,10 +123,9 @@ SESSION_COOKIE = "homelab_session"
 # exactly the routes that were open before: the sign-in itself, the pickers, and the home, family, bookmark,
 # smart home, Services and media cards. Their writes are still checked in each handler. A new route is protected
 # by default. tests/test_route_sign_in.py fails if a route becomes public without being listed there.
-PUBLIC_API = re.compile(
-    r"^/api/(session|setup|people|bookmarks|icons|chores|calendar|smarthome|pihole|nzbget|arr|plex"
-    r"|jellyfin|qbittorrent|calibre|music|service-history)(/|$)"
-)
+# #218: the whole dashboard needs a signed-in person. Only the sign-in and first-run setup, and the names and colours
+# the sign-in screen shows (/api/people/public), are open.
+PUBLIC_API = re.compile(r"^/api/(session|setup)(/|$)|^/api/people/public$")
 # FastAPI's API reference pages list every route, so they need a signed-in person too (issue #128).
 API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 SMARTHOME_FILE = DATA_DIR / "smarthome.json"
@@ -1050,7 +1049,11 @@ def create_app(
             return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
         if path in API_REFERENCE and signed_in(request) is None:
             return JSONResponse({"detail": "Sign in to see this."}, status_code=401)
-        return await call_next(request)
+        response = await call_next(request)
+        token = request.cookies.get(SESSION_COOKIE)
+        if token and sessions.renew(token):  # a kept sign-in gets its days again on use (#218)
+            response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", max_age=SESSION_DAYS * 86400)
+        return response
     # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.
     app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
 

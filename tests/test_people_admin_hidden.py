@@ -14,19 +14,15 @@ def make_app(tmp_path):
 
 
 def test_signed_out_people_lists_carry_no_admin_flag(tmp_path):
+    """Signed out, chores and calendar are refused outright, so no admin flag can leak (#136, #218)."""
     app = make_app(tmp_path)
     people_path = tmp_path / "people.json"
-    admin = admin_client(people_path, app)
+    admin_client(people_path, app)
     PeopleStore(people_path).add("Sam", "#cc6633", "2222", False)
     anon = TestClient(app, base_url=SITE)
-
     for path in ("/api/chores", "/api/calendar"):
         response = anon.get(path)
-        assert response.status_code == 200, response.text
-        people = response.json()["people"]
-        assert {p["name"] for p in people} == {"Owner", "Sam"}
-        for person in people:
-            assert set(person) == {"id", "name", "colour"}, person
+        assert response.status_code == 401, path
         assert "admin" not in response.text, path
 
 

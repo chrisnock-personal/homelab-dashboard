@@ -71,10 +71,10 @@ def test_the_week_view_has_totals_and_a_signed_out_viewer_can_read_it(tmp_path):
     cid = admin.post("/api/chores", json={"title": "Dishes", "person_id": owner, "points": 4, "repeat": "daily",
                                           "start": date.today().isoformat()}).json()["chore"]["id"]
     admin.post(f"/api/chores/{cid}/done")
-    view = TestClient(app, base_url=SITE).get("/api/chores").json()
+    view = admin.get("/api/chores").json()
     assert view["is_current_week"] is True and view["items"]
     assert view["totals"][owner]["points"] == 4 and view["totals"][owner]["done"] == 1
-    assert "pin_hash" not in TestClient(app, base_url=SITE).get("/api/chores").text
+    assert "pin_hash" not in admin.get("/api/chores").text
 
 
 def test_undo_and_backup(tmp_path):

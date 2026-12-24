@@ -33,14 +33,14 @@ def test_anyone_reads_the_month_but_only_signed_in_people_change_it(tmp_path):
     mia, mia_id = member_client(app, people_path, "Mia", "3333")
     anon = TestClient(app, base_url=SITE)
 
-    view = anon.get("/api/calendar?month=2026-12")
+    view = admin.get("/api/calendar?month=2026-12")
     assert view.status_code == 200 and view.json()["grid_start"] == "2026-11-30" and view.json()["days"] == {}
     assert anon.post("/api/calendar/events", json=event_body(sam_id)).status_code == 401
     assert sam.post("/api/calendar/events", json=event_body(mia_id)).status_code == 403  # members only for themselves
     added = sam.post("/api/calendar/events", json=event_body(sam_id))
     assert added.status_code == 200, added.text
     event_id = added.json()["event"]["id"]
-    assert anon.get("/api/calendar?month=2026-12").json()["days"]["2026-12-22"][0]["title"] == "Dentist"
+    assert admin.get("/api/calendar?month=2026-12").json()["days"]["2026-12-22"][0]["title"] == "Dentist"
 
     assert mia.patch(f"/api/calendar/events/{event_id}", json={"title": "Hacked"}).status_code == 403
     assert mia.delete(f"/api/calendar/events/{event_id}").status_code == 403
@@ -53,7 +53,7 @@ def test_anyone_reads_the_month_but_only_signed_in_people_change_it(tmp_path):
 def test_bad_month_and_unknown_people_are_refused(tmp_path):
     app = make_app(tmp_path)
     admin = admin_client(tmp_path / "people.json", app)
-    assert TestClient(app, base_url=SITE).get("/api/calendar?month=2026-13").status_code == 400
+    assert admin.get("/api/calendar?month=2026-13").status_code == 400
     assert admin.post("/api/calendar/events", json=event_body("nobody")).status_code == 400
 
 

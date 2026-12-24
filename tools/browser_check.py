@@ -260,6 +260,10 @@ def bookmarks_checks(browser, url):
               and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
               and page.is_visible("#settings-view") == (tab == "settings"))
         if tail in ("#disks", "#containers"):
+            try:  # the section scrolls once its read is back, which can take longer than the page's first paint
+                page.wait_for_function("() => scrollY > 0", timeout=5000)
+            except Exception:
+                pass
             page.wait_for_timeout(200)
             seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
             check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
@@ -2843,6 +2847,7 @@ def linux_trend_checks(browser, url):
     page.wait_for_selector("#linux .linux-card")
     page.click("#linux .linux-card[aria-label='nas-01'] h3")
     page.wait_for_selector("#history-modal:not([hidden])")
+    page.wait_for_selector("#history-body .hgap")  # wait past the Loading state (#221 review)
     check("linux-trends no history: the pop-up says no data, and draws no line", page.locator("#history-body .hgap").count() == 2
           and page.locator("#history-body polyline").count() == 0)
     check("linux-trends no history: no console errors", not errors, "; ".join(errors)[:200])
@@ -3121,10 +3126,11 @@ def family_sample():
 
 
 def family_checks(browser, url):
-    """Family tab with mocked chores: person cards, signed-out ticks disabled, no admin controls for a visitor."""
+    """Family tab with mocked chores, seen by a signed-in member (#218): person cards, no admin controls."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
     chores, calendar = family_sample()
-    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": {"setup_needed": False, "person": None}})
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
     page.goto(url)
     page.wait_for_selector("#tab-family")
     page.click("#tab-family")
@@ -3132,8 +3138,8 @@ def family_checks(browser, url):
     check("calendar: six-week grid opens first", page.locator("#family-view .cal-day").count() == 42)
     day = page.locator("#family-view .cal-day", has_text="22")
     check("calendar: two chips then +1 more", day.locator(".cal-chip").count() == 2 and "+1 more" in day.inner_text())
-    check("calendar: visitor sees no Add event", page.locator("#family-view button", has_text="Add event").count() == 0)
-    check("calendar: visitor gets no backup link", page.locator("#family-view a", has_text="calendar backup").count() == 0)
+    check("calendar: member sees Add event", page.locator("#family-view button", has_text="Add event").count() == 1)
+    check("calendar: member gets no backup link", page.locator("#family-view a", has_text="calendar backup").count() == 0)
     day.locator(".cal-more").click()
     check("calendar: +more opens the whole day", "3 events" in page.locator("#family-view .cal-panel").inner_text())
     page.locator("#family-view .subtabs button", has_text="Chores").click()
@@ -3142,13 +3148,13 @@ def family_checks(browser, url):
     check("family: one card per person", cards.count() == 2)
     check("family: card shows done count", "1 of 1 done" in cards.nth(0).inner_text())
     boxes = page.locator("#family-view .family-row input[type=checkbox]")
-    check("family: signed-out ticks are disabled", boxes.count() == 2 and all(boxes.nth(i).is_disabled() for i in range(boxes.count())))
-    check("family: visitor sees no Add chore button", page.locator("#family-view button", has_text="Add chore").count() == 0)
+    check("family: one tick box per person row", boxes.count() == 2, f"{boxes.count()} boxes")
+    check("family: member sees no Add chore button", page.locator("#family-view button", has_text="Add chore").count() == 0)
     check("family: week switcher present", page.locator("#family-view button", has_text="Next week").count() == 1)
     check("family: no console errors", not errors, "; ".join(errors[:3]))
     ctx.close()
     ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
-    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar})
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
     page.goto(url)
     page.wait_for_selector("#tab-family")
     page.click("#tab-family")
@@ -3168,9 +3174,9 @@ def signin_checks(browser, url):
     page.goto(url)
     page.wait_for_selector("#person-button")
     check("sign-in: header offers Sign in", page.inner_text("#person-button") == "Sign in")
-    page.click("#person-button")
     dialog = page.locator("#signin-dialog")
     dialog.wait_for()
+    check("sign-in: the keypad opens on load while signed out", dialog.get_attribute("open") is not None)
     dialog.get_by_role("button", name="Sign in as Sam").wait_for()
     check("sign-in: person tiles show names", dialog.get_by_role("button", name="Sign in as Sam").count() == 1 and dialog.get_by_role("button", name="Sign in as Mia").count() == 1)
     dialog.get_by_role("button", name="Sign in as Sam").click()
@@ -3194,62 +3200,54 @@ PROTECTED_CALLS = ("/api/host", "/api/vms", "/api/disks", "/api/storage", "/api/
 
 
 def gate_checks(browser, url):
-    """Signed out: Home and the other open tabs show no keypad and read no protected source; Infrastructure, Settings and Backups show the gate."""
+    """Signed out (#218): every view shows the keypad or the gate and reads no protected source, desktop and phone."""
+    views = ("#home", "#family", "#services", "#metrics", "#settings", "#backups", "#bookmarks")
     for width, label in ((1280, "desktop"), (390, "phone")):
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
         install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": None}})
         asked = []
-        page.on("request", lambda req: asked.append(req.url) if any(part in req.url for part in PROTECTED_CALLS) else None)
+        page.on("request", lambda req: asked.append(req.url) if any(part in req.url for part in PROTECTED_CALLS + ("/api/bookmarks", "/api/chores", "/api/calendar", "/api/family")) else None)
         page.goto(url + "#home")
-        page.wait_for_selector("#home-view", state="attached")
-        page.wait_for_timeout(600)
-        check(f"gate {label}: Home opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
-        check(f"gate {label}: Home reads no protected source while signed out", not asked, ", ".join(asked[:3]))
-        page.click("#tab-family")
-        page.wait_for_timeout(300)
-        check(f"gate {label}: Family opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
-        page.click("#tab-services")
-        page.wait_for_timeout(300)
-        check(f"gate {label}: Services opens with no keypad", page.locator("#signin-dialog[open]").count() == 0)
-        check(f"gate {label}: Services hides the Linux card and shows no error while signed out",
-              page.locator("#linux").is_hidden() and page.locator("#linux-notice [role=alert]").count() == 0)
-        check(f"gate {label}: Services reads no Linux data while signed out", not any("/api/linux-machines" in url for url in asked), ", ".join(asked[:3]))
-        page.click("#tab-metrics")
         page.wait_for_selector("#signin-dialog[open]")
-        check(f"gate {label}: Infrastructure opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
-        check(f"gate {label}: Infrastructure reads no protected source while signed out", not asked, ", ".join(asked[:3]))
+        page.wait_for_timeout(400)
+        check(f"gate {label}: the keypad opens on load", page.locator("#signin-dialog[open]").count() == 1)
+        page.get_by_role("button", name="Sign in as Sam").click()
+        page.wait_for_selector("#signin-stay")
+        check(f"gate {label}: the stay box is ticked by default", page.locator("#signin-stay").is_checked())
+        check(f"gate {label}: the address note says it applies to this address only", page.get_by_text("Applies to this address only.").count() == 1)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#signin-dialog[open]", state="detached", timeout=5000) if page.locator("#signin-dialog[open]").count() else None
+        if page.locator("#signin-dialog[open]").count():
+            page.keyboard.press("Escape")
+        check(f"gate {label}: no protected source is read while signed out", not asked, ", ".join(asked[:3]))
+        check(f"gate {label}: the tabs are hidden while signed out", page.locator("body.signed-out .tabs").count() == 1 and page.locator(".tabs").is_hidden())
         page.keyboard.press("Escape")
         page.wait_for_selector("#signin-gate:not([hidden])")
-        check(f"gate {label}: declined keypad leaves the gate in place of the page", page.locator("#top").is_hidden() and page.get_by_role("button", name="Sign in", exact=True).count() >= 1)
+        check(f"gate {label}: declined keypad leaves the gate in place of the page", page.locator("#top").is_hidden())
         check(f"gate {label}: gate fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        page.evaluate("location.hash = '#home'")
-        page.wait_for_timeout(300)
-        page.click("#tab-metrics")
-        page.wait_for_selector("#signin-dialog[open]")
-        check(f"gate {label}: a second visit to Infrastructure asks again", page.locator("#signin-dialog[open]").count() == 1)
-        page.keyboard.press("Escape")
-        page.click("#tab-settings")
-        page.wait_for_selector("#signin-dialog[open]")
-        check(f"gate {label}: Settings opens the keypad", page.locator("#signin-dialog[open]").count() == 1)
-        page.keyboard.press("Escape")
-        page.wait_for_selector("#signin-gate:not([hidden])")
-        page.click("#tab-backups")
-        page.wait_for_timeout(300)
-        check(f"gate {label}: Backups shows the gate without the keypad", page.locator("#signin-dialog[open]").count() == 0 and page.locator("#signin-gate").is_visible())
-        if label == "desktop":
-            page.click("#tab-metrics")
-            page.wait_for_selector("#signin-dialog[open]")
-            page.route("**/api/session", lambda route, req: route.fulfill(json={"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}) if req.method == "POST" else route.continue_())
-            page.get_by_role("button", name="Sign in as Sam").click()
-            page.keyboard.type("1234")
-            page.wait_for_selector("#signin-dialog[open]", state="detached")
-            page.wait_for_timeout(300)
-            check(f"gate {label}: after sign-in the Infrastructure page returns", page.locator("#signin-gate").is_hidden() and page.locator("#top").is_visible())
+        for view in views[1:]:
+            page.evaluate(f"location.hash = '{view}'")
+            page.wait_for_timeout(250)
+            page.wait_for_selector("#signin-dialog[open], #signin-gate:not([hidden])")
+            check(f"gate {label}: {view} shows the sign-in, not the page", page.locator("#top").is_hidden())
+            if page.locator("#signin-dialog[open]").count():
+                page.keyboard.press("Escape")
+                page.wait_for_selector("#signin-gate:not([hidden])")
+        check(f"gate {label}: no protected source is read on any view while signed out", not asked, ", ".join(asked[:3]))
+        check(f"gate {label}: the header Sign in button is visible", page.locator("#person-button").is_visible())
         # The mock has no route for Calendar or the Settings reads made after sign-in, so their 404s are expected here.
         unexpected = [e for e in errors if "status of 401" not in e and "status of 404" not in e]
         check(f"gate {label}: no console errors", not unexpected, "; ".join(unexpected[:3]))
-
         ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}})
+    page.goto(url + "#metrics")
+    page.wait_for_selector("#top:not([hidden])")
+    page.wait_for_timeout(400)
+    check("gate signed in: the page shows and no keypad opens", page.locator("#signin-dialog[open]").count() == 0 and page.locator("#top").is_visible())
+    check("gate signed in: the tabs show", page.locator("body.signed-out").count() == 0 and page.locator(".tabs").is_visible())
+    ctx.close()
 
     ctx, page, errors = new_page(browser, 390, 900, theme="dark")
     install_routes(page, overrides={"/api/session": {"setup_needed": True, "person": None}})

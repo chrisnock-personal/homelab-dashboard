@@ -91,7 +91,7 @@ def test_a_member_cannot_reach_admin_routes_directly(tmp_path, people_path):
 
     nobody = TestClient(app, base_url=SITE)
     assert nobody.get("/api/bookmarks/settings").status_code == 401
-    assert nobody.get("/api/bookmarks").status_code == 200  # the dashboard itself stays open
+    assert nobody.get("/api/bookmarks").status_code == 401  # the whole dashboard needs a sign-in (#218)
 
 
 def test_the_last_admin_cannot_be_removed_or_demoted(tmp_path, people_path):

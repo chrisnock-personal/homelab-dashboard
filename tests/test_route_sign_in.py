@@ -9,12 +9,9 @@ from fastapi.testclient import TestClient
 import app as app_module
 from conftest import SITE, sign_in_admin
 
-# The routes that were open before #118, by first path segment. Adding a name here is a decision, not a fix.
-EXPECTED_PUBLIC = {
-    "session", "setup", "people", "bookmarks", "icons", "chores", "calendar", "smarthome",
-    "pihole", "nzbget", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music",
-    "service-history",
-}
+# The only routes open without sign-in (#218): sign-in, first-run setup, and the names the sign-in screen shows.
+# Adding a path here is a decision, not a fix.
+EXPECTED_PUBLIC = {"/api/session", "/api/setup", "/api/people/public"}
 
 
 def api_routes(app):
@@ -32,8 +29,8 @@ def test_public_routes_are_only_the_listed_ones(client_factory):
     app = client_factory().app
     for route in api_routes(app):
         if app_module.PUBLIC_API.match(route.path):
-            first = route.path.split("/")[2]
-            assert first in EXPECTED_PUBLIC, f"{route.path} is public but not listed in EXPECTED_PUBLIC"
+            assert route.path in EXPECTED_PUBLIC or route.path.split("/")[2] in {"session", "setup"} and route.path.count("/") == 3, \
+                f"{route.path} is public but not listed in EXPECTED_PUBLIC"
 
 
 def test_every_other_api_route_is_refused_without_sign_in(client_factory):
