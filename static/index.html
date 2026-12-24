@@ -2867,7 +2867,7 @@ async function configSave(items) {
       configReplace(reply.item);
       forgetDraft(item.key);
       saved.push(item.label);
-      restart = restart || reply.restart;
+      restart = restart || reply.item.restart;
     }
     configNote = { ok: true, text: !saved.length ? "Nothing to save: no field was changed."
       : `${saved.join(", ")}: saved.${restart ? " Restart the dashboard for it to take effect." : ""}` };
