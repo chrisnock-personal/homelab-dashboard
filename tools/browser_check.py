@@ -571,6 +571,7 @@ def compact_checks(browser, url):
     install_routes(page, overrides={"/api/bookmarks": everything_hidden})
     page.goto(url)
     page.wait_for_selector("#links-view")
+    page.wait_for_selector("text=All groups are hidden")  # the notice comes after the bookmarks load (#218 race)
     check("all groups hidden: the page says so", "All groups are hidden" in page.locator("#links-view").text_content())
     ctx.close()
 
