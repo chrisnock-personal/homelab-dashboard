@@ -2540,8 +2540,15 @@ def create_app(
     def day_param(value: Optional[str]) -> date:
         return parse_day(value, "Date") if value else date.today()
 
+    def people_for(request: Request) -> list[dict[str, Any]]:
+        """The people list for the page. Signed-out visitors get no admin flag, so they cannot see who is admin (#136)."""
+        everyone = people.list()
+        if signed_in(request) is None:
+            return [{k: v for k, v in p.items() if k != "admin"} for p in everyone]
+        return everyone
+
     @app.get("/api/chores")
-    def list_chores(week: Optional[str] = None):
+    def list_chores(request: Request, week: Optional[str] = None):
         """The Monday-to-Sunday week (any day in it works). Everyone can see it; only ticking is limited."""
         today = date.today()
         monday = monday_of(parse_day(week, "Week") if week else today)
@@ -2549,7 +2556,7 @@ def create_app(
         totals = total_by_person(items)
         return {
             "week": monday.isoformat(), "today": today.isoformat(), "items": items, "totals": totals,
-            "people": people.list(), "is_current_week": monday == monday_of(today),
+            "people": people_for(request), "is_current_week": monday == monday_of(today),
         }
 
     @app.post("/api/chores")
@@ -2609,14 +2616,14 @@ def create_app(
         return person
 
     @app.get("/api/calendar")
-    def get_calendar(month: Optional[str] = None):
+    def get_calendar(request: Request, month: Optional[str] = None):
         """One six-week grid, Monday first. Everyone can read it; changes need a sign-in."""
         today = date.today()
         first = parse_month(month, today)
         grid_start, grid_end = month_grid(first)
         stored = events.in_range(grid_start, grid_end)
         return {"month": first.strftime("%Y-%m"), "today": today.isoformat(), "grid_start": grid_start.isoformat(),
-                "days": expand(stored, grid_start, grid_end), "people": people.list()}
+                "days": expand(stored, grid_start, grid_end), "people": people_for(request)}
 
     @app.post("/api/calendar/events")
     async def add_event(request: Request):
