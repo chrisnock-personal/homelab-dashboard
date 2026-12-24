@@ -2961,6 +2961,7 @@ def overview_checks(browser, url):
     check("dark: old guest reading is marked old", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("Old: read").count() == 1)
     check("dark: old note is on its own line under the bar", page.locator("#vms-body .card", has_text="vm_example_d").locator(".sm", has_text="Old: read").count() == 1
           and "from inside the VM" not in page.inner_text("#vms-body"))
+    check("#185: the old VM memory note says why (the last read failed or was slow)", page.locator("#vms-body .card", has_text="vm_example_d").get_by_text("The last read failed or was slow.").count() == 1)
     gap = memory_gap(page, "vm_example_b")
     check("dark: memory label and value do not touch", gap["gap"] >= 8 and gap["sameLine"], str(gap))
     if page.locator("#ct-body button", has_text="Show all").count():  # running containers are a count until Show all (#124)
@@ -3808,7 +3809,7 @@ def restore_test_checks(browser, url):
         return {"name": name, "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
                 "destination": "NAS backup share", "note": "", "items": [], "state": "ok", "words": "OK", "age": 3600,
                 "result": "1.2 GB copied", "restore": restore, **more}
-    group = {"name": "Weekly tidy-up", "kind": "automation", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Sunday 05:00",
+    group = {"name": "Weekly tidy-up", "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Sunday 05:00",
              "destination": "NAS backup share", "note": "", "state": "ok", "words": "OK: 2 of 2", "age": 7200, "result": "", "restore": rec("due", "Restore test due, last 100 days ago"),
              "items": [{"name": "Old logs", "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200,
                         "restore": rec("due", "Restore test due, last 100 days ago")},
@@ -3838,6 +3839,91 @@ def restore_test_checks(browser, url):
         check(f"restore {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         check(f"restore {width}px: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
+
+
+def phone_title_checks(browser, url):
+    """Issue #185 (phone): a service card title stays on one line; its buttons drop to their own row.
+    Sample data only: the Internet outages card is shown in its 'Off by default' state."""
+    ctx, page, console = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#services")
+    page.wait_for_selector("#internet", state="attached")
+    page.evaluate("() => { document.getElementById('internet').hidden = false; }")
+    page.wait_for_timeout(300)
+    title = page.locator("#internet > .head h2").bounding_box()
+    buttons = page.locator("#internet > .head button").all()
+    tops = [b.bounding_box()["y"] for b in buttons] if buttons else []
+    check("#185 phone 390px: 'Internet outages' title is one line", bool(title) and title["height"] < 30, f"height {title and round(title['height'])}px")
+    check("#185 phone 390px: the card buttons sit below the title, not beside it", bool(title) and bool(tops) and all(y > title["y"] + title["height"] - 1 for y in tops), f"title {title and round(title['y'])}, buttons {[round(y) for y in tops]}")
+    check("#185 phone 390px: no horizontal page overflow (title row)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    ctx.close()
+    ctx, page, console = new_page(browser, 390, 844, theme="dark")
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("#ct-body p.ct-more", state="attached")
+    more = page.locator("#ct-body p.ct-more > button", has_text="Show all").first.bounding_box()
+    check("#185 phone 390px: 'Show all' is a 44px target with space above it", bool(more) and more["height"] >= 43, f"height {more and round(more['height'])}px")
+    ctx.close()
+
+
+def review_fault_checks(browser, url):
+    """Issue #185 rest (Deb's review of c3fe4cd): host health name and pill keep a gap, the outage 'Down for' value
+    stays on one line, and a 'Last outage' older than two days reads in days. Sample data only (example.net, 192.0.2.x)."""
+    now = int(time.time())
+    up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 200,
+          "outages": [{"started": now - 167 * 3600 - 400, "ended": now - 167 * 3600, "seconds": 400},
+                      {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 400, "seconds": 400}]}
+    hosts = {"configured": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "available": True, "hosts": [
+        {"name": "lab-services-with-a-long-name", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "dev-services", "status": "good", "reasons": []}]}
+    for width in (1280, 390):
+        ctx, page, console = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/internet-outages": up, "/api/host-report": hosts})
+        page.goto(url + "#services")
+        page.wait_for_selector("#internet:not([hidden])")
+        last = page.locator("#internet .net-fig", has_text="Last outage").locator("b").inner_text()
+        check(f"review {width}px: 'Last outage' reads in days past two days (167 h 53 min is 6 days)", last == "6 days ago", last)
+        down_cell = page.locator("#internet td[data-label='Down for']").first
+        tops = down_cell.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); return [...new Set([...r.getClientRects()].map(x => Math.round(x.top)))]; }")
+        check(f"review {width}px: the outage duration stays on one line", len(tops) == 1, f"{len(tops)} lines")
+        page.goto(url + "#infrastructure")
+        page.wait_for_selector("#hosthealth:not([hidden])")
+        gap = page.evaluate("""() => { const c = [...document.querySelectorAll('#hosthealth-body .host-card')][0];
+            const name = c.querySelector('.card-top b').getBoundingClientRect(), pill = c.querySelector('.card-top .badge').getBoundingClientRect();
+            return {across: Math.round(pill.left - name.right), below: Math.round(pill.top - name.bottom)}; }""")
+        check(f"review {width}px: host name and status pill do not touch", gap["across"] >= 6 or gap["below"] >= 4, f"gap {gap}")
+        ctx.close()
+
+
+def review_fault_more_checks(browser, url):
+    """Issue #185 rest (Deb's review of c3fe4cd): the Backups filter chips all show on a phone (they wrap, no hidden
+    scroll), and Settings keeps a gap between Save and the Data backup and restore heading. Sample data only."""
+    def job(name, state, words, **more):
+        return {"name": name, "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
+    listed = [job("Health checks", "not_checked", "Not checked"), job("VM backups", "failed", "Failed: 1 of 6 VMs", age=7200),
+              job("Photo library backup", "ok", "OK", age=3600, result="1.2 GB copied")]
+    ctx, page, console = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+    page.goto(url + "#backups")
+    page.wait_for_selector(".job-chips button", state="attached")
+    chips = page.evaluate("""() => [...document.querySelectorAll('.job-chips button')].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })""")
+    check("review 390px: every Backups filter chip is on screen", len(chips) >= 4 and all(l >= 0 and r <= 390 for l, r in chips), str(chips))
+    ctx.close()
+    site = RealApp()
+    for width in (1280, 390):
+        ctx, page, console = new_page(browser, width, 900, theme="dark")
+        ctx.add_cookies([{"name": "homelab_session", "value": site.token, "url": site.url}])
+        page.goto(site.url + "#settings")
+        page.locator('[data-page="advanced"]').click()
+        page.wait_for_selector("#data-backup")
+        gap = page.evaluate("""() => { const db = document.getElementById('data-backup').getBoundingClientRect();
+            const saves = [...document.querySelectorAll('#settings-view button')].filter(b => b.textContent.trim() === 'Save' && b.offsetParent !== null && b.compareDocumentPosition(document.getElementById('data-backup')) & Node.DOCUMENT_POSITION_FOLLOWING);
+            if (!saves.length) return null; return Math.round(db.top - saves[saves.length - 1].getBoundingClientRect().bottom); }""")
+        check(f"review {width}px: Data backup and restore has space below Save", gap is not None and gap >= 16, f"gap {gap}px")
+        ctx.close()
+    site.stop()
 
 
 def main():
@@ -3874,6 +3960,8 @@ def main():
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
+            "phone-titles": lambda: phone_title_checks(browser, url),
+            "review-faults": lambda: (review_fault_checks(browser, url), review_fault_more_checks(browser, url)),
             "speedtracker": lambda: speedtracker_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),

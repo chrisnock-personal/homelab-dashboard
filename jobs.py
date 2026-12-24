@@ -242,7 +242,10 @@ def _restore_record(entry: Any) -> Any:
 
 
 def with_restore(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
-    """The restore test on a job and on each of its items. A job with items takes its worst item's test."""
+    """The restore test on a job and on each of its items. A job with items takes its worst item's test.
+    Automation jobs make no backup, so they have none."""
+    if job.get("kind") == "automation":
+        return job
     entries = entries or {}
     if not job["items"]:
         return {**job, "restore": restore_status(_restore_record(entries.get(job["name"])), now)}

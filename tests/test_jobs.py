@@ -207,6 +207,11 @@ def test_a_group_takes_its_worst_restore_test():
     assert [item["restore"]["state"] for item in got["items"]] == ["tested", "due"]
 
 
+def test_automation_jobs_have_no_restore_test():
+    job = {"name": "Tidy-up", "kind": "automation", "items": [{"name": "Old logs"}]}
+    assert jobs.with_restore(job, {}, RNOW) == job
+
+
 def test_api_shows_restore_tests_and_old_files_still_work(tmp_path):
     client = client_for(tmp_path, healthy_routes(), write(tmp_path, {"name": "Proxy"}, {"name": "Group", "items": [{"name": "Files"}]}))
     now = time.time()

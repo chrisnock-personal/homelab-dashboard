@@ -93,7 +93,8 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .job-counts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .job-count{background:var(--surface);border-radius:12px;padding:12px 14px;display:grid;gap:2px}
 .job-count b{font-size:28px}
-.job-chips{display:flex;gap:8px;overflow-x:auto}
+/* Filter chips wrap (c3fe4cd review): on a phone the last chip was cut off with no sign of a scroll. */
+.job-chips{display:flex;flex-wrap:wrap;gap:8px}
 .job-chips button{min-height:44px;white-space:nowrap}
 .job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
 .alert-filters{display:flex;flex-wrap:wrap;gap:8px}
@@ -153,6 +154,8 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .pihole-card.old .pihole-figs{opacity:.75}
 .linux-na{color:var(--muted);font-size:12.5px}
 .host-reasons{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--text2)}
+/* Host health (#185, c3fe4cd): the name and its status pill keep a gap. */
+.host-card .card-top{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap}
 .hosthealth-full{margin-top:12px}
 .hosthealth-full summary{cursor:pointer;font-weight:600}
 .hosthealth-frame{width:100%;height:900px;border:0;border-radius:10px;background:var(--surface)}
@@ -166,6 +169,9 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .net-status.warn .net-icon{color:var(--warn)}
 .net-status.bad .net-icon{color:var(--bad)}
 .net-word{font-size:20px;font-weight:700;color:var(--text)}
+.tbl td.net-down{white-space:nowrap}
+/* Settings (c3fe4cd review): the restore section keeps a gap below the Save button. */
+#data-backup{margin-top:24px}
 .net-figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 .net-fig{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;background:var(--surface2)}
 .net-fig b{font-size:16px}
@@ -212,6 +218,7 @@ table.tbl{width:100%;border-collapse:collapse}
 .sort-pick{display:none}
 .ct-more{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
 button.ct-more{display:inline-block;margin:6px 0}
+p.ct-more > button{margin:6px 0;vertical-align:middle}
 .sort-pick select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px 8px}
 .cell-sub{font-size:12px;color:var(--muted)}
 .actions-cell{white-space:nowrap}
@@ -297,6 +304,8 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
 section.service-card{gap:8px;border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px 14px}
 section.service-card > .head{align-items:center;flex-wrap:nowrap}
 section.service-card .head-l{min-width:0}
+/* Phone (#185): a service card title stays on one line; its buttons drop to their own row. */
+@media (max-width: 600px){section.service-card > .head{flex-wrap:wrap}}
 section.service-card .head h2{font-size:16px;overflow-wrap:break-word}
 section.service-card .service-note{margin:0;font-size:12px;color:var(--muted)}
 section.service-card.collapsed .service-note{display:none}
@@ -515,7 +524,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .cols>.stack:last-child{order:-1}
   .grid{grid-template-columns:1fr}
   .sort-pick{display:flex;gap:8px;align-items:center;margin:0 0 10px}
-  .sort-pick select,.ct-more{min-height:44px}
+  .sort-pick select,.ct-more,p.ct-more > button{min-height:44px}
   table.tbl tr.group-row td{display:block}
   table.tbl thead{display:none}
   table.tbl,table.tbl tbody,table.tbl tr,table.tbl td{display:block;width:100%}
@@ -1364,6 +1373,10 @@ function internetStatus(data, now) {
   if (data.failing > 0) return { level: "warn", icon: "!", word: "Checking", detail: `${data.failing} of ${count} addresses did not answer. One address failing is not an outage.` };
   return { level: "good", icon: "✓", word: "Online", detail: data.since ? `Up since ${internetWhen(data.since)}.` : "No outage seen yet." };
 }
+/* Short words for the 'Last outage' tile: hours and minutes, then whole days from 48 hours (#185, c3fe4cd). */
+function lastAgoText(secs) {
+  return secs < 48 * 3600 ? `${internetFor(secs)} ago` : `${Math.floor(secs / 86400)} days ago`;
+}
 /* Downtime in [from, to) from the outage rows (an open outage runs to now). */
 function internetDowntime(outages, from, to, now) {
   return outages.reduce((sum, o) => {
@@ -1401,7 +1414,7 @@ function renderInternet() {
   }
   const now = Date.now() / 1000, st = internetStatus(data, now);
   const outages = data.outages || [], last = outages[0];
-  const lastText = data.state === "down" ? "Now" : last && last.ended !== null ? `${internetFor(Math.max(0, Math.round(now - last.ended)))} ago` : "None seen";
+  const lastText = data.state === "down" ? "Now" : last && last.ended !== null ? lastAgoText(Math.max(0, Math.round(now - last.ended))) : "None seen";
   const downtime = internetDowntime(outages, now - data.keep_days * 86400, now + 1, now);
   const figure = (label, value) => h("div", { class: "net-fig" }, h("span", { class: "sm" }, label), h("b", {}, value));
   const days = internetDays(data, now);
@@ -1423,7 +1436,7 @@ function renderInternet() {
       h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Down for"), h("th", {}, "Checked against"))),
       h("tbody", {}, outages.map(o => h("tr", {},
         h("td", { "data-label": "When" }, internetWhen(o.started)),
-        h("td", { "data-label": "Down for" }, o.seconds === null ? "Still down" : internetFor(o.seconds)),
+        h("td", { "data-label": "Down for", class: "net-down" }, o.seconds === null ? "Still down" : internetFor(o.seconds)),
         h("td", { "data-label": "Checked against" }, data.targets.join(", ")))))) : null,
     h("p", { class: "sm net-foot" }, `One address failing is not an outage. An outage is shown only when every address fails twice in a row. Kept ${data.keep_days} days.`));
 }
@@ -2064,7 +2077,7 @@ function renderVms() {
     const memText = fromVm || isLxc
       ? `${vm.mem} / ${vm.maxmem} GB (${memP}%)`
       : `${vm.mem} / ${vm.maxmem} GB (includes cache)`;
-    const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm warn" }, `Old: read ${ageMin} min ago`) : null;
+    const memNote = fromVm && vm.mem_stale ? h("div", { class: "sm warn" }, `Old: read ${ageMin} min ago. The last read failed or was slow.`) : null;
     const cpuP = Math.min(100, Math.round(vm.cpu || 0));
     const act = (label, cls, action, enabled) => h("button", { type: "button", class: cls, disabled: !enabled, onclick: (e) => requestVmAction(vm, action, e.currentTarget) }, label);
     // History is kept for the main host only; another host's VM id could match one of ours.
