@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
 
+import history_cap
+
 log = logging.getLogger(__name__)
 
 MEMORY = ":memory:"  # tests use this: a fresh in-memory database
@@ -33,7 +35,7 @@ STORED_KEYS: tuple[str, ...] = (
     "JELLYFIN_URL", "QBITTORRENT_URL", "QBITTORRENT_USERNAME", "CALIBRE_URL", "CALIBRE_USERNAME", "MUSICASSISTANT_URL",
     "SPEEDTEST_TRACKER_URL", "SPEED_PLAN_DOWN_MBPS", "SPEED_PLAN_UP_MBPS", "CONTAINER_HISTORY_CAP_MB",
     "ACTIVITY_LOG_CAP_MB",
-    "HISTORY_CAP_MB",
+    "HISTORY_CAP_MB", "SETTINGS_HISTORY_CAP_MB",
 )
 
 SCHEMA = """
@@ -122,6 +124,19 @@ class ConfigStore:
         except sqlite3.Error as exc:
             log.warning("config database %s could not be written: %s", self.path, exc)
             raise ConfigStoreError(PUBLIC_ERROR) from exc
+
+    def prune_history(self, max_bytes: int) -> int:
+        """Settings change history (#195): once it is over max_bytes, the oldest changes go first. 0 is no limit.
+        Nothing else removes these rows. Returns how many were removed."""
+        try:
+            return history_cap.enforce(
+                self._db, self._lock, "history", "rowid",
+                "length(COALESCE(key, '')) + length(COALESCE(old_value, '')) + length(COALESCE(new_value, ''))"
+                " + length(COALESCE(changed_by, '')) + length(COALESCE(changed_at, '')) + length(COALESCE(source, '')) + 16",
+                "0", max_bytes)
+        except sqlite3.Error as exc:
+            log.warning("config database %s history could not be pruned: %s", self.path, exc)
+            return 0
 
     def rows(self) -> dict[str, dict[str, str]]:
         """Stored values with where each came from: {key: {value, source, updated_by, updated_at}}."""
