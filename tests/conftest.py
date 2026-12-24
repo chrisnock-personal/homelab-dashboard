@@ -1,6 +1,9 @@
 """Shared fixtures: fake Proxmox (httpx MockTransport) and fake SSH runner. No network, no real hosts."""
+import atexit
 import json
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -38,15 +41,13 @@ def app_folder_is_not_changed_by_tests():
     assert not changed, f"the test run changed data files in the app folder: {changed}"
 
 
-@pytest.fixture(autouse=True)
-def default_data_files_go_to_temp_folder(tmp_path_factory, monkeypatch):
-    """create_app() defaults point at the app folder; send them to a temporary folder (#201).
-    The folder is a sibling of the test's own folder, so a test that checks its folder stays empty still works."""
-    defaults = app_module.create_app.__kwdefaults__
-    data_dir = tmp_path_factory.mktemp("app-data")
-    for name, value in list(defaults.items()):
-        if isinstance(value, Path) and value.parent == app_module.BASE_DIR:
-            monkeypatch.setitem(defaults, name, data_dir / value.name)
+# #201: create_app() defaults point at the app folder. Send them to a temporary folder before any test module is
+# imported, so that no test (including module-level setup) writes data files next to app.py.
+_TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="homelab-test-data-"))
+atexit.register(shutil.rmtree, _TEST_DATA_DIR, True)
+for _name, _value in list(app_module.create_app.__kwdefaults__.items()):
+    if isinstance(_value, Path) and _value.parent == app_module.BASE_DIR:
+        app_module.create_app.__kwdefaults__[_name] = _TEST_DATA_DIR / _value.name
 
 
 NODE = "pve-node"
