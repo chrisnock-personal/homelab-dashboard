@@ -223,6 +223,9 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 .cell-sub{font-size:12px;color:var(--muted)}
 .actions-cell{white-space:nowrap}
 .actions-cell button{padding:4px 9px;font-size:12px;margin-left:4px}
+/* Five buttons (Start, Restart, Stop, Memory, Logs) wrap inside the cell instead of running past the table (#196 review). */
+#ct-body td.actions-cell{display:flex;flex-wrap:wrap;gap:4px;white-space:normal;justify-content:flex-start}
+#ct-body td.actions-cell button{margin-left:0}
 
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:-24px 0 60px rgba(0,0,0,.35);padding:24px;display:flex;flex-direction:column;gap:14px;overflow:auto;z-index:50}
 .drawer h2{font-size:18px}
@@ -2373,7 +2376,11 @@ let ctMemoryData = null; // { key, data, error } the last read for that choice
 const MIB = 1048576;
 const MEM_RANGES = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
 function memoryKey(m) { return `${m.host}|${m.name}|${m.range}`; }
-function openMemory(c) { ctMemory = { host: c.host, name: c.name, range: "day" }; ctMemoryData = null; loadMemory(); renderContainers(); }
+function openMemory(c) {
+  ctMemory = { host: c.host, name: c.name, range: "day" }; ctMemoryData = null; loadMemory(); renderContainers();
+  // The chart opens at the top of the list; bring it into view when the row is further down (#196 review).
+  requestAnimationFrame(() => $("ct-body").querySelector(".ct-memory")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+}
 function closeMemory() { ctMemory = null; ctMemoryData = null; renderContainers(); }
 function setMemoryRange(range) { ctMemory = { ...ctMemory, range }; ctMemoryData = null; loadMemory(); renderContainers(); }
 async function loadMemory() {

@@ -899,10 +899,10 @@ def container_width_checks(browser, url):
         wait_containers(page)
         page.locator("#containers .collapse-btn").click() if page.locator("#containers .collapse-btn[aria-expanded=false]").count() else None
         wrap = page.locator("#ct-body .table-wrap").bounding_box()
-        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")
+        buttons = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.actions-cell button")  # Start, Restart, Stop, Memory, Logs
         boxes = [buttons.nth(i).bounding_box() for i in range(buttons.count())]
         inside = bool(wrap) and all(b and b["width"] > 0 and b["x"] >= wrap["x"] - 1 and b["x"] + b["width"] <= wrap["x"] + wrap["width"] + 1 for b in boxes)
-        check(f"containers {width}px: all four action buttons are inside the table", buttons.count() == 4 and inside, f"{buttons.count()} buttons")
+        check(f"containers {width}px: all five action buttons are inside the table", buttons.count() == 5 and inside, f"{buttons.count()} buttons")
         check(f"containers {width}px: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         name_box = page.locator("#ct-body tbody tr:not(.group-row)").first.locator("td.name-cell").bounding_box()
         check(f"containers {width}px: the Name cell wraps inside the table", bool(wrap) and bool(name_box) and name_box["x"] + name_box["width"] <= wrap["x"] + wrap["width"] + 1, f"name cell {round(name_box['width']) if name_box else 0}px")
@@ -969,6 +969,31 @@ def container_memory_checks(browser, url):
     check("container memory: no console errors", not errors, "; ".join(errors[:2]))
     page.locator(".ct-memory button", has_text="Close").click()
     check("container memory: Close hides the chart", page.locator(".ct-memory").count() == 0)
+    ctx.close()
+
+
+def container_memory_visible_checks(browser, url):
+    """Issue #196 review: a Memory chart opened from a row far down the list is scrolled into view, not left above it.
+    Sample data only."""
+    def ct(i):
+        return {"id": f"c{i}", "name": f"stopped-{i:02d}", "image": "registry.example.test/app", "status": "exited", "ports": [],
+                "cpu": None, "mem_pct": 0, "mem_usage": "", "host": "container-host-a", "host_ip": "192.0.2.10"}
+    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None,
+                        "containers": [ct(i) for i in range(1, 13)]}]}
+    ctx, page, errors = new_page(browser, 1280, 500, theme="dark")
+    install_routes(page, overrides={"/api/containers": hosts})
+    page.goto(url + "#infrastructure")
+    wait_containers(page)
+    last = page.locator("#ct-body .btn-memory").last
+    last.scroll_into_view_if_needed()
+    last.click()
+    page.wait_for_selector(".ct-memory svg")
+    page.wait_for_timeout(900)  # smooth scroll
+    chart = page.locator(".ct-memory").bounding_box()
+    viewport = page.viewport_size["height"]
+    on_screen = bool(chart) and chart["y"] < viewport and chart["y"] + chart["height"] > 0
+    check("container memory: a chart opened from a lower row is on screen", on_screen, f"chart top {round(chart['y']) if chart else None}px, viewport {viewport}px")
+    check("container memory (lower row): no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -4225,6 +4250,7 @@ def main():
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "container-memory": lambda: container_memory_checks(browser, url),
+            "container-memory-visible": lambda: container_memory_visible_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "phone-titles": lambda: phone_title_checks(browser, url),
