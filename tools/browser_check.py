@@ -2847,6 +2847,7 @@ def linux_trend_checks(browser, url):
     page.wait_for_selector("#linux .linux-card")
     page.click("#linux .linux-card[aria-label='nas-01'] h3")
     page.wait_for_selector("#history-modal:not([hidden])")
+    page.wait_for_selector("#history-body .hgap")  # wait past the Loading state (#221 review)
     check("linux-trends no history: the pop-up says no data, and draws no line", page.locator("#history-body .hgap").count() == 2
           and page.locator("#history-body polyline").count() == 0)
     check("linux-trends no history: no console errors", not errors, "; ".join(errors)[:200])
