@@ -225,6 +225,9 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 .cell-sub{font-size:12px;color:var(--muted)}
 .actions-cell{white-space:nowrap}
 .actions-cell button{padding:4px 9px;font-size:12px;margin-left:4px}
+/* Five buttons (Start, Restart, Stop, Memory, Logs) wrap inside the cell instead of running past the table (#196 review). */
+#ct-body td.actions-cell{white-space:normal}
+#ct-body td.actions-cell button{margin:2px 4px 2px 0}
 
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:-24px 0 60px rgba(0,0,0,.35);padding:24px;display:flex;flex-direction:column;gap:14px;overflow:auto;z-index:50}
 .drawer h2{font-size:18px}
@@ -261,6 +264,9 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 .htick{fill:var(--muted);font-size:11px}
 .hline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
 .hdot{fill:var(--accent)}
+.hline.peak-line{stroke-dasharray:5 4;opacity:.75}
+.ct-memory{margin:0 0 14px}
+.hrange{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .hgap{height:180px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13.5px;border:1px dashed var(--border);border-radius:8px}
 #logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:62vh}
 #toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(100vw - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
@@ -2238,14 +2244,18 @@ function chartSvg(m) {
   const stamp = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
   svg.append(svgEl("text", { x: L, y: H - 6, class: "htick" }, stamp(tMin)));
   svg.append(svgEl("text", { x: W - R, y: H - 6, "text-anchor": "end", class: "htick" }, stamp(pts[pts.length - 1].t)));
-  let run = [];
-  const flush = () => {
-    if (run.length > 1) svg.append(svgEl("polyline", { points: run.map(p => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" "), class: "hline" }));
-    else if (run.length === 1) svg.append(svgEl("circle", { cx: x(run[0].t).toFixed(1), cy: y(run[0].v).toFixed(1), r: 2.5, class: "hdot" }));
-    run = [];
+  const series = (key, cls) => {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) svg.append(svgEl("polyline", { points: run.map(p => `${x(p.t).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" "), class: cls }));
+      else if (run.length === 1) svg.append(svgEl("circle", { cx: x(run[0].t).toFixed(1), cy: y(run[0][key]).toFixed(1), r: 2.5, class: "hdot" }));
+      run = [];
+    };
+    for (const p of pts) { if (p[key] === null || p[key] === undefined) flush(); else run.push(p); }
+    flush();
   };
-  for (const p of pts) { if (p.v === null) flush(); else run.push(p); }
-  flush();
+  series("v", "hline");
+  if (m.peakKey) series(m.peakKey, "hline peak-line"); // a dashed line for the peak, when the chart has one (#196)
   return svg;
 }
 function csvCell(v) {
@@ -2376,6 +2386,55 @@ const CT_COLS = [
   { label: "Actions" },
 ];
 let ctShowAll = false;
+let ctMemory = null;     // { host, name, range } while the memory chart for one container is open (#196)
+let ctMemoryData = null; // { key, data, error } the last read for that choice
+const MIB = 1048576;
+const MEM_RANGES = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["year", "Year"]];
+function memoryKey(m) { return `${m.host}|${m.name}|${m.range}`; }
+function openMemory(c) {
+  ctMemory = { host: c.host, name: c.name, range: "day" }; ctMemoryData = null; loadMemory(); renderContainers();
+  // The chart opens at the top of the list; bring it into view when the row is further down (#196 review).
+  requestAnimationFrame(() => $("ct-body").querySelector(".ct-memory")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+}
+function closeMemory() { ctMemory = null; ctMemoryData = null; renderContainers(); }
+function setMemoryRange(range) { ctMemory = { ...ctMemory, range }; ctMemoryData = null; loadMemory(); renderContainers(); }
+async function loadMemory() {
+  const m = ctMemory;
+  if (!m) return;
+  const key = memoryKey(m);
+  const url = `/api/container-memory?host=${encodeURIComponent(m.host)}&name=${encodeURIComponent(m.name)}&range=${m.range}`;
+  try {
+    ctMemoryData = { key, data: await getJson(url), error: null };
+  } catch (err) {
+    ctMemoryData = { key, data: null, error: err.message };
+  }
+  if (ctMemory && memoryKey(ctMemory) === key) renderContainers();
+}
+function memoryBlock() {
+  const m = ctMemory;
+  const key = memoryKey(m);
+  let body;
+  if (!ctMemoryData || ctMemoryData.key !== key) body = h("div", { class: "empty" }, "Loading memory…");
+  else if (ctMemoryData.error) body = h("div", { class: "notice warn", role: "alert" }, ctMemoryData.error);
+  else body = memoryChart(ctMemoryData.data);
+  return h("section", { class: "hchart ct-memory", "aria-label": `Memory of ${m.name} on ${m.host}` },
+    h("div", { class: "hstats" }, h("b", {}, `Memory of ${m.name} on ${m.host}`), h("button", { type: "button", onclick: closeMemory }, "Close")),
+    h("div", { class: "hrange" }, MEM_RANGES.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(m.range === value), onclick: () => setMemoryRange(value) }, label))),
+    body);
+}
+function memoryChart(data) {
+  const toMib = (v) => v === null || v === undefined ? null : Math.round(v / MIB * 10) / 10;
+  const pts = (data.points || []).map(p => ({ t: p.t, v: toMib(p.avg), pk: toMib(p.peak) }));
+  const known = pts.filter(p => p.v !== null);
+  if (!known.length) return h("div", { class: "hgap" }, "No memory readings in this range. A host that could not be read leaves a gap, not zero.");
+  const peak = Math.max(...known.map(p => (p.pk === null ? p.v : p.pk)));
+  const average = Math.round(known.reduce((sum, p) => sum + p.v, 0) / known.length * 10) / 10;
+  const chart = { label: "Memory", unit: "MiB", points: pts, peak, peakKey: "pk" };
+  return h("div", {},
+    h("div", { class: "hstats" }, h("span", {}, "average ", h("b", {}, fmtVal(average, "MiB"))), h("span", {}, "peak ", h("b", {}, fmtVal(peak, "MiB")))),
+    chartSvg(chart),
+    h("div", { class: "sm" }, "Solid line: average. Dashed line: peak. Gaps are times a host could not be read."));
+}
 function groupedByHost(rows, sort) {
   return [...new Set(rows.map(c => c.host))].sort().flatMap(host => {
     const mine = sortedBy(rows.filter(c => c.host === host), CT_COLS, sort);
@@ -2427,7 +2486,7 @@ function renderContainers() {
   if (!full && healthyShown) body.push(h("p", { class: "sm ct-note" }, `${healthyShown} running ${healthyShown === 1 ? "container is" : "containers are"} not listed. `,
     h("button", { type: "button", onclick: () => { ctShowAll = true; renderContainers(); } }, `Show all ${list.length}`)));
   if (ctShowAll && !searching && !jumpingToHealthy) body.push(h("button", { type: "button", class: "ct-more", onclick: () => { ctShowAll = false; renderContainers(); } }, "Show only the ones needing attention"));
-  clear($("ct-body"), hostBanners, body);
+  clear($("ct-body"), hostBanners, ctMemory ? memoryBlock() : null, body);
 }
 function containerRow(c) {
   const isRunning = c.status === "running";
@@ -2445,6 +2504,7 @@ function containerRow(c) {
       act("Start", "btn-start", "start", !isRunning),
       act("Restart", "btn-restart", "restart", isRunning),
       act("Stop", "btn-stop", "stop", isRunning),
+      h("button", { type: "button", class: "btn-memory", "aria-label": `Memory of ${c.name}`, onclick: () => openMemory(c) }, "Memory"),
       h("button", { type: "button", class: "btn-logs", onclick: () => openLogs(c.host, c.name) }, "Logs")));
 }
 
@@ -2963,7 +3023,7 @@ const SETTINGS_PAGES = [
   ["Advanced", [["advanced", "Clean-up and backups"]]],
 ];
 const PAGE_KEYS = {
-  proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "PODMAN_HOSTS", "VM_MEMORY_HOSTS"],
+  proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB", "VM_MEMORY_HOSTS"],
   thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
   access: ["ALLOWED_HOSTS"],
   advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST"],

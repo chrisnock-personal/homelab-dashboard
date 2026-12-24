@@ -94,6 +94,16 @@ def check_token_id(text: str) -> str:
     return text
 
 
+def check_cap_mb(text: str) -> str:
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError("Use a whole number of megabytes") from None
+    if value < 20 or value > 10240:
+        raise ValueError("Use a number from 20 up to 10240")
+    return str(value)
+
+
 def check_bool(text: str) -> str:
     if text.lower() not in ("true", "false"):
         raise ValueError("Choose true or false")
@@ -332,6 +342,8 @@ FIELDS: tuple[Field, ...] = (
     Field("PVE_VERIFY_SSL", "Check the Proxmox certificate", "Proxmox", "bool", check_bool),
     Field("PVE_CA_FILE", "Proxmox CA file", "Proxmox", "text", check_file, "Full path on the server, or empty"),
     Field("PODMAN_HOSTS", "Container hosts", "Hosts", "text", check_hosts, "name:user@address, comma separated"),
+    Field("CONTAINER_HISTORY_CAP_MB", "Container memory history size cap (MB)", "Hosts", "number", check_cap_mb,
+          "Default 200. When the history is over this size, the oldest points go first."),
     Field("PVE_EXTRA_HOSTS", "More Proxmox hosts", "Proxmox", "text", check_pve_hosts, "name|https://address:8006|node|tokenid, comma separated. Token secret: PVE_TOKEN_SECRET_<NAME> in .env"),
     Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
     Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
