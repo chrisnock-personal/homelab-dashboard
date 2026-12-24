@@ -3175,10 +3175,16 @@ def job_log_checks(browser, url):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
 
+        hold = [False]  # while True, the Photo library reply is kept back and sent later (a slow reply)
+        held = []
+
         def answer(route, request):
             index = int(urlparse(request.url).path.split("/")[3])
             if index == 1:  # the Proxy config card: the read fails
                 return route.fulfill(status=503, json={"detail": "The backup task list could not be read"})
+            if index == 3 and hold[0]:
+                held.append(route)
+                return None
             return route.fulfill(json=replies[index])
         page.route("**/api/jobs/*/log", answer)
         page.goto(url + "#backups")
@@ -3212,6 +3218,21 @@ def job_log_checks(browser, url):
         page.locator(".job", has_text="Proxy config").get_by_role("button", name="View log").click()
         page.wait_for_selector("#job-log-dialog[open] [role=alert]")
         check(f"{name}: a failed read shows its reason", "could not be read" in page.locator("#job-log-dialog[open] [role=alert]").inner_text())
+        # A slow reply for an earlier pop-up must not replace the one that is open now.
+        page.keyboard.press("Escape")
+        hold[0] = True
+        page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
+        page.wait_for_timeout(300)
+        page.keyboard.press("Escape")
+        hold[0] = False
+        page.locator(".job", has_text="VM backups").get_by_role("button", name="View log").click()
+        page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
+        if held:
+            held[0].fulfill(json=long_log)
+        page.wait_for_timeout(500)
+        late = page.locator("[data-testid=job-log-text]").inner_text()
+        check(f"{name}: a late reply does not fill the pop-up that is open now",
+              len(held) == 1 and "INFO: 101: OK" in late and "line 500" not in late, f"held {len(held)}; {late[:80]}")
         real = [e for e in errors if "status of 503" not in e]
         check(f"{name}: no console errors besides the mocked 503", not real, "; ".join(real[:2]))
         ctx.close()

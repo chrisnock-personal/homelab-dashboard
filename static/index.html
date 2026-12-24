@@ -4568,12 +4568,15 @@ function jobCard(job) {
     job.index !== undefined ? h("button", { type: "button", class: "job-log-btn", "data-testid": "job-log-open", onclick: () => openJobLog(job.index, job.name) }, "View log") : null);
 }
 /* The newest run's log, in a centred pop-up (#219). Secrets are removed by the server; the text is shown as plain text. */
+let jobLogOpened = 0; // the latest pop-up opened; a reply for an earlier one is dropped
 function openJobLog(index, name) {
   const dialog = $("job-log-dialog");
   const close = h("button", { type: "button", onclick: () => dialog.close() }, "Close");
+  const opened = ++jobLogOpened;
   clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, name), h("div", { class: "empty" }, "Loading…")));
   dialog.showModal();
   getJson(`/api/jobs/${index}/log`).then(reply => {
+    if (opened !== jobLogOpened || !dialog.open) return;
     const task = reply.task;
     const when = task ? `Started ${new Date(task.started * 1000).toLocaleString()}` + (task.ended ? `, ended ${new Date(task.ended * 1000).toLocaleString()}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
     const pre = reply.log ? h("pre", { class: "log", tabindex: "0", "data-testid": "job-log-text", "aria-label": `Log of ${reply.name}` }, reply.log.join("\n")) : null;
@@ -4584,7 +4587,9 @@ function openJobLog(index, name) {
       reply.truncated ? h("span", { class: "sm" }, "Older lines are left out. The newest lines are shown.") : null,
       h("div", { class: "job-log-actions" }, close)));
     if (pre) pre.scrollTop = pre.scrollHeight; // opens at the end of the run
-  }).catch(err => clear(dialog, h("div", { class: "job-log-body" }, h("div", { class: "notice err", role: "alert" }, err.message), h("div", { class: "job-log-actions" }, close))));
+  }).catch(err => {
+    if (opened === jobLogOpened && dialog.open) clear(dialog, h("div", { class: "job-log-body" }, h("div", { class: "notice err", role: "alert" }, err.message), h("div", { class: "job-log-actions" }, close)));
+  });
 }
 function renderJobs() {
   const view = $("backups-view");

@@ -2241,11 +2241,15 @@ def create_app(
             return {"name": job["name"], "log": None, "truncated": False, "task": None,
                     "message": "No backup run is listed yet."}
         task = tasks[0]
-        try:
-            rows = pve_call("GET", f"/nodes/{{node}}/tasks/{quote(task['upid'], safe='')}/log?start=0&limit=5000", HINT_SYS_AUDIT)
+        upid = quote(task["upid"], safe="")
+        try:  # every page, so the newest lines are the real end of the run
+            rows = job_logs.read_all(lambda start, limit: pve_call(
+                "GET", f"/nodes/{{node}}/tasks/{upid}/log?start={start}&limit={limit}", HINT_SYS_AUDIT))
         except HTTPException:
             raise HTTPException(status_code=503, detail="The log of the newest run could not be read")
-        shown, cut = job_logs.clean(row.get("t") for row in (rows or []) if isinstance(row, dict))
+        except job_logs.TooLong:
+            raise HTTPException(status_code=503, detail="The log of the newest run is too long to show")
+        shown, cut = job_logs.clean(row.get("t") if isinstance(row, dict) else None for row in rows)
         ended = task.get("endtime")
         return {"name": job["name"], "log": shown, "truncated": cut, "message": None,
                 "task": {"started": task["starttime"], "ended": ended, "status": task.get("status") or "",
