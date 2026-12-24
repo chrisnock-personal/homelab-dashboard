@@ -1,4 +1,6 @@
 """Job run logs (#219): a line that may hold a secret is removed, not shown; only the newest lines are kept."""
+import pytest
+
 import job_logs
 
 
@@ -91,3 +93,29 @@ def test_a_log_longer_than_the_read_limit_is_refused():
     import pytest
     with pytest.raises(job_logs.TooLong):
         job_logs.read_all(lambda start, limit: [{"t": "x"}] * limit)
+
+
+def test_a_saved_log_is_read_from_its_last_part_only(tmp_path):
+    folder = tmp_path / "job-logs"
+    folder.mkdir()
+    text = "".join(f"line {n:07d} {'x' * 90}\n" for n in range(30000))  # about 3 MB
+    (folder / "big.log").write_text(text, encoding="utf-8")
+    lines, reason = job_logs.read_job_log(folder, "big.log")
+    assert reason is None
+    assert lines[-1] == text.splitlines()[-1]
+    assert lines[0].startswith("line ") and len(lines[0]) == len("line 0000000 ") + 90
+    assert len(lines) < 30000
+
+
+def test_a_saved_log_with_bad_bytes_is_still_shown(tmp_path):
+    folder = tmp_path / "job-logs"
+    folder.mkdir()
+    (folder / "bad.log").write_bytes(b"INFO ok\nbad \xff byte\n")
+    lines, reason = job_logs.read_job_log(folder, "bad.log")
+    assert reason is None and lines == ["INFO ok", "bad \ufffd byte"]
+
+
+@pytest.mark.parametrize("name", [None, 3, "", "a/b.log", "..log", "x.txt", "x.log/", "é.log"])
+def test_only_plain_log_names_are_read(tmp_path, name):
+    lines, reason = job_logs.read_job_log(tmp_path, name)
+    assert lines is None and reason == "missing"

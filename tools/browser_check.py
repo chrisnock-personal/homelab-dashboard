@@ -3170,7 +3170,9 @@ def job_log_checks(browser, url):
                 "task": {"started": 1798333200, "ended": 1798333500, "status": "OK", "running": False}, "message": None}
     nolog = {"name": "Weekly tidy-up", "log": None, "truncated": False, "task": None,
              "message": "This job does not keep a log yet. Only its status is read."}
-    replies = {2: short, 3: long_log, 4: nolog}
+    saved = {"name": "Health checks", "log": ["INFO: saved log line"], "truncated": False, "message": None,
+             "task": {"started": None, "ended": None, "status": "OK", "running": False}}  # a saved log with no start time
+    replies = {0: saved, 2: short, 3: long_log, 4: nolog}
     for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
@@ -3206,6 +3208,12 @@ def job_log_checks(browser, url):
         check(f"{name}: a job without a log says so, and shows no log box",
               "does not keep a log yet" in page.locator("[data-testid=job-log-missing]").inner_text()
               and page.locator("[data-testid=job-log-text]").count() == 0)
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Health checks").get_by_role("button", name="View log").click()
+        page.wait_for_selector("[data-testid=job-log-text]")
+        saved_text = page.locator("#job-log-dialog").inner_text()
+        check(f"{name}: a saved log with no start time shows its lines and no made-up date",
+              "INFO: saved log line" in saved_text and "1970" not in saved_text and "Started" not in saved_text, saved_text[:120])
         page.keyboard.press("Escape")
         page.locator(".job", has_text="Photo library backup").get_by_role("button", name="View log").click()
         page.wait_for_selector("[data-testid=job-log-text]")

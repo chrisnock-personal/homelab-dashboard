@@ -4578,7 +4578,7 @@ function openJobLog(index, name) {
   getJson(`/api/jobs/${index}/log`).then(reply => {
     if (opened !== jobLogOpened || !dialog.open) return;
     const task = reply.task;
-    const when = task ? `Started ${new Date(task.started * 1000).toLocaleString()}` + (task.ended ? `, ended ${new Date(task.ended * 1000).toLocaleString()}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
+    const when = task && task.started ? `Started ${new Date(task.started * 1000).toLocaleString()}` + (task.ended ? `, ended ${new Date(task.ended * 1000).toLocaleString()}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
     const pre = reply.log ? h("pre", { class: "log", tabindex: "0", "data-testid": "job-log-text", "aria-label": `Log of ${reply.name}` }, reply.log.join("\n")) : null;
     clear(dialog, h("div", { class: "job-log-body" },
       h("h3", { id: "job-log-title" }, reply.name),
