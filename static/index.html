@@ -3494,7 +3494,7 @@ function alertHistoryBlock() {
           h("td", { "data-label": "When" }, fmtTime(e.time * 1000)),
           h("td", { "data-label": "Service" }, e.service),
           h("td", { "data-label": "Event" }, e.event === "down" ? "Not answering" : "Recovered"),
-          h("td", { "data-label": "Sent to ntfy" }, e.sent ? "Sent" : "Failed"),
+          h("td", { "data-label": "Sent to ntfy", class: e.sent ? null : "bad" }, e.sent ? "Sent" : "Failed"),
           h("td", { "data-label": "Note", class: "note" }, e.sent ? "" : e.reason))))))
     : h("div", { class: "empty" }, alertHistory.entries.length ? "No alerts match this filter." : "No alerts in the last 30 days.");
   return h("div", { class: "alert-history-block" }, head, line, chips, table);
@@ -4199,7 +4199,7 @@ const ALARM_WORDS = { disarmed: "Off", armed_home: "Armed, home", armed_away: "A
 function fmtNum(n) { return String(Math.round(Number(n) * 10) / 10); }
 function smWord(reading) {
   if (!reading) return "";
-  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (reading.responding === false || reading.state === "unavailable") return "Not answering";
   if (reading.not_measured) return "not measured";
   if (!reading.known) return "Unknown";
   const words = reading.domain === "weather" ? { ...WEATHER_WORDS, ...(reading.words || {}) } : reading.words;
@@ -4215,19 +4215,19 @@ function smShort(reading) { return smValue(reading); }
 /* A temperature reads 15°, not 15.0 °C. */
 function smTemp(reading) {
   if (!reading) return "";
-  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (reading.responding === false || reading.state === "unavailable") return "Not answering";
   if (!reading.known) return "Unknown";
   const n = Number(reading.state);
   return Number.isFinite(n) ? `${fmtNum(n)}°` : smWord(reading);
 }
 function smPercent(reading) {
   if (!reading) return "";
-  if (reading.responding === false || reading.state === "unavailable") return "Not responding";
+  if (reading.responding === false || reading.state === "unavailable") return "Not answering";
   if (!reading.known) return "Unknown";
   const n = Number(reading.state);
   return Number.isFinite(n) ? `${fmtNum(n)}%` : smWord(reading);
 }
-function smItemWord(item) { return item.responding ? (item.known ? "" : "Unknown") : "Not responding"; }
+function smItemWord(item) { return item.responding ? (item.known ? "" : "Unknown") : "Not answering"; }
 function smBusy(item) { return smartBusy.has(item.id); }
 /* A scene is "unknown" until its first use: that is normal, not dead. */
 function smDead(item) {
@@ -4386,7 +4386,7 @@ function smClimate(item) {
 
 function smMedia(item) {
   if (smDead(item)) {
-    return [h("div", { class: "ln" }, smLabel(item), h("b", { class: "bad" }, smItemWord(item) || "Not responding"))];
+    return [h("div", { class: "ln" }, smLabel(item), h("b", { class: "bad" }, smItemWord(item) || "Not answering"))];
   }
   const out = item.volume === null || item.volume === undefined ? null : h("output", { "data-value": item.volume, "aria-label": `${item.name} volume` }, `${item.volume}%`);
   return [h("div", { class: "ln" }, smLabel(item),
@@ -4401,7 +4401,7 @@ function smMedia(item) {
 }
 
 function smItemState(item) {
-  if (smDead(item)) return smItemWord(item) || "Not responding";
+  if (smDead(item)) return smItemWord(item) || "Not answering";
   if (item.type === "alarm_control_panel") return ALARM_WORDS[item.state] || item.state;
   if (item.type === "weather") return (WEATHER_WORDS[item.state] || item.state || "").replace(/^./, c => c.toUpperCase());
   return item.state || "Unknown";
@@ -4449,7 +4449,7 @@ function smGlance() {
       h("div", { class: "v" }, home.people.length ? (inHome.length ? inHome.join(", ") : everyoneOut ? "Nobody" : "Unknown") : "Not set"),
       h("div", { class: "s" }, home.people.length ? (inHome.length ? "Is in" : everyoneOut ? "Everyone is out" : known.length ? "Some locations unknown" : "Location unknown") : "No people in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, smIco("shield"), "Alarm"),
-      h("div", { class: "v" }, home.alarm ? (home.alarm.responding === false ? "Not responding" : !home.alarm.known ? "Unknown" : ALARM_WORDS[home.alarm.state] || home.alarm.state) : "Not set"),
+      h("div", { class: "v" }, home.alarm ? (home.alarm.responding === false ? "Not answering" : !home.alarm.known ? "Unknown" : ALARM_WORDS[home.alarm.state] || home.alarm.state) : "Not set"),
       h("div", { class: "s" }, home.alarm ? "Shown only, no button" : "No alarm in smarthome.json")),
     h("div", { class: "box" }, h("div", { class: "k" }, smIco("cloud"), "Outside"),
       h("div", { class: "v" }, outside && outside.temperature !== undefined && outside.temperature !== null ? `${fmtNum(outside.temperature)}°` : outside ? smValue(outside) : "Not set"),
