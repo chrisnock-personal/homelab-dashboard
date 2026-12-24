@@ -3002,6 +3002,34 @@ def stored_data_checks(browser, url):
         site.stop()
 
 
+def header_one_checks(browser, url):
+    """#154 step 1: one header on every page, the same tabs, the logo and the Theme control (icon plus word) on each
+    of the six pages, at desktop and phone width. Sample data only."""
+    views = ["#bookmarks", "#infrastructure", "#backups", "#services", "#family", "#settings"]
+    for width, height in ((1280, 900), (390, 844)):
+        site = RealApp(with_settings=True)
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        tab_sets = []
+        for view in views:
+            page.goto(site.url + view)
+            page.wait_for_selector("header.top", state="attached")
+            page.wait_for_timeout(300)
+            name = view[1:]
+            check(f"header {width}px {name}: one header on the page", page.locator("header.top").count() == 1)
+            logo = page.locator("header.top .brand svg")
+            check(f"header {width}px {name}: logo is shown", logo.count() == 1 and logo.is_visible())
+            theme = page.locator("#theme-btn")
+            check(f"header {width}px {name}: Theme control has an icon and the word",
+                  theme.is_visible() and theme.locator("svg").count() == 1 and "Theme" in theme.inner_text(),
+                  theme.inner_text()[:40])
+            tab_sets.append(tuple(page.locator("nav.tabs a:visible").all_inner_texts()))
+        check(f"header {width}px: the same tabs on every page", len(set(tab_sets)) == 1, str(set(tab_sets))[:200])
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e and "status of 401" not in e]
+        check(f"header {width}px: no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+        site.stop()
+
+
 def touch_button_checks(browser, url):
     """#154 step 4: on a touch phone width (390 px) the VM and container actions and the Settings secret buttons are
     at least 44 px high. Sample data only; the VM action is only read, the confirm dialog is cancelled."""
@@ -4926,6 +4954,7 @@ def main():
             "history-cap": lambda: history_cap_checks(browser, url),
             "stored-data": lambda: stored_data_checks(browser, url),
             "touch-buttons": lambda: touch_button_checks(browser, url),
+            "header-one": lambda: header_one_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
