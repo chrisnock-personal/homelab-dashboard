@@ -12,6 +12,10 @@ import pytest
 # Tests never touch a real config.db: the settings database is in memory unless a test sets its own.
 os.environ.setdefault("CONFIG_DB", ":memory:")
 os.environ.setdefault("SECRETS_DB", ":memory:")
+# Data files (people, activity, history databases) go to a temporary folder, never the app folder (#201).
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="homelab-test-data-")
+os.environ["HOMELAB_DATA_DIR"] = _TEST_DATA_DIR
+atexit.register(shutil.rmtree, _TEST_DATA_DIR, True)
 
 import app as app_module  # noqa: E402
 from people import PeopleStore
@@ -39,15 +43,6 @@ def app_folder_is_not_changed_by_tests():
     after = _app_data_snapshot()
     changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
     assert not changed, f"the test run changed data files in the app folder: {changed}"
-
-
-# #201: create_app() defaults point at the app folder. Send them to a temporary folder before any test module is
-# imported, so that no test (including module-level setup) writes data files next to app.py.
-_TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="homelab-test-data-"))
-atexit.register(shutil.rmtree, _TEST_DATA_DIR, True)
-for _name, _value in list(app_module.create_app.__kwdefaults__.items()):
-    if isinstance(_value, Path) and _value.parent == app_module.BASE_DIR:
-        app_module.create_app.__kwdefaults__[_name] = _TEST_DATA_DIR / _value.name
 
 
 NODE = "pve-node"

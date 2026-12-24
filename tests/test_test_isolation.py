@@ -1,7 +1,11 @@
-"""Guard for #201: the default data-file paths of create_app() must not point into the app folder during tests."""
+"""Guard for #201: during tests, the app keeps its data files in a temporary folder, never in the app folder."""
 from pathlib import Path
 
 import app as app_module
+
+
+def test_data_folder_is_not_the_app_folder():
+    assert app_module.DATA_DIR != app_module.BASE_DIR, "tests must set HOMELAB_DATA_DIR before the app is imported"
 
 
 def test_default_data_files_are_not_in_the_app_folder():
