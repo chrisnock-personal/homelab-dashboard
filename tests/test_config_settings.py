@@ -141,3 +141,9 @@ def test_plan_speeds_are_optional_numbers_in_mbit_per_second():
 def test_speedtest_route_sends_the_plan_speeds_or_none(tmp_path):
     from app import _plan_speed
     assert _plan_speed("100") == 100.0 and _plan_speed("") is None and _plan_speed("abc") is None and _plan_speed("-1") is None
+
+
+def test_every_setting_on_the_page_can_be_saved():
+    """A field missing from STORED_KEYS shows on the Settings tab but answers 500 on save."""
+    assert [f.key for f in config_fields.FIELDS if f.key not in config_store.STORED_KEYS] == []
+    assert len(config_store.STORED_KEYS) == len(set(config_store.STORED_KEYS))
