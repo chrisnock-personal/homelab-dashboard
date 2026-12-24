@@ -2893,6 +2893,43 @@ def settings_day_checks(browser, url):
     site.stop()
 
 
+def activity_cap_checks(browser, url):
+    """#195: Settings, Advanced: the activity log size cap is refused in the field when it is not a whole number of MB
+    or is out of range, and a valid value is saved and shown back. Desktop and phone widths; sample data only."""
+    for width, height in ((1280, 900), (390, 844)):
+        site = RealApp(with_settings=True)
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "advanced")
+        row = page.locator(".cfg-row", has_text="Activity log size cap (MB)")
+        row.wait_for()
+        card = page.locator("section.block", has=row)
+        field = row.locator("input")
+
+        def stored_value():
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            return next((i["value"] for i in stored["items"] if i["key"] == "ACTIVITY_LOG_CAP_MB"), "")
+
+        before = stored_value()
+        field.fill("-5")
+        card.get_by_role("button", name=re.compile(r"^Save")).click()
+        row.locator("[role=alert]").wait_for()
+        alert = row.locator("[role=alert]").inner_text()
+        check(f"activity cap {width}px: a negative value is refused in the field, and nothing is saved",
+              "0 for no limit" in alert and stored_value() == before, alert[:200])
+        field.fill("50")
+        card.get_by_role("button", name=re.compile(r"^Save")).click()
+        for _ in range(50):
+            if stored_value() == "50":
+                break
+            time.sleep(0.1)
+        check(f"activity cap {width}px: a valid value is saved", stored_value() == "50", f"stored {stored_value()!r}")
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"activity cap {width}px: no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+        site.stop()
+
+
 def vm_memory_host_checks(browser, url):
     """#208: Settings, Proxmox hosts: VM memory from hosts with a name that is not a Container host is refused in the field;
     a name from Container hosts is saved. Sample addresses only (192.0.2.11); a temporary settings folder."""
@@ -4645,6 +4682,7 @@ def main():
             "settings-days": lambda: settings_day_checks(browser, url),
             "restart-notice": lambda: restart_notice_checks(browser, url),
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
+            "activity-cap": lambda: activity_cap_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
