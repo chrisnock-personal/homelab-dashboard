@@ -100,6 +100,13 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 /* Filter chips wrap (c3fe4cd review): on a phone the last chip was cut off with no sign of a scroll. */
 .job-chips{display:flex;flex-wrap:wrap;gap:8px}
 .job-chips button{min-height:44px;white-space:nowrap}
+/* Job run log pop-up (#219): centred by the browser's modal dialog, a monospace log box that scrolls. */
+#job-log-dialog{width:min(760px,94vw);max-height:86vh;border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
+#job-log-dialog::backdrop{background:rgba(0,0,0,.45)}
+#job-log-dialog .job-log-body{padding:16px 18px;display:grid;gap:10px}
+#job-log-dialog pre.log{font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;max-height:min(640px,60vh);margin:0;padding:10px 12px;border-radius:8px;background:var(--surface-2,#0e1420);color:var(--text)}
+#job-log-dialog .job-log-actions{display:flex;justify-content:flex-end}
+.job-log-btn{min-height:44px;justify-self:start}
 .job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
 .alert-filters{display:flex;flex-wrap:wrap;gap:8px}
 .alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
@@ -827,6 +834,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 
 <dialog id="form-dialog" aria-labelledby="form-title"></dialog>
 <dialog id="signin-dialog" class="signin" aria-labelledby="signin-title"></dialog>
+<dialog id="job-log-dialog" aria-labelledby="job-log-title"></dialog>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
@@ -4556,7 +4564,27 @@ function jobCard(job) {
       : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.result || job.words),
           job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
     job.restore ? h("p", { class: `restore ${job.restore.state}` }, h("span", {}, job.restore.label), job.restore.detail ? h("span", { class: "sm" }, ` · ${job.restore.detail}`) : null) : null,
-    job.note ? h("span", { class: "sm" }, job.note) : null);
+    job.note ? h("span", { class: "sm" }, job.note) : null,
+    job.index !== undefined ? h("button", { type: "button", class: "job-log-btn", "data-testid": "job-log-open", onclick: () => openJobLog(job.index, job.name) }, "View log") : null);
+}
+/* The newest run's log, in a centred pop-up (#219). Secrets are removed by the server; the text is shown as plain text. */
+function openJobLog(index, name) {
+  const dialog = $("job-log-dialog");
+  const close = h("button", { type: "button", onclick: () => dialog.close() }, "Close");
+  clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, name), h("div", { class: "empty" }, "Loading…")));
+  dialog.showModal();
+  getJson(`/api/jobs/${index}/log`).then(reply => {
+    const task = reply.task;
+    const when = task ? `Started ${new Date(task.started * 1000).toLocaleString()}` + (task.ended ? `, ended ${new Date(task.ended * 1000).toLocaleString()}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
+    const pre = reply.log ? h("pre", { class: "log", tabindex: "0", "data-testid": "job-log-text", "aria-label": `Log of ${reply.name}` }, reply.log.join("\n")) : null;
+    clear(dialog, h("div", { class: "job-log-body" },
+      h("h3", { id: "job-log-title" }, reply.name),
+      when ? h("span", { class: "sm" }, when) : null,
+      pre ?? h("p", { class: "empty", "data-testid": "job-log-missing" }, reply.message || "No log."),
+      reply.truncated ? h("span", { class: "sm" }, "Older lines are left out. The newest lines are shown.") : null,
+      h("div", { class: "job-log-actions" }, close)));
+    if (pre) pre.scrollTop = pre.scrollHeight; // opens at the end of the run
+  }).catch(err => clear(dialog, h("div", { class: "job-log-body" }, h("div", { class: "notice err", role: "alert" }, err.message), h("div", { class: "job-log-actions" }, close))));
 }
 function renderJobs() {
   const view = $("backups-view");
