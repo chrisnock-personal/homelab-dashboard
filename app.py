@@ -2253,7 +2253,7 @@ def create_app(
         ended = task.get("endtime")
         return {"name": job["name"], "log": shown, "truncated": cut, "message": None,
                 "task": {"started": task["starttime"], "ended": ended, "status": task.get("status") or "",
-                         "running": jobs.is_running(task)}}
+                         "running": backups.is_running(task)}}
 
     def proxmox_runs(tasks_allowed: bool) -> dict[str, Any]:
         """Schedule, retention, next and last run of the VM backups. Read-only; what is refused is left out."""

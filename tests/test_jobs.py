@@ -73,6 +73,21 @@ def test_api_reads_schedule_and_last_run(tmp_path):
     assert got[1]["state"] == "not_checked"
 
 
+def test_api_returns_the_log_of_the_newest_backup_run(tmp_path):
+    routes = healthy_routes()
+    start = time.time() - 3600
+    routes[f"/api2/json/nodes/{NODE}/tasks"] = [
+        {"upid": "UPID:a", "type": "vzdump", "id": "101", "starttime": start, "endtime": start + 60, "status": "OK"}]
+    routes[f"/api2/json/nodes/{NODE}/tasks/UPID:a/log"] = [{"n": 1, "t": "INFO: start"}, {"n": 2, "t": "password=VALUE"}]
+    client = client_for(tmp_path, routes, write(tmp_path, VM_JOB, {"name": "Other"}))
+    reply = client.get("/api/jobs/0/log")
+    assert reply.status_code == 200
+    assert reply.json()["log"] == ["INFO: start", "[line removed: it may hold a secret]"]
+    assert reply.json()["task"]["running"] is False and reply.json()["task"]["status"] == "OK"
+    other = client.get("/api/jobs/1/log").json()
+    assert other["log"] is None and "does not keep a log" in other["message"]
+
+
 def test_api_says_not_read_when_refused(tmp_path):
     client = client_for(tmp_path, healthy_routes(), write(tmp_path, VM_JOB), status_overrides={"/cluster/backup": 403, "/tasks": 403})
     got = client.get("/api/jobs").json()["jobs"][0]
