@@ -68,7 +68,14 @@ class OutageLog:
     def set_last_round(self, at: int) -> None:
         with self._lock:
             self._db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_round', ?)", (int(at),))
+            # The first round ever recorded: days before it are "no data" on the card, not healthy (#184).
+            self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('first_round', ?)", (int(at),))
             self._db.commit()
+
+    def first_round(self) -> Optional[int]:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = 'first_round'").fetchone()
+        return row[0] if row else None
 
     def drop_open(self) -> None:
         """Forget an outage that is still open when its end cannot be known (checks stopped or addresses changed)."""
@@ -123,9 +130,11 @@ class Monitor:
         self._fails = 0
         self._streak_started: Optional[int] = None
         self.last_check: Optional[int] = None
+        self.failing = 0  # addresses that failed in the last round (#184: shown as Checking, not as an outage)
 
     def round(self, now: int, results: dict[str, bool]) -> None:
         self.last_check = now
+        self.failing = sum(1 for ok in results.values() if not ok)
         if not results:
             return
         previous = self.log.last_round()
@@ -151,8 +160,9 @@ class Monitor:
         self.round(now, {host: probe_fn(host) for host in self.targets})
 
 
-def state_of(log: OutageLog, now: float, last_check: Optional[int]) -> dict:
-    """What the card shows: down since, or up since, plus the outages of the last 30 days."""
+def state_of(log: OutageLog, now: float, last_check: Optional[int], failing: int = 0) -> dict:
+    """What the card shows: down since, or up since, plus the outages of the last 30 days. 'failing' is how many
+    addresses failed in the last round; 'watch_since' is the first round ever recorded (None before any)."""
     rows = log.recent(now)
     open_outage = log.open_outage()
     if open_outage:
@@ -161,5 +171,6 @@ def state_of(log: OutageLog, now: float, last_check: Optional[int]) -> dict:
         state, since = "up", log.last_end()
     return {
         "state": state, "since": since, "last_check": last_check, "keep_days": KEEP_DAYS,
+        "failing": failing, "watch_since": log.first_round(),
         "outages": [{"started": s, "ended": e, "seconds": (e - s) if e is not None else None} for _, s, e in rows],
     }
