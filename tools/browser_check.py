@@ -1617,10 +1617,13 @@ def host_report_checks(browser, url):
         check(f"{name}: a Physical machine's hourly Failing badge is one badge, the worse of the two",
               page.locator("#linux .linux-card[aria-label='pi-01'] .badge", has_text="Failing").count() == 1
               and page.locator("#linux .linux-card[aria-label='pi-01'] .badge").count() == 1)
+        page.locator("#vms .card.vm:has-text('vm_example_d') button.info-tip").click()
+        page.wait_for_selector("#attention-modal:not([hidden])")
         check(f"{name}: a Linux machine that is a VM is not a Physical card; its VM card carries its warning",
               page.locator("#linux .linux-card[aria-label='vm_example_d']").count() == 0
               and page.locator("#vms .card.vm:has-text('vm_example_d') .badge", has_text="Needs attention").count() == 1
-              and "Inside the VM: disk /srv 94% full" in page.inner_text("#vms .card.vm:has-text('vm_example_d')"))
+              and "vm_example_d: disk /srv 94% full" in page.inner_text("#attention-list"), page.inner_text("#attention-list")[:300].replace("\n", " | "))
+        page.keyboard.press("Escape")
         check(f"{name}: a Linux machine linked to a VM by name in Settings shows inside that VM",
               page.locator("#vms .card.vm:has-text('vm_example_c') .inside-vm").count() == 1
               and page.locator("#linux .linux-card[aria-label='lab-vm-b']").count() == 0)
@@ -1694,9 +1697,12 @@ def attention_checks(browser, url):
     page.wait_for_selector("#linux:visible")
     page.wait_for_selector("#vms .card.vm")
     vms_pill = page.inner_text("#vms .fold-pill") if page.locator("#vms .fold-pill").count() else ""
-    check("attention: a VM with an unreachable linked machine is Needs attention, and says why",
+    page.locator("#vms .card.vm:has-text('vm_example_c') button.info-tip").click()
+    page.wait_for_selector("#attention-modal:not([hidden])")
+    check("attention: a VM with an unreachable linked machine is Needs attention, and its i button says why",
           page.locator("#vms .card.vm:has-text('vm_example_c') .badge", has_text="Needs attention").count() == 1
-          and "Inside the VM: not answering" in page.inner_text("#vms .card.vm:has-text('vm_example_c')"))
+          and "lab-vm-b" in page.inner_text("#attention-list") and "not answering" in page.inner_text("#attention-list"))
+    page.keyboard.press("Escape")
     check("attention: the VM heading counts the VM with an unreachable machine and the hourly warning",
           "2 need attention" in vms_pill, vms_pill)
     check("attention: the VM heading is not All good when a VM needs attention", "All good" not in vms_pill)
@@ -1728,6 +1734,141 @@ def attention_checks(browser, url):
     check("attention quiet: with nothing to act on, the Physical section is folded and says All good",
           page.evaluate("document.getElementById('linux').classList.contains('collapsed')") and "All good" in page.inner_text("#linux .fold-pill"))
     check("attention quiet: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
+def attention_reasons_checks(browser, url):
+    """Issue #226: every "Needs attention" or "Failing" badge (VM and physical cards, section headings and the top line)
+    has a small i button. It opens a pop-up that lists each item needing attention: the machine, the reason in plain
+    words, and a jump to its card where there is one. Keyboard, Escape, Close, phone width, and the card's history
+    pop-up stays shut. Sample data only (vm_example_a, vm_example_c, lab-vm-b, pi-01, vm_example_d)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 2, "lists_stale": False, "os": "debian 12"}
+
+    def machines(lab_status, lab_reasons, lab_error=None, pi=("up", [])):
+        return {"machines": [
+            {"name": "pi-01", "status": pi[0], "reasons": pi[1], "figures": figs, "at": now - 60, "stale": False, "error": None},
+            {"name": "lab-vm-b", "status": lab_status, "reasons": lab_reasons, "figures": figs, "at": now - 60, "stale": False, "error": lab_error},
+            {"name": "vm_example_d", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+
+    quiet_hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": []}
+    flagged_hourly = {**quiet_hourly, "hosts": [{"name": "vm_example_c", "status": "warning", "reasons": ["backup late"]}]}
+    many = ["2 security updates", "reboot needed", "disk /srv 94% full"]
+
+    def vm_tip(page, vm):
+        return page.locator(f"#vms .card.vm:has-text('{vm}') button.info-tip")
+
+    def pop(page):
+        return page.locator("#attention-modal:not([hidden])")
+
+    def open_pop(page, locator):
+        locator.click()
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        return page.inner_text("#attention-list")
+
+    # 1. The owner's case: the card names no reason, its i button opens the pop-up with the machine, the reason and a jump.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("warning", ["2 security updates"]), "/api/host-report": quiet_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#vms .card.vm")
+    card_text = page.locator("#vms .card.vm:has-text('vm_example_c')").inner_text()
+    check("attention tip: the VM card has an i button beside its badge", vm_tip(page, "vm_example_c").count() == 1)
+    check("attention tip: the card itself does not list the reason", "2 security updates" not in card_text, card_text[:200])
+    items = open_pop(page, vm_tip(page, "vm_example_c"))
+    check("attention tip: the pop-up names the linked machine and its reason", "lab-vm-b" in items and "2 security updates" in items, items[:300])
+    check("attention tip: the pop-up says which VM the machine sits on", "vm_example_c" in items, items[:300])
+    check("attention tip: the pop-up has a jump to the VM card", page.locator("#attention-list .btn-jump").count() >= 1)
+    check("attention tip: opening it does not open the VM history pop-up", page.is_hidden("#history-modal"))
+    page.keyboard.press("Escape")
+    check("attention tip: Escape closes the pop-up", page.is_hidden("#attention-modal"))
+    check("attention tip: focus goes back to the i button", page.evaluate("document.activeElement && document.activeElement.classList.contains('info-tip')"))
+    open_pop(page, vm_tip(page, "vm_example_c"))
+    page.click("#attention-close")
+    check("attention tip: Close closes the pop-up", page.is_hidden("#attention-modal"))
+    check("attention tip: a healthy VM card has no i button", vm_tip(page, "vm_example_a").count() == 0)
+    check("attention tip: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 2. The top line and the VM heading each have an i button that lists the same items.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("warning", ["2 security updates"]), "/api/host-report": quiet_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#attention-block .attn")
+    top = open_pop(page, page.locator("#attention-block button.info-tip"))
+    check("attention tip: the top line's i button lists the VM and the reason", "vm_example_c" in top and "2 security updates" in top, top[:300])
+    page.click("#attention-close")
+    heading = open_pop(page, page.locator("#vms .head-l button.info-tip"))
+    check("attention tip: the VM heading's i button lists the reason", "2 security updates" in heading, heading[:300])
+    page.keyboard.press("Escape")
+    check("attention tip: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 3. Unreachable: the error is in the pop-up. Several reasons: every one is listed, with the hourly check.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("unreachable", [], "not answering; last values"), "/api/host-report": quiet_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#vms .card.vm")
+    items = open_pop(page, vm_tip(page, "vm_example_c"))
+    check("attention tip: an unreachable linked machine shows its error in the pop-up", "not answering; last values" in items and "lab-vm-b" in items, items[:300])
+    page.keyboard.press("Escape")
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("warning", many), "/api/host-report": flagged_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#vms .card.vm")
+    items = open_pop(page, vm_tip(page, "vm_example_c"))
+    check("attention tip: every reason is listed, not only the first", all(r in items for r in many), items[:400])
+    check("attention tip: the hourly reason is listed too", "backup late" in items, items[:400])
+    page.keyboard.press("Escape")
+    check("attention tip: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 4. A physical machine card with its own warning: its i button names the machine and the reason.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("up", [], pi=("warning", ["reboot needed"])), "/api/host-report": quiet_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#linux .card")
+    items = open_pop(page, page.locator("#linux .card:has-text('pi-01') button.info-tip"))
+    check("attention tip: a physical machine's i button names it and the reason", "pi-01" in items and "reboot needed" in items, items[:300])
+    page.keyboard.press("Escape")
+    check("attention tip: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 5. Keyboard: Enter and Space open it on the focused i button; Go to card closes it and lands on the card.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("warning", ["2 security updates"]), "/api/host-report": quiet_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#vms .card.vm")
+    vm_tip(page, "vm_example_c").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#attention-modal:not([hidden])")
+    check("attention tip keyboard: Enter on the i button opens it", not page.is_hidden("#attention-modal"))
+    page.keyboard.press("Escape")
+    vm_tip(page, "vm_example_c").focus()
+    page.keyboard.press("Space")
+    page.wait_for_selector("#attention-modal:not([hidden])")
+    check("attention tip keyboard: Space on the i button opens it", not page.is_hidden("#attention-modal"))
+    page.click("#attention-list .btn-jump")
+    check("attention tip: Go to card closes the pop-up", page.is_hidden("#attention-modal"))
+    on_card = page.evaluate("(() => { const c = document.activeElement && document.activeElement.closest('#vms .card.vm'); return !!c && c.innerText.includes('vm_example_c'); })()")
+    check("attention tip: Go to card lands on the VM card and does not open its history", on_card and page.is_hidden("#history-modal"), f"on_card={on_card}")
+    check("attention tip keyboard: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # 6. Phone width: the pop-up fits the screen and the page does not scroll sideways.
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark")
+    install_routes(page, overrides={"/api/linux-machines": machines("warning", many), "/api/host-report": flagged_hourly})
+    page.goto(url + "#infrastructure")
+    page.wait_for_selector("#vms .card.vm")
+    open_pop(page, vm_tip(page, "vm_example_c"))
+    box = page.locator("#attention-modal .modal").bounding_box()
+    check("attention tip, phone: the pop-up fits the width", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, str(box))
+    page.keyboard.press("Escape")
+    check("attention tip, phone: no horizontal overflow", page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+    check("attention tip, phone: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
 
 
@@ -4370,6 +4511,7 @@ def main():
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
             "attention": lambda: attention_checks(browser, url),
+            "attention-reasons": lambda: attention_reasons_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),

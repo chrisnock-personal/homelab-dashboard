@@ -304,6 +304,10 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
   section.block.collapsed .head-tools > .refresh-one{grid-column:1;grid-row:5;justify-self:start}
 }
 .fold-pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;white-space:nowrap;background:var(--surface2);color:var(--text2)}
+.info-tip{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:6px;padding:0;border-radius:50%;border:1px solid currentColor;background:var(--surface);color:var(--accent);font-size:13px;font-weight:700;line-height:1;flex:none;vertical-align:middle}
+.badge-row{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.attn-list{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font-size:14px;overflow-wrap:anywhere}
+.attn-list li{padding:10px 12px;border:1px solid var(--border);border-radius:10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .fold-pill.fold-good{background:var(--goodbg);color:var(--good)}
 .fold-pill.fold-warn{background:var(--warnbg);color:var(--warn)}
 .fold-pill.fold-bad{background:var(--badbg);color:var(--bad)}
@@ -834,6 +838,15 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </div>
 </div>
 
+<div class="modal-backdrop" id="attention-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="attention-title">
+    <div class="logs-head">
+      <div><h3 id="attention-title">Needs attention</h3><div class="sm">Each item below needs a look. Close or Esc returns you to the page.</div></div>
+      <div class="logs-controls"><button type="button" id="attention-close">Close</button></div>
+    </div>
+    <ul class="attn-list" id="attention-list"></ul>
+  </div>
+</div>
 <div class="modal-backdrop" id="logs-modal" hidden>
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="logs-title">
     <div class="logs-head">
@@ -1164,6 +1177,11 @@ function attentionItems() {
     const p = pct(vm.mem, vm.maxmem);
     if (p >= WARN_PCT) items.push(`${vm.name} memory ${p}%`);
   }
+  const M = hourlyMatch();
+  for (const vm of store.vms && store.vms.data || []) {
+    const why = vmEntries(vm, M);
+    if (why.length) items.push(`${vm.name}: ${why.map(e => `${e.who}: ${e.why}`).join("; ")}`); // a linked machine or hourly check says so (#226)
+  }
   for (const vm of store.vms && store.vms.data || []) {
     const b = backupOf(vm);
     if (!b || !store.backups || store.backups.error) continue;
@@ -1314,7 +1332,7 @@ function foldLabel(sec) { return sec.dataset.foldAction ? `${sec.dataset.foldAct
 /* "1 needs attention", "2 need attention" (#146). */
 function needsAttention(n) { return `${n} ${n === 1 ? "needs" : "need"} attention`; }
 /* A folded section shows a state pill and what its Show control opens. level: good, warn, bad or "". */
-function setFoldState(id, level, pill, action) {
+function setFoldState(id, level, pill, action, why, title) {
   const sec = $(id), head = sec && sec.querySelector(".head-l");
   if (!head) return;
   let tag = head.querySelector(".fold-pill");
@@ -1322,6 +1340,11 @@ function setFoldState(id, level, pill, action) {
   tag.className = `fold-pill${level ? ` fold-${level}` : ""}`;
   tag.textContent = pill || "";
   tag.hidden = !pill;
+  // The i button lists each item that needs attention (#226); there is none when nothing does.
+  const old = head.querySelector(".info-tip");
+  if (old) old.remove();
+  const tip = infoTip(why, title || "this section");
+  if (tip) tag.after(tip);
   sec.dataset.foldAction = action || "";
   const btn = sec.querySelector(".collapse-btn");
   if (btn && sec.classList.contains("collapsed")) btn.textContent = foldLabel(sec);
@@ -1627,7 +1650,8 @@ function renderLinux() {
   setDefaultOpen("linux", attention > 0 || failed || problems.length > 0);
   const level = failed && !rows.length ? "bad" : attention ? (worst >= 2 ? "bad" : "warn") : rows.length ? "good" : problems.length ? "warn" : "";
   const pill = failed && !rows.length ? "Could not be read" : attention ? needsAttention(attention) : problems.length ? `${problems.length} not used` : rows.length ? "All good" : "";
-  setFoldState("linux", level, pill, total ? `Show ${total} machine${total === 1 ? "" : "s"}` : "");
+  const linuxWhy = [...M.physical.flatMap(m => linuxEntries(m, M.verdicts.get(`linux:${m.name}`) || [])), ...M.other.flatMap(r => r.status !== "good" && (r.reasons || []).length ? [{ who: r.name, why: r.reasons.join(", ") }] : [])];
+  setFoldState("linux", level, pill, total ? `Show ${total} machine${total === 1 ? "" : "s"}` : "", linuxWhy, "physical machines");
   $("linux-sub").textContent = total ? `Read-only, over SSH · ${total - physNeeds} up · ${physNeeds} need attention` : "";
   clear($("linux-notice"), errorNotice(entry, "Physical machines"), oldHostNote(),
     problems.length ? h("div", { class: "notice warn", role: "status" }, h("b", {}, "Not used. "), problems.join(". ")) : null);
@@ -1650,7 +1674,7 @@ function renderLinux() {
         onclick: (e) => openLinuxCard(m.name, e.currentTarget, e),
         onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openLinuxHistory(m.name, e.currentTarget); } } },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, m.name), h("div", { class: "sm" }, f && f.os ? f.os : "Linux machine")),
-        cardBadge(h("span", { class: `badge ${badgeCls}` }, word), rowsHere)),
+        h("span", { class: "badge-row" }, cardBadge(h("span", { class: `badge ${badgeCls}` }, word), rowsHere), infoTip(linuxEntries(m, rowsHere), m.name))),
       hourlyBlock(rowsHere),
       ...linuxReadings(m, true));
   }), otherLine);
@@ -2015,7 +2039,7 @@ function renderAttention() {
   if (!items.length) {
     clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, store.backups ? "Nothing needs attention right now." : "Backups are still being checked.")));
   } else {
-    clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, items.join(" · "))));
+    clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, items.join(" · ")), infoTip(items.map(s => ({ who: s })), "all items")));
   }
 }
 
@@ -2160,6 +2184,53 @@ for (const b of document.querySelectorAll("#vm-kind button")) b.addEventListener
   for (const o of document.querySelectorAll("#vm-kind button")) o.setAttribute("aria-pressed", String(o === b));
   renderVms();
 });
+/* Why a VM needs attention, in plain words (#226): each linked machine that is not up, and each hourly check with a
+   problem. An entry names the item, its reason, the VM it sits on and the card to jump to. A healthy item adds nothing. */
+function vmEntries(vm, M) {
+  const out = [];
+  for (const m of M.insideOf.get(vm.name) || []) {
+    if (m.status === "up") continue;
+    const why = m.reasons && m.reasons.length ? m.reasons.join(", ") : (m.error || "not answering");
+    out.push({ who: m.name, why, where: vm.name, jump: vmKey(vm) });
+  }
+  for (const r of M.verdicts.get(`vm:${vm.name}`) || []) {
+    if (r.status === "good" || !(r.reasons || []).length) continue;
+    out.push({ who: `hourly check ${r.name}`, why: r.reasons.join(", "), where: vm.name, jump: vmKey(vm) });
+  }
+  return out;
+}
+/* The same for a physical machine card: its own reasons or error, and its hourly checks. */
+function linuxEntries(m, rows) {
+  const out = [];
+  if (m.status !== "up") out.push({ who: m.name, why: m.reasons && m.reasons.length ? m.reasons.join(", ") : (m.error || "not answering") });
+  for (const r of rows) if (r.status !== "good" && (r.reasons || []).length) out.push({ who: `hourly check ${r.name}`, why: r.reasons.join(", ") });
+  return out;
+}
+/* The i button beside a Needs attention or Failing badge (#226). No button when nothing needs attention. */
+function infoTip(entries, title) {
+  if (!entries || !entries.length) return null;
+  return h("button", { type: "button", class: "info-tip", "aria-label": `Show why: ${title}`, "aria-haspopup": "dialog",
+    onclick: (e) => { e.stopPropagation(); e.preventDefault(); openAttention(entries, title, e.currentTarget); } }, "i");
+}
+let attentionOpener = null;
+function openAttention(entries, title, opener) {
+  attentionOpener = opener || null;
+  $("attention-title").textContent = `Needs attention: ${title}`;
+  clear($("attention-list"), entries.map(e => h("li", {}, h("span", {}, e.who ? h("b", {}, e.who) : null, e.who && e.why ? ": " : "", e.why || ""),
+    e.where ? h("span", { class: "sm" }, ` on ${e.where}`) : null,
+    e.jump ? h("button", { type: "button", class: "btn-jump", onclick: () => { closeAttention(); jumpTo(e.jump); } }, "Go to card") : null)));
+  $("attention-modal").hidden = false;
+  $("attention-close").focus();
+}
+function closeAttention() {
+  $("attention-modal").hidden = true;
+  if (attentionOpener && attentionOpener.isConnected) attentionOpener.focus();
+  attentionOpener = null;
+}
+function jumpTo(key) {
+  const el = [...document.querySelectorAll("[data-find]")].find(x => x.dataset.find === key);
+  if (el) { if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1"); el.scrollIntoView({ block: "center" }); el.focus({ preventScroll: true }); }
+}
 function vmRank(vm, M) {
   const rows = M.verdicts.get(`vm:${vm.name}`) || [];
   const inside = M.insideOf.get(vm.name) || [];
@@ -2182,9 +2253,10 @@ function renderVms() {
   const vmRanks = all.map(v => vmRank(v, M));
   const vmAttn = vmRanks.filter(r => r >= 1).length;
   if (vmState[0] === "good" && vmAttn) vmState = [Math.max(...vmRanks) >= 2 ? "bad" : "warn", needsAttention(vmAttn)];
+  const vmWhyAll = all.flatMap(v => vmEntries(v, M));
   const running = all.filter(v => v.status === "running").length;
   $("vm-sub").textContent = all.length ? `${running} running · ${all.length - running} stopped` : "";
-  setFoldState("vms", vmState[0], vmState[1], all.length ? `Show ${all.length} machine${all.length === 1 ? "" : "s"}` : "");
+  setFoldState("vms", vmState[0], vmState[1], all.length ? `Show ${all.length} machine${all.length === 1 ? "" : "s"}` : "", vmWhyAll, "VMs");
   if (!list.length) { clear($("vms-body"), h("div", { class: "empty" }, all.length ? "No matching VMs." : "No VMs on this node.")); return; }
   clear($("vms-body"), list.map(vm => {
     const isRunning = vm.status === "running";
@@ -2208,9 +2280,8 @@ function renderVms() {
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
         onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
-      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), cardBadge(liveBadge, rowsHere)),
+      h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), h("span", { class: "badge-row" }, cardBadge(liveBadge, rowsHere), infoTip(vmEntries(vm, M), vm.name))),
       hourlyBlock(rowsHere),
-      insideBad.length ? h("div", { class: "sm" }, `Inside the VM: ${insideBad.flatMap(m => m.status === "warning" && m.reasons && m.reasons.length ? m.reasons : [m.error || "not answering"]).join(", ")}`) : null,
       h("div", { class: "stat" }, h("span", {}, "CPU"), h("span", {}, `${vm.cpu}%`)), bar(cpuP),
       h("div", { class: "stat" }, h("span", {}, "Memory"), h("span", {}, memText)), bar(memP, fromVm && memP >= WARN_PCT ? "w" : "plain"), memNote,
       isLxc && vm.maxdisk > 0 ? h("div", { class: "stat" }, h("span", {}, "Disk"), h("span", {}, `${vm.disk} / ${vm.maxdisk} GB`)) : null, backupLine(vm),
@@ -4805,6 +4876,8 @@ document.addEventListener("click", (e) => {
 });
 $("confirm-modal").addEventListener("click", (e) => { if (e.target.id === "confirm-modal") closeConfirm(); });
 $("logs-modal").addEventListener("click", (e) => { if (e.target.id === "logs-modal") closeLogs(); });
+$("attention-modal").addEventListener("click", (e) => { if (e.target.id === "attention-modal") closeAttention(); });
+$("attention-close").addEventListener("click", closeAttention);
 document.addEventListener("visibilitychange", () => {
   if (!historyTarget) return;
   if (document.hidden) stopHistoryTimer();
@@ -4823,6 +4896,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key !== "Escape") return;
   if (!$("logs-export-menu").hidden) { closeExportMenu(true); return; }
+  if (!$("attention-modal").hidden) { closeAttention(); return; }
   if (!$("history-modal").hidden) { closeHistory(); return; }
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
