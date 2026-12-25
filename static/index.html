@@ -2688,6 +2688,10 @@ function pngSvgImage(svg) {
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
   });
 }
+/* Saved time for the picture: "2026-12-25 12:30 UTC" (no seconds, milliseconds or T/Z). */
+function pngSavedAt(iso) { return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`; }
+/* The stats line for one chart, with a separator between figures so they do not run together. */
+function pngStats(fig) { return [...fig.querySelectorAll(".hstats > span")].map(sp => sp.textContent.trim()).join("   ·   "); }
 async function historyPng() {
   const figs = [...document.querySelectorAll("#history-body .hchart")];
   if (!figs.length || !historyData) return;
@@ -2707,7 +2711,7 @@ async function historyPng() {
   ctx.fillStyle = colour("--muted", "#8597B2");
   ctx.font = `${16 * s}px ${font}`;
   const made = new Date().toISOString();
-  ctx.fillText(`Range: ${RANGE_WORDS[historyWindow]} · Saved ${made} (times in UTC)`, pad, pad + 56 * s);
+  ctx.fillText(`Range: ${RANGE_WORDS[historyWindow]} · Saved ${pngSavedAt(made)}`, pad, pad + 56 * s);
   let y = head;
   for (const fig of figs) {
     ctx.fillStyle = colour("--text", "#EAF1FB");
@@ -2715,7 +2719,7 @@ async function historyPng() {
     ctx.fillText(fig.querySelector("figcaption").textContent, pad, y + 22 * s);
     ctx.fillStyle = colour("--muted", "#8597B2");
     ctx.font = `${15 * s}px ${font}`;
-    ctx.fillText(fig.querySelector(".hstats").textContent, pad, y + 44 * s);
+    ctx.fillText(pngStats(fig), pad, y + 44 * s);
     const svg = fig.querySelector("svg");
     if (svg) ctx.drawImage(await pngSvgImage(svg), pad, y + capH);
     else { ctx.fillText("no data", pad, y + capH + 30 * s); }

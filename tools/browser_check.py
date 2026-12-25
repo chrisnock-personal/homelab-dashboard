@@ -1408,6 +1408,11 @@ def chart_png_checks(browser, url):
         check(f"chart PNG {theme}: the save asks no other address", not outside, "; ".join(outside[:2]))
         check(f"chart PNG {theme}: no console errors", not errors, "; ".join(errors[:2]))
         hashes[theme] = hashlib.sha256(data).hexdigest()
+        if theme == "dark":
+            saved = page.evaluate("() => pngSavedAt('2026-12-25T12:30:45.123Z')")
+            check("chart PNG: saved time reads like 2026-12-25 12:30 UTC", saved == "2026-12-25 12:30 UTC", saved)
+            stats = page.evaluate("() => pngStats(document.querySelector('#history-body .hchart'))")
+            check("chart PNG: the three figures on the stats line are separated", stats.count("   ·   ") == 2, stats)
         ctx.close()
     check("chart PNG: the picture changes with the theme", hashes["dark"] != hashes["light"])
 
