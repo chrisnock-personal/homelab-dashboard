@@ -154,3 +154,18 @@ def test_a_group_item_record_counts_for_that_item_only(tmp_path):
     group = client.get("/api/jobs").json()["jobs"][1]
     states = {item["name"]: item["restore"]["state"] for item in group["items"]}
     assert states == {"Files": "tested", "Logs": "never"} and group["restore"]["state"] == "never"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("result", ["passed"]), ("result", {"value": "passed"}), ("copy", ["stored"]), ("copy", {"value": "method"}),
+])
+def test_a_list_or_object_is_refused_with_422_not_a_server_error(field, value):
+    with pytest.raises(restore_tests.RestoreTestError) as caught:
+        restore_tests.check_request(good(**{field: value}), LISTED, TODAY, NOW)
+    assert caught.value.status == 422
+
+
+def test_a_list_as_the_job_name_is_refused_with_404(tmp_path):
+    with pytest.raises(restore_tests.RestoreTestError) as caught:
+        restore_tests.check_request(good(job=["Proxy"]), LISTED, TODAY, NOW)
+    assert caught.value.status == 404

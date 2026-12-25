@@ -121,10 +121,10 @@ def check_request(body: Any, listed: list[dict[str, Any]], today: date, now: flo
     if day > today:
         raise RestoreTestError(422, "The date is in the future. Nothing was saved.")
     result = body.get("result")
-    if result not in RESULTS:
+    if not isinstance(result, str) or result not in RESULTS:  # a list or object would fail the lookup itself
         raise RestoreTestError(422, "Choose passed or failed. Nothing was saved.")
     copy = body.get("copy")
-    if copy not in COPIES:
+    if not isinstance(copy, str) or copy not in COPIES:
         raise RestoreTestError(422, "Choose a stored copy or method only. Nothing was saved.")
     note = body.get("note", "")
     if note is None:
@@ -137,3 +137,15 @@ def check_request(body: Any, listed: list[dict[str, Any]], today: date, now: flo
         at = datetime.combine(day, dtime.min).timestamp()
     record = {"at": round(at, 3), "date": text, "ok": RESULTS[result], "scope": COPIES[copy], "words": note.strip()}
     return key, record
+
+
+def count_bytes(raw: bytes) -> int:
+    """How many records a restore_tests.json holds. Raises ValueError unless every record has the shape the store
+    reads, so a damaged copy in an archive is refused before anything is written."""
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("too large")
+    data = json.loads(raw.decode("utf-8-sig"))
+    records = data.get("records") if isinstance(data, dict) else None
+    if not isinstance(records, dict) or not all(isinstance(key, str) and _record_ok(value) for key, value in records.items()):
+        raise ValueError("shape")
+    return len(records)
