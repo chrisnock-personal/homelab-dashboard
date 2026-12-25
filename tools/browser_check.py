@@ -4385,6 +4385,70 @@ def chore_nudge_checks(browser, url):
     ctx.close()
 
 
+CONTRAST_JS = """() => {
+    const lum = c => { const m = c.match(/[\\d.]+/g).slice(0, 3).map(Number).map(v => {
+        v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+        return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const card = document.querySelector('.card');
+    const cs = getComputedStyle(card), btn = getComputedStyle(document.getElementById('theme-btn'));
+    return {
+        text: ratio(cs.color, cs.backgroundColor),
+        border: ratio(btn.borderTopColor, cs.backgroundColor),
+        theme: document.documentElement.dataset.theme || '',
+    };
+}"""
+
+
+def contrast_theme_checks(browser, url):
+    """#32 (theme part): a third theme, High contrast, beside dark and light. Text at least 7:1 and borders at least 3:1
+    in high contrast; the focus ring is visible; the Theme button cycles through all three; a device that asks for more
+    contrast gets the high-contrast theme unless a choice is saved. Sample data, overview page."""
+    for width in (390, 1100):
+        for theme in ("dark", "light", "contrast"):
+            ctx, page, errors = new_page(browser, width, 900, theme=theme)
+            install_routes(page)
+            page.goto(url + "#metrics")
+            page.wait_for_selector("text=vm_example_a", state="attached")
+            m = page.evaluate(CONTRAST_JS)
+            check(f"contrast {theme} {width}px: the theme is applied", m["theme"] == theme, m["theme"])
+            need = 7 if theme == "contrast" else 4.5
+            check(f"contrast {theme} {width}px: text is at least {need}:1 on its card", m["text"] >= need, f"{m['text']:.1f}:1")
+            if theme == "contrast":
+                check(f"contrast {width}px: the Theme button border is at least 3:1", m["border"] >= 3, f"{m['border']:.1f}:1")
+                page.focus("#theme-btn")
+                page.keyboard.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                ring = page.evaluate("() => { const s = getComputedStyle(document.activeElement); return [s.outlineColor, s.outlineWidth, document.activeElement.id]; }")
+                check(f"contrast {width}px: the focus ring is yellow and 3 px on the focused button", ring[0] == "rgb(255, 225, 77)" and ring[1] == "3px" and ring[2] == "theme-btn", str(ring))
+            check(f"contrast {theme} {width}px: no console errors", not errors, "; ".join(errors[:2]))
+            ctx.close()
+
+    ctx, page, errors = new_page(browser, 1100, 900, theme=None)
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("#theme-btn")
+    # The cycle is dark, light, high contrast, starting from what the device asks for (light in this browser).
+    order = ["dark", "light", "contrast"]
+    start = page.evaluate("() => matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'")
+    expected = [order[(order.index(start) + k) % 3] for k in range(1, 4)]
+    seen = []
+    for _ in range(3):
+        page.click("#theme-btn")
+        seen.append(page.evaluate("() => document.documentElement.dataset.theme"))
+    check("contrast: the Theme button cycles dark, light, high contrast", seen == expected, f"{seen} expected {expected}")
+    check("contrast: the choice is saved on this device", page.evaluate("() => localStorage.getItem('homelab_theme')") == seen[-1], str(seen[-1]))
+    ctx.close()
+
+    ctx = browser.new_context(viewport={"width": 1100, "height": 900}, color_scheme="dark", contrast="more")
+    page = ctx.new_page()
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    check("contrast: a device asking for more contrast gets the high-contrast theme", page.evaluate("() => document.documentElement.dataset.theme") == "contrast")
+    ctx.close()
+
+
 def signin_checks(browser, url):
     """Sign-in dialog with the mock server: people tiles, keypad PIN entry, and the signed-out Settings message."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -5687,6 +5751,7 @@ def main():
             "activity-log": lambda: activity_log_checks(browser, url),
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
+            "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
