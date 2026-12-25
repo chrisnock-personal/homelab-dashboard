@@ -225,9 +225,10 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btn-restart{color:var(--warn)!important;border-color:rgba(242,154,84,.45)!important}
 .btn-stop{color:var(--bad)!important;border-color:rgba(240,113,120,.45)!important}
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
-/* Stop (pull the plug) sits on its own row, under Shut down (#20). */
-.stop-row{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.stop-row .sm{flex-basis:100%}
+/* Power off… takes a full row under Reboot and Shutdown; its hold button fills the pop-up width (#20). */
+.btns .btn-wide{flex-basis:100%}
+.hold-wrap{margin:8px 0}
+.hold-wrap .hold-btn{width:100%;min-height:44px}
 .hold-btn{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
 .hold-btn .fill{position:absolute;top:0;bottom:0;left:0;width:0;background:currentColor;opacity:.2;pointer-events:none}
 .hold-btn.holding .fill{width:100%;transition:width 2s linear}
@@ -2359,7 +2360,7 @@ function renderVms() {
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null,
-        isRunning ? stopControls(vm) : null));
+        isRunning ? powerOffControl(vm) : null));
   }));
 }
 
@@ -2849,13 +2850,16 @@ function requestVmAction(vm, action, btn) {
     openConfirm(`${label} VM "${vm.name}"?`, `This sends a ${action} to VM ${vm.vmid} (${vm.name}) through Proxmox.`, label, action === "reboot" ? "btn-restart" : "btn-stop", go);
   } else go();
 }
-/* Stop (pull the plug) is kept apart from Shut down (#20). It needs a 2-second hold, or the VM name typed in.
+/* Power off (the server action is still stop) is kept apart from Shutdown (#20). It opens a pop-up with a 2-second hold, or the VM name typed in.
    Letting go early, leaving the button, or losing focus cancels. A press while one is in flight is ignored. */
 const HOLD_MS = 2000;
+// Every hold still running. Closing the pop-up (Cancel or Escape) cancels them all, so nothing is sent by accident.
+const activeHolds = new Set();
+function cancelHolds() { for (const cancelOne of [...activeHolds]) cancelOne(); }
 function holdButton(label, cls, onDone) {
   let timer = null, busy = false;
   const fill = h("span", { class: "fill", "aria-hidden": "true" });
-  const btn = h("button", { type: "button", class: `${cls} hold-btn`, "aria-label": `${label}. Hold for 2 seconds to confirm; let go to cancel.` }, fill, h("span", { class: "hold-label" }, label));
+  const btn = h("button", { type: "button", class: `${cls} hold-btn`, "aria-label": `${label}. Let go to cancel.` }, fill, h("span", { class: "hold-label" }, label));
   // The release is listened for on the window while holding, so letting go cancels even when the card
   // was redrawn under the pointer (the old button is gone, and its own events would never fire).
   const release = (e) => {
@@ -2863,6 +2867,7 @@ function holdButton(label, cls, onDone) {
     cancel();
   };
   const cancel = () => {
+    activeHolds.delete(cancel);
     if (!timer) return;
     clearTimeout(timer);
     timer = null;
@@ -2879,12 +2884,14 @@ function holdButton(label, cls, onDone) {
     } else if (e.button !== 0) return;
     if (busy || btn.disabled || timer) return;
     btn.classList.add("holding");
+    activeHolds.add(cancel);
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", release);
     timer = setTimeout(() => {
       timer = null;
+      activeHolds.delete(cancel);
       btn.classList.remove("holding");
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
@@ -2902,19 +2909,21 @@ function holdButton(label, cls, onDone) {
   btn.addEventListener("blur", cancel);
   return btn;
 }
-function typeToStop(vm, btn) {
-  const f = field("Type the VM name to stop it", "", { placeholder: vm.name }, h("span", { class: "sm" }, `Type ${vm.name} exactly. Unsaved data is lost.`));
-  openForm(`Stop VM "${vm.name}" now?`, [f.row], async () => {
+// The card has one "Power off…" button; it opens this pop-up. Nothing is sent from opening it. The server action is still "stop".
+function powerOffDialog(vm, opener) {
+  const hold = holdButton("Hold 2 seconds to power off", "btn-stop", () => { closeForm(); return vmAction(vm, "stop", opener); });
+  const f = field("Or type the VM name to confirm:", "", { placeholder: vm.name });
+  openForm(`Power off ${vm.name}?`, [
+    h("p", { class: "sm" }, "Use only if Shutdown does not work. Unsaved data is lost."),
+    h("div", { class: "hold-wrap" }, hold),
+    f.row
+  ], async () => {
     if (f.input.value.trim() !== vm.name) throw new Error(`The name does not match. Type ${vm.name} exactly.`);
-    await vmAction(vm, "stop", btn);
-  });
+    await vmAction(vm, "stop", opener);
+  }, "Power off VM");
 }
-function stopControls(vm) {
-  const hold = holdButton("Stop (pull the plug)", "btn-stop", () => vmAction(vm, "stop", hold));
-  const typed = h("button", { type: "button", class: "btn-stop", onclick: (e) => typeToStop(vm, e.currentTarget) }, "Type name to stop");
-  return h("div", { class: "stop-row" },
-    h("div", { class: "sm" }, "Use only if shut down does not work. Unsaved data is lost. Hold for 2 seconds, or type the name."),
-    hold, typed);
+function powerOffControl(vm) {
+  return h("button", { type: "button", class: "btn-stop btn-wide", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");
 }
 async function vmAction(vm, action, btn) {
   btn.disabled = true;
@@ -4231,8 +4240,8 @@ function field(label, value, options = {}, help) {
   const input = h("input", { value, autocomplete: "off", spellcheck: "false", ...options });
   return { input, row: h("label", {}, label, input, help) };
 }
-function openForm(title, rows, save) {
-  const problem = h("div", {}), ok = h("button", { type: "submit", class: "primary" }, "Save");
+function openForm(title, rows, save, saveLabel = "Save") {
+  const problem = h("div", {}), ok = h("button", { type: "submit", class: "primary" }, saveLabel);
   const form = h("form", { onsubmit: async e => {
     e.preventDefault();
     ok.disabled = true;
@@ -4248,7 +4257,7 @@ function openForm(title, rows, save) {
     h("div", { class: "modal-actions" }, h("button", { type: "button", onclick: closeForm }, "Cancel"), ok));
   const opener = document.activeElement, dialog = $("form-dialog"), key = opener && opener.dataset.key;
   clear(dialog, form);
-  dialog.onclose = () => { clear(dialog); if (key) focusOn(key); else if (opener && opener.isConnected) opener.focus(); };
+  dialog.onclose = () => { cancelHolds(); clear(dialog); if (key) focusOn(key); else if (opener && opener.isConnected) opener.focus(); };
   dialog.showModal();
   return { problem, ok };
 }
