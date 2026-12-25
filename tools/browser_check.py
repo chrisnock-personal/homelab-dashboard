@@ -4462,6 +4462,24 @@ def contrast_theme_checks(browser, url):
                 page.keyboard.press("Tab")
                 ring = page.evaluate("() => { const s = getComputedStyle(document.activeElement); return [s.outlineColor, s.outlineWidth, document.activeElement.id]; }")
                 check(f"contrast {width}px: the focus ring is yellow and 3 px on the focused button", ring[0] == "rgb(255, 225, 77)" and ring[1] == "3px" and ring[2] == "theme-btn", str(ring))
+                warn = page.evaluate("""() => {
+                    const root = getComputedStyle(document.documentElement);
+                    const probe = document.createElement('span');
+                    probe.style.color = 'var(--warn)';
+                    document.body.appendChild(probe);
+                    const warnCol = getComputedStyle(probe).color;
+                    probe.remove();
+                    const lum = c => { const m = c.match(/[\\d.]+/g).slice(0, 3).map(Number).map(v => {
+                        v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+                        return 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]; };
+                    const bg = getComputedStyle(document.querySelector('.card')).backgroundColor;
+                    const x = lum(warnCol), y = lum(bg);
+                    return { warn: root.getPropertyValue('--warn').trim(), accent: root.getPropertyValue('--accent').trim(),
+                             ratio: (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) };
+                }""")
+                check(f"contrast {width}px: warnings are not the same colour as the accent (bars and links stay apart)",
+                      warn["warn"] != "" and warn["warn"].lower() != warn["accent"].lower(), str(warn))
+                check(f"contrast {width}px: warning text is at least 7:1 on its card", warn["ratio"] >= 7, f"{warn['ratio']:.1f}:1")
             check(f"contrast {theme} {width}px: no console errors", not errors, "; ".join(errors[:2]))
             ctx.close()
 
