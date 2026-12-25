@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from changes import ChangeStore, ChangeWatcher, build_snapshot, diff, from_alerts, summary, timeline
+from changes import ChangeStore, ChangeWatcher, build_snapshot, diff, from_alerts, summary, task_events, timeline
 
 
 class Clock:
@@ -296,3 +296,115 @@ def test_a_readable_lxc_source_still_reports_new_containers():
 def test_service_lines_point_at_the_services_tab():
     lines = from_alerts([{"time": 100, "event": "down", "service": "nas"}])
     assert lines[0]["target"] == "#services"
+
+
+# ---- Proxmox task history (#21) --------------------------------------------------------------
+
+def task(upid, kind, vmid, end, status="OK"):
+    return {"upid": upid, "type": kind, "id": str(vmid), "endtime": end, "starttime": end - 5, "status": status}
+
+
+def test_a_start_and_stop_between_two_checks_are_both_written(tmp_path):
+    clock = Clock()
+    store = ChangeStore(tmp_path / "changes.json", clock)
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": []}
+    watcher = ChangeWatcher(store, lambda: rows, clock)
+    watcher.poll_once()  # first snapshot records which tasks exist
+    clock.t += 120
+    rows["tasks"] = [task("upid-2", "qmstart", 101, clock.t - 30), task("upid-1", "qmstop", 101, clock.t - 60)]
+    events = watcher.poll_once()
+    assert sorted(kinds(events)) == [("started", "web"), ("stopped", "web")]
+    assert all(e["target"] == "#vms" for e in events)
+
+
+def test_a_task_is_written_once(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": []}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    watcher.poll_once()
+    clock.t += 120
+    rows["tasks"] = [task("upid-1", "qmreboot", 101, clock.t - 60)]
+    assert kinds(watcher.poll_once()) == [("restarted", "web")]
+    clock.t += 120
+    assert watcher.poll_once() == []  # the same task is still in the list, but it is not written again
+
+
+def test_a_task_the_state_diff_already_reported_is_not_repeated(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": []}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    watcher.poll_once()
+    clock.t += 120
+    rows["vms"] = [vm(101, "web", status="stopped", uptime=0)]
+    rows["tasks"] = [task("upid-9", "qmstop", 101, clock.t - 20)]
+    assert kinds(watcher.poll_once()) == [("stopped", "web")]
+
+
+def test_an_unread_task_list_writes_nothing_and_keeps_what_was_seen(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": None}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    watcher.poll_once()
+    clock.t += 120
+    rows["tasks"] = [task("upid-1", "qmstart", 101, clock.t - 10)]
+    assert kinds(watcher.poll_once()) == [("started", "web")]
+    clock.t += 120
+    rows["tasks"] = None
+    assert watcher.poll_once() == []
+    assert "upid-1" in watcher.store.state()["snapshot"]["tasks_seen"]
+
+
+def test_failed_and_unrelated_tasks_are_not_changes_and_unknown_ids_show_the_id():
+    names = {"101": "web"}
+    rows = [task("a", "qmstart", 101, 100, status="start failed: lock"), task("b", "vzdump", 101, 100),
+            task("c", "qmreboot", 999, 100), task("d", "qmstop", 101, 90)]
+    out, seen = task_events(rows, names, 200.0, [])
+    assert [(e["kind"], e["subject"]) for e in out] == [("restarted", "VM 999"), ("stopped", "web")]
+    assert set(seen) == {"a", "b", "c", "d"}
+    assert out[0]["time"] == 100.0  # the task's own time, not the check's
+
+
+def test_the_first_snapshot_writes_no_task_lines(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": [task("old", "qmstop", 101, clock.t - 900)]}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    assert watcher.poll_once() == []
+    assert watcher.store.state()["snapshot"]["tasks_seen"] == ["old"]
+
+
+def test_a_task_still_running_is_written_when_it_finishes(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": []}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    watcher.poll_once()
+    clock.t += 120
+    running = {"upid": "upid-run", "type": "qmstop", "id": "101", "starttime": clock.t - 3, "status": "running"}
+    rows["tasks"] = [running]  # no end time yet
+    assert watcher.poll_once() == []
+    assert "upid-run" not in watcher.store.state()["snapshot"]["tasks_seen"]
+    clock.t += 120
+    rows["tasks"] = [task("upid-run", "qmstop", 101, clock.t - 5)]
+    assert kinds(watcher.poll_once()) == [("stopped", "web")]
+
+
+def test_after_an_upgrade_old_finished_tasks_are_not_listed_but_new_ones_are(tmp_path):
+    clock = Clock()
+    store = ChangeStore(tmp_path / "changes.json", clock)
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": None}
+    watcher = ChangeWatcher(store, lambda: rows, clock)
+    watcher.poll_once()  # the snapshot as an older version wrote it: no seen list
+    snap = store.state()["snapshot"]
+    snap.pop("tasks_seen", None)
+    store.save(snap, clock.t, [])
+    clock.t += 120
+    rows["tasks"] = [task("old", "qmstart", 101, clock.t - 200), task("new", "qmstop", 101, clock.t - 10)]
+    assert kinds(watcher.poll_once()) == [("stopped", "web")]
+    assert set(store.state()["snapshot"]["tasks_seen"]) == {"old", "new"}
+
+
+def test_a_busy_feed_from_several_hosts_is_not_listed_again_after_the_list_is_trimmed():
+    feed = [task(f"u{i}", "qmstart", 101, 1000 + i) for i in range(600)]
+    out, seen = task_events(feed, {"101": "web"}, 2000.0, [])
+    assert len(out) == 600 and len(seen) == 600  # nothing dropped from the remembered list
+    again, _ = task_events(feed, {"101": "web"}, 2100.0, seen)
+    assert again == []

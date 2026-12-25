@@ -75,3 +75,28 @@ def test_one_real_check_reads_vms_containers_and_sources(tmp_path, people_file):
     assert snapshot["vms"], "the VM list should be recorded"
     assert all(src is True for src in snapshot["sources"].values()) and snapshot["sources"]
     assert saved["events"] == []  # the first check only records the starting state
+
+
+def test_a_stop_task_between_two_real_checks_is_listed_with_its_own_time(tmp_path, people_file):
+    import json
+
+    from conftest import NODE, PODMAN_OK, fake_ssh, healthy_routes, make_pve_transport
+
+    routes = {**healthy_routes(), f"/api2/json/nodes/{NODE}/lxc": [], "/api2/json/access/permissions": {"/vms": {"VM.Audit": 1}}}
+    changes = tmp_path / "changes.json"
+    app = create_app(pve_settings(), people_file=people_file, bookmarks_file=tmp_path / "bookmarks.json",
+                     alert_history_file=tmp_path / "alert_history.jsonl", changes_file=changes,
+                     ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
+                     pve_transport=make_pve_transport(routes))
+    routes[f"/api2/json/nodes/{NODE}/tasks"] = []  # the task list is readable from the first check
+    asyncio.run(asyncio.to_thread(app.state.change_watcher.poll_once))  # first check: records the starting state
+    stopped_at = int(time.time()) - 30
+    routes[f"/api2/json/nodes/{NODE}/tasks"] = [
+        {"upid": "UPID:pve-node:0001", "type": "qmstop", "id": "111", "starttime": stopped_at - 5, "endtime": stopped_at, "status": "OK"},
+        {"upid": "UPID:pve-node:0002", "type": "vzdump", "id": "111", "starttime": stopped_at - 90, "endtime": stopped_at - 80, "status": "OK"},
+    ]
+    asyncio.run(asyncio.to_thread(app.state.change_watcher.poll_once))
+    saved = json.loads(changes.read_text(encoding="utf-8"))
+    lines = [(e["kind"], e["subject"], e["time"]) for e in saved["events"]]
+    assert lines == [("stopped", "vm_example_c", float(stopped_at))]
+    assert saved["snapshot"]["tasks_seen"] == ["UPID:pve-node:0001", "UPID:pve-node:0002"]
