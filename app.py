@@ -91,6 +91,7 @@ from events import EventStore, expand, month_grid, parse_month
 from people import (
     PeopleError, PeopleStore, SetupCode, SignInGuard, Sessions, PIN_RE, SESSION_DAYS,
 )
+from outside_calendar import OutsideCalendars, parse_calendars
 from smarthome import (
     POWER_WAIT_SECONDS,
     SETTLE_SECONDS,
@@ -205,6 +206,7 @@ class Settings:
     read_token: str = ""  # read-only token for lab scripts: GET /api/vms only (#108). Never returned by any API.
     ha_url: str = ""
     ha_token: str = ""
+    ha_calendars: tuple[tuple[str, str], ...] = ()  # (calendar entity, person id), from HA_CALENDARS (#29)
     cleanup_days: int = 30
     cleanup_keep: frozenset[str] = frozenset()
     cleanup_throwaway: frozenset[str] = frozenset()
@@ -459,6 +461,7 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
         read_token=env.get("DASHBOARD_READ_TOKEN", "").strip(),
         ha_url=env.get("HA_URL", "").strip().rstrip("/"),
         ha_token=env.get("HA_TOKEN", "").strip(),
+        ha_calendars=parse_calendars(env.get("HA_CALENDARS", "")),
         cleanup_days=parse_cleanup_days(env.get("CLEANUP_OLD_DAYS", "").strip()),
         cleanup_keep=parse_name_list(env.get("CLEANUP_KEEP", "")),
         cleanup_throwaway=parse_name_list(env.get("CLEANUP_THROWAWAY", "")),
@@ -848,6 +851,7 @@ def create_app(
     store = BookmarkStore(bookmarks_file)
     ha_client = HomeAssistant(settings.ha_url, settings.ha_token, ha_transport) if settings.ha_configured else None
     ha_cache = StateCache(ha_client) if ha_client else None
+    outside = OutsideCalendars(lambda: (ha_client, settings.ha_calendars))
 
     def addresses_to_check() -> set[str]:
         view = load_bookmarks(bookmarks_file)
@@ -2955,14 +2959,21 @@ def create_app(
         return person
 
     @app.get("/api/calendar")
-    def get_calendar(request: Request, month: Optional[str] = None):
-        """One six-week grid, Monday first. Everyone can read it; changes need a sign-in."""
+    async def get_calendar(request: Request, month: Optional[str] = None):
+        """One six-week grid, Monday first, for signed-in people. Home Assistant calendar events (#29) are added
+        read-only; the page never asks for them without a sign-in."""
         today = date.today()
         first = parse_month(month, today)
         grid_start, grid_end = month_grid(first)
         stored = events.in_range(grid_start, grid_end)
-        return {"month": first.strftime("%Y-%m"), "today": today.isoformat(), "grid_start": grid_start.isoformat(),
-                "days": expand(stored, grid_start, grid_end), "people": people_for(request)}
+        body: dict[str, Any] = {"month": first.strftime("%Y-%m"), "today": today.isoformat(), "grid_start": grid_start.isoformat()}
+        if signed_in(request) is not None:
+            outside_part = await outside.grid(grid_start, grid_end)
+            body["outside"] = outside_part["calendars"]
+            stored = stored + outside_part["events"]
+        body["days"] = expand(stored, grid_start, grid_end)
+        body["people"] = people_for(request)
+        return body
 
     @app.post("/api/calendar/events")
     async def add_event(request: Request):

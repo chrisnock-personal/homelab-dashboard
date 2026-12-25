@@ -130,7 +130,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | POST | `/api/chores/{chore_id}/done` | Owner or admin | Ticks a chore as done for a day. |
 | DELETE | `/api/chores/{chore_id}/done` | Owner or admin | Unticks a chore for a day. |
 | GET | `/api/chores/backup` | Admin | Downloads the chores file. |
-| GET | `/api/calendar` | Signed in | One six-week grid, Monday first. |
+| GET | `/api/calendar` | Signed in | One six-week grid, Monday first. Adds read-only Home Assistant calendar events when `HA_CALENDARS` is set. |
 | POST | `/api/calendar/events` | Signed in | Adds an event. |
 | PATCH | `/api/calendar/events/{event_id}` | Owner or admin | Changes an event. |
 | DELETE | `/api/calendar/events/{event_id}` | Owner or admin | Removes an event. |

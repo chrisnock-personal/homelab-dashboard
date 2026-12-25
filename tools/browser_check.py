@@ -5808,6 +5808,69 @@ def button_size_checks(browser, url):
         ctx.close()
 
 
+def outside_calendar_checks(browser, url):
+    """#29 (first slice): Home Assistant calendar events on the family calendar, read-only, tagged by source, with the
+    age of a last copy and a clear note when a calendar has no copy. Sample data only; signed-in member."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, base = family_sample()
+    outside_event = {"id": "ha-sample1", "title": "Parents evening", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22",
+                     "all_day": False, "start": "08:00", "end": "08:30", "source": "Home Assistant: family", "readonly": True,
+                     "created_by": None}
+
+    def calendar_with(state, age=0, message=None):
+        entry = {"entity": "calendar.family", "label": "Home Assistant: family", "person_id": "p2", "state": state, "age_minutes": age}
+        if message:
+            entry["message"] = message
+        days = {k: list(v) for k, v in base["days"].items()}
+        if state != "unreachable":
+            # The server sorts each day: all-day first, then by start time.
+            days["2026-12-22"] = sorted(days["2026-12-22"] + [outside_event], key=lambda e: (not e["all_day"], e["start"] or ""))
+        return {**base, "days": days, "outside": [entry]}
+
+    def open_day(page):
+        page.goto(url)
+        page.wait_for_selector("#tab-family")
+        page.click("#tab-family")
+        page.wait_for_selector("#family-view .cal-layout")
+        page.locator("#family-view button.cal-num", has_text="22").first.click()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
+    open_day(page)
+    panel = page.locator("#family-view .cal-panel").inner_text()
+    check("outside: a Home Assistant event shows in the day panel with its source", "Parents evening" in panel and "from Home Assistant: family" in panel, panel[:160])
+    check("outside: the event is tagged (HA) on its chip", page.locator("#family-view .cal-chip", has_text="Parents evening").count() == 1
+          and "(HA)" in page.locator("#family-view .cal-chip", has_text="Parents evening").first.inner_text())
+    check("outside: no Edit or Delete for a Home Assistant event", page.get_by_role("button", name="Edit Parents evening").count() == 0
+          and page.get_by_role("button", name="Delete Parents evening").count() == 0)
+    check("outside: a fresh copy shows no warning", page.locator("#family-view [role=status]").count() == 0)
+    check("outside 1280px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("stale", age=42), "/api/session": member})
+    open_day(page)
+    note = page.locator("#family-view [role=status]").all_inner_texts()
+    check("outside: an unreachable calendar with a copy says how old it is", any("copy from 42 min ago" in t for t in note), str(note))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("unreachable", message="Home Assistant did not answer in time."),
+                                     "/api/session": member})
+    open_day(page)
+    note = page.locator("#family-view [role=status]").all_inner_texts()
+    check("outside: with no copy, the page says the calendar is unreachable and shows no events from it",
+          any("can't be reached and has no copy yet" in t for t in note) and page.locator("#family-view .cal-chip", has_text="Parents evening").count() == 0, str(note))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="light", touch=True)
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
+    open_day(page)
+    check("outside 390px: the calendar with an outside event still fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("outside 390px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -5885,6 +5948,7 @@ def main():
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "chore-nudge": lambda: chore_nudge_checks(browser, url),
+            "outside-calendar": lambda: outside_calendar_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),

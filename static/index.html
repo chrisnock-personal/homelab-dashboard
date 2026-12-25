@@ -659,6 +659,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-num { align-self: flex-start; font-size: 12px; font-weight: 600; background: none; border: 0; color: var(--text); padding: 0 2px; cursor: pointer; }
 .cal-chip { display: block; width: 100%; min-width: 0; text-align: left; font-size: 12px; padding: 2px 4px; border-radius: 6px; background: var(--surface2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-top: 0; border-right: 0; border-bottom: 0; cursor: pointer; }
 .cal-more { font-size: 12px; background: none; border: 0; color: var(--accent); text-align: left; padding: 0; cursor: pointer; }
+.cal-src { font-style: normal; color: var(--muted); font-size: 11px; }
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: .8rem; align-items: start; }
 .cal-panel { display: flex; flex-direction: column; gap: .4rem; }
 .cal-times { display: flex; gap: .6rem; flex-wrap: wrap; }
@@ -4374,7 +4375,13 @@ function monthLabel(month) { return new Date(month + "-01T00:00:00Z").toLocaleDa
 function shiftMonth(month, n) { const d = new Date(month + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); }
 function dayLabel(iso) { return new Date(iso + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }); }
 function calPerson(id) { const p = cal && cal.people.find(x => x.id === id); return p || { name: "Former member", colour: "#6b7280" }; }
-function canChangeEvent(ev) { return !!session.person && (isAdmin() || session.person.id === ev.person_id); }
+function canChangeEvent(ev) { return !ev.readonly && !!session.person && (isAdmin() || session.person.id === ev.person_id); }
+// Outside calendars (Home Assistant, #29): say how old the copy is, or that there is none.
+function outsideNote(list) {
+  return (list || []).map(c => c.state === "unreachable"
+    ? `${c.label} can't be reached and has no copy yet. ${c.message || ""}`.trim()
+    : c.state === "stale" ? `${c.label}: can't be reached, so this is the copy from ${c.age_minutes < 1 ? "under a minute" : c.age_minutes + " min"} ago.` : null).filter(Boolean);
+}
 function eventTime(ev) { return ev.all_day ? "All day" : ev.start + (ev.end ? "–" + ev.end : ""); }
 async function loadCalendar(month) {
   if (!session.person) return; // signed out: nothing is read (#218)
@@ -4395,6 +4402,7 @@ function renderCalendar(view, sub) {
     h("button", { type: "button", onclick: () => loadCalendar(shiftMonth(calMonth, 1)) }, "Next month →"),
     session.person ? button("Add event", null, () => openEventForm(null, selected), "primary", "add-event") : null]),
     h("p", { class: "sm", "aria-live": "polite" }, `${monthLabel(calMonth)}. Each day shows two events; "+ more" opens the whole day.`),
+    outsideNote(cal.outside).map(t => h("p", { class: "sm", role: "status" }, t)),
     h("label", {}, "Show ", h("select", { onchange: (e) => { calFilter = e.target.value; renderFamily(); } },
       h("option", { value: "all", selected: calFilter === "all" }, "Everyone"),
       people.map(p => h("option", { value: p.id, selected: calFilter === p.id }, p.name)))));
@@ -4410,7 +4418,7 @@ function renderCalendar(view, sub) {
         String(Number(iso.slice(8)))),
       all.slice(0, 2).map(ev => h("button", { type: "button", class: "cal-chip", style: `border-left:4px solid ${calPerson(ev.person_id).colour}`,
         onclick: () => { calDay = iso; renderFamily(); } },
-        h("b", {}, initialOf(calPerson(ev.person_id).name)), " ", ev.all_day ? "" : ev.start + " ", ev.title)),
+        h("b", {}, initialOf(calPerson(ev.person_id).name)), " ", ev.all_day ? "" : ev.start + " ", ev.title, ev.readonly ? h("i", { class: "cal-src" }, " (HA)") : null)),
       n > 2 ? h("button", { type: "button", class: "cal-more", onclick: () => { calDay = iso; renderFamily(); } }, `+${n - 2} more`) : null));
   }
   const grid = h("div", { class: "cal-grid" }, cells);
@@ -4421,7 +4429,7 @@ function renderCalendar(view, sub) {
     events.map(ev => {
       const who = calPerson(ev.person_id);
       return h("div", { class: "srow cal-event", style: `border-left:4px solid ${who.colour}` },
-        h("span", { class: "fam-title" }, h("b", {}, ev.title), h("br"), h("span", { class: "sm" }, `${eventTime(ev)} · ${who.name}${ev.end_date !== ev.date ? " · until " + ev.end_date : ""}`)),
+        h("span", { class: "fam-title" }, h("b", {}, ev.title), h("br"), h("span", { class: "sm" }, `${eventTime(ev)} · ${who.name}${ev.end_date !== ev.date ? " · until " + ev.end_date : ""}${ev.readonly ? " · from " + ev.source + ", change it there" : ""}`)),
         canChangeEvent(ev) ? h("span", { class: "acts" },
           button("Edit", `Edit ${ev.title}`, () => openEventForm(ev, selected)),
           button("Delete", `Delete ${ev.title}`, () => openConfirm(`Delete "${ev.title}"?`, "The event is removed.", "Delete", "btn-stop",
