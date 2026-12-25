@@ -2483,7 +2483,7 @@ def create_app(
         data = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
         return {"items": [normalize_disk(d) for d in data if isinstance(d, dict)]}
 
-    smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+    smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any], float]] = {}
 
     def smart_of(disk: str) -> dict[str, Any]:
         """One disk's SMART reading. "access" says why there is no value: refused (403, a permission), failed (any other
@@ -2500,10 +2500,10 @@ def create_app(
     def disk_smart():
         """Read-only. Temperature, power-on hours and error counts per disk. Kept for 30 minutes, so the disks are
         not asked on every refresh. Each read may wake a spun-down disk; that is not verified on these disks.
-        A result where every read failed is not kept, so the next refresh tries again."""
+        A result where every read failed is not kept; one with any failed read is kept for a minute only."""
         target = (settings.pve_host, settings.pve_node)
         cached = smart_cache.get(target)
-        if cached and time.monotonic() - cached[0] < 1800:
+        if cached and time.monotonic() - cached[0] < cached[2]:
             return cached[1]
         listed = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
         items: list[dict[str, Any]] = []
@@ -2522,9 +2522,10 @@ def create_app(
                           "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
                           **reading})
         result = {"items": items, "checked_at": datetime.now(timezone.utc).isoformat()}
-        all_failed = bool(items) and all(i["access"] == "failed" for i in items)
-        if not all_failed:
-            smart_cache[target] = (time.monotonic(), result)
+        failed = [i for i in items if i["access"] == "failed"]
+        if not (items and len(failed) == len(items)):
+            keep_seconds = 60 if failed else 1800  # a partly failed result is tried again within a minute
+            smart_cache[target] = (time.monotonic(), result, keep_seconds)
         return result
 
     forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
