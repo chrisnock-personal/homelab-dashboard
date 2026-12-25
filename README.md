@@ -152,6 +152,15 @@ People sign in with a 4-digit PIN on this device. The choice stays until **Switc
 - **First start:** with no admin, the dashboard prints a one-time setup code in the server log. Enter it on the dashboard to make the first admin. The code stops working once an admin exists.
 - **All admin PINs lost:** on the server, in the install folder, run `python3 people_admin.py list` to see names, then `python3 people_admin.py reset-pin "Name"` (or `make-admin "Name"`). The PIN is typed at a hidden prompt. Restart the dashboard afterwards so old sign-ins end.
 
+## Add to the home screen (phone app)
+
+The dashboard can be installed like an app: it opens without the browser bar, and when the home network is out of reach it shows "You're not on the home network" instead of an error. Saved figures are never shown as live.
+
+- **Needs https.** Installing does not work over plain `http`; on `http` a phone may only add a shortcut. Use the https address set up for the dashboard, with the lab certificate trusted on the phone.
+- **iPhone (Safari):** open the dashboard, tap Share, then Add to Home Screen. Trust the lab root certificate under Settings > General > About > Certificate Trust Settings first.
+- **Android (Chrome):** open the dashboard, tap the menu (three dots), then Install app (or Add to Home screen). The lab root certificate must be installed under Settings > Security.
+- The service worker is only for https (or localhost) pages. It keeps the offline screen and its icon, never the `/api/` answers.
+
 ## Setup
 Needs Python 3.10 or newer (tested on 3.10, 3.11 and 3.13).
 
