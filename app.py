@@ -81,6 +81,7 @@ import history
 import secrets_store
 import job_logs
 import jobs
+import restore_tests
 from activity_log import ActionLog, ActivityError, RETENTION_DAYS as ACTIVITY_KEEP_DAYS, day_epoch
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
@@ -134,6 +135,7 @@ API_REFERENCE = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi
 SMARTHOME_FILE = DATA_DIR / "smarthome.json"
 BACKUP_JOBS_FILE = DATA_DIR / "backup_jobs.json"
 JOB_STATUS_FILE = DATA_DIR / "job-status.json"
+RESTORE_TESTS_FILE = DATA_DIR / "restore_tests.json"  # restore tests recorded on the Backups tab (#133 step 3)
 JOB_LOGS_DIR = DATA_DIR / "job-logs"  # logs the lab scripts save for jobs without a source (#219)
 
 CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -801,6 +803,7 @@ def create_app(
     jobs_file: Path = BACKUP_JOBS_FILE,
     job_status_file: Path = JOB_STATUS_FILE,
     job_logs_dir: Path = JOB_LOGS_DIR,
+    restore_tests_file: Path = RESTORE_TESTS_FILE,
     ha_transport: Optional[httpx.AsyncBaseTransport] = None,
     secrets_file: Optional[str] = None,
     pihole_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -2239,6 +2242,35 @@ def create_app(
             backup_cache.update(items=items, at=now, until=now + keep)
             return {"items": items}
 
+    restore_store = restore_tests.RestoreTestStore(restore_tests_file)
+
+    @app.post("/api/jobs/restore-test")
+    async def record_restore_test(request: Request) -> dict[str, Any]:
+        """Signed in only (#133 step 3). Records a restore test by hand for a listed backup job or item.
+        The name is the signed-in person's; the request cannot set it. The action is written to the activity log."""
+        person = signed_in(request)
+        if person is None:
+            raise HTTPException(status_code=401, detail="Sign in to record a restore test.")
+        body = await read_json(request, 4096)
+        try:
+            listed = jobs.load_jobs(jobs_file)
+        except jobs.JobsError as exc:
+            raise HTTPException(status_code=503, detail=f"{exc}. Nothing was saved.")
+        try:
+            key, record = restore_tests.check_request(body, listed or [], date.today(), time.time())
+        except restore_tests.RestoreTestError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.message)
+        record["who"] = person["name"]
+        entry = action_started(request, f"Restore test {key}", "record")
+        try:
+            await run_in_threadpool(restore_store.save, key, record)
+        except restore_tests.RestoreTestError as exc:
+            failure = HTTPException(status_code=exc.status, detail=exc.message)
+            action_finished(entry, failure)
+            raise failure
+        action_finished(entry)
+        return {"saved": key}
+
     @app.get("/api/jobs")
     def list_jobs() -> dict[str, Any]:
         """Read-only. The backup jobs and automations in backup_jobs.json, with the results that can be read."""
@@ -2256,19 +2288,21 @@ def create_app(
                 pass  # shown as old data
         now = time.time()
         entries, status_problem = jobs.load_status(job_status_file, now)
+        manual, manual_problem = restore_store.load()  # the dashboard's own restore tests (#133 step 3)
+        unread = manual_problem is not None
         live = {}
         if any(job["source"] == jobs.PROXMOX for job in listed):
             live = {**jobs.proxmox_status(vm_rows), **proxmox_runs(vm_rows is not None)}
         out = []
         for job in listed:
             if job["source"] != jobs.PROXMOX:
-                out.append(jobs.with_status(job, entries, now))
+                out.append(jobs.with_status(job, entries, now, manual, unread))
                 continue
             # A schedule Proxmox refuses to give is said to be unread; the hand-written one is not passed off as it.
             schedule = live["schedule"]
             if schedule is None:
                 schedule = f"Not read (listed: {job['schedule']})" if job["schedule"] else "Not read"
-            out.append(jobs.with_restore({**job, **live, "schedule": schedule}, entries, now))
+            out.append(jobs.with_restore({**job, **live, "schedule": schedule}, entries, now, manual, unread))
         for position, row in enumerate(out):  # the position in backup_jobs.json; the log URL uses it (#219)
             row["index"] = position
         return {"configured": True, "error": None, "jobs": out,

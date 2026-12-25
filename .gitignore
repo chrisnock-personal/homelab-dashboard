@@ -11,6 +11,8 @@ bookmarks.damaged.json
 smarthome.json
 backup_jobs.json
 job-status.json
+restore_tests.json
+restore_tests.json.tmp
 people.json
 people.json.bak
 people.json.tmp

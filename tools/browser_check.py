@@ -4816,6 +4816,75 @@ def restore_test_checks(browser, url):
         ctx.close()
 
 
+def restore_record_checks(browser, url):
+    """Issue #133 step 3: 'Record a test' on a backup card opens a form; the name shown on the card is the one that saved it.
+    Sample data only. The API is mocked here; the rules are checked in tests/test_restore_tests.py."""
+    def rec(state, label, detail="", by=""):
+        return {"state": state, "label": label, "age": None, "detail": detail, "by": by}
+    def job(name, restore, **more):
+        return {"name": name, "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
+                "destination": "NAS backup share", "note": "", "items": [], "state": "ok", "words": "OK", "age": 3600,
+                "result": "1.2 GB copied", "restore": restore, **more}
+    group = job("Weekly tidy-up", rec("never", "Never tested"), words="OK: 2 of 2", items=[
+        {"name": "Old logs", "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200, "restore": rec("never", "Never tested")},
+        {"name": "Temporary files", "schedule": "Sunday 05:00", "note": "", "state": "ok", "words": "OK", "result": "done", "age": 7200, "restore": rec("tested", "Restore tested 3 days ago", "", "Sam")}])
+    listed = [job("Photo library backup", rec("tested", "Restore tested 3 days ago", "", "Sam")), job("Mail archive", rec("unread", "Restore test not read")), group]
+    reply = {"configured": True, "error": None, "jobs": listed}
+    for width, theme in ((1280, "dark"), (390, "light")):
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
+        posts = []
+        install_routes(page, overrides={"/api/jobs": reply}, actions=posts)
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job", state="attached")
+        card = page.locator("article.job", has_text="Photo library backup").first
+        check(f"record {width}px: the card names who recorded the test", "by Sam" in card.inner_text(), card.inner_text()[-160:])
+        unread = page.locator("article.job", has_text="Mail archive").first.locator("p.restore").first
+        check(f"record {width}px: an unreadable record says 'not read', not 'never tested'", unread.get_attribute("class") == "restore unread" and "Restore test not read" in unread.inner_text(), unread.inner_text())
+        card.locator("button", has_text="Record a test").click()
+        page.wait_for_selector("#restore-test-dialog[open] [data-testid=restore-test-form]")
+        box = page.locator("#restore-test-dialog").bounding_box()
+        check(f"record {width}px: the form fits the screen", box is not None and box["width"] <= width, str(box))
+        today = page.locator("#restore-date").get_attribute("max")
+        check(f"record {width}px: the date cannot be later than today", today and page.locator("#restore-date").input_value() == today, str(today))
+        page.select_option("#restore-result", "failed")
+        page.fill("#restore-note", "Sample note")
+        page.locator("#restore-test-dialog button[type=submit]").click()
+        page.wait_for_function("!document.getElementById('restore-test-dialog').open")
+        saved = [body for method, path, body in posts if path == "/api/jobs/restore-test"]
+        check(f"record {width}px: the form sends the job, date, result, copy and note only",
+              len(saved) == 1 and saved[0] == {"job": "Photo library backup", "date": today, "result": "failed", "copy": "stored", "note": "Sample note"}, str(saved))
+        check(f"record {width}px: no overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"record {width}px: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+    # A grouped job records a test for one item; a refusal from the server is shown in the form and nothing closes.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    posts = []
+    install_routes(page, overrides={"/api/jobs": reply}, actions=posts)
+    sent = []
+
+    def refuse(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=422, json={"detail": "The date is in the future. Nothing was saved."})
+    page.route("**/api/jobs/restore-test", refuse)
+    page.goto(url + "#backups")
+    page.wait_for_selector("article.job", state="attached")
+    page.locator("article.job", has_text="Weekly tidy-up").first.locator("button", has_text="Record a test").click()
+    page.wait_for_selector("#restore-test-dialog[open] [data-testid=restore-test-form]")
+    options = page.locator("#restore-item option").all_inner_texts()
+    check("record group: the form asks which item was tested", options == ["Old logs", "Temporary files"], str(options))
+    page.locator("#restore-item").select_option("Old logs")
+    page.locator("#restore-test-dialog button[type=submit]").click()
+    page.wait_for_selector("[data-testid=restore-test-error]:not(:empty)")
+    check("record group: the server's refusal is shown and the form stays open",
+          "Nothing was saved" in page.locator("[data-testid=restore-test-error]").inner_text() and page.locator("#restore-test-dialog").evaluate("d => d.open"),
+          page.locator("[data-testid=restore-test-error]").inner_text())
+    check("record group: the item sent is the one chosen", len(sent) == 1 and sent[0].get("item") == "Old logs" and sent[0].get("job") == "Weekly tidy-up", str(sent))
+    # The refusal above is answered with a 422 on purpose; the browser logs that response as an error. Only other errors count.
+    unexpected = [text for text in errors if "status of 422" not in text]
+    check("record group: no console errors except the refusal's own 422 log", not unexpected, "; ".join(unexpected)[:200])
+    ctx.close()
+
+
 def phone_title_checks(browser, url):
     """Issue #185 (phone): a service card title stays on one line; its buttons drop to their own row.
     Sample data only: the Internet outages card is shown in its 'Off by default' state."""
@@ -5002,6 +5071,7 @@ def main():
             "container-history": lambda: container_history_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
+            "restore-record": lambda: restore_record_checks(browser, url),
             "phone-titles": lambda: phone_title_checks(browser, url),
             "review-faults": lambda: (review_fault_checks(browser, url), review_fault_more_checks(browser, url)),
             "speedtracker": lambda: speedtracker_checks(browser, url),
