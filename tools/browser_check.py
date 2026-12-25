@@ -4284,6 +4284,12 @@ def family_checks(browser, url):
     page.wait_for_selector("#family-view .cal-grid")
     check("family phone: calendar fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
     check("family phone: sub-tabs visible", page.locator("#family-view .subtabs button").count() == 2)
+    # Day cells must be wide enough to read (a 16rem Today column squeezed them to about 11px on phones).
+    day_w = page.evaluate("() => document.querySelector('#family-view .cal-day').getBoundingClientRect().width")
+    panel_top = page.evaluate("() => document.querySelector('#family-view .cal-panel').getBoundingClientRect().top")
+    grid_bottom = page.evaluate("() => document.querySelector('#family-view .cal-grid').getBoundingClientRect().bottom")
+    check("family phone: a calendar day cell is at least 40px wide", day_w >= 40, f"{day_w}px")
+    check("family phone: the Today panel sits under the month grid", panel_top >= grid_bottom - 1, f"panel top {panel_top}, grid bottom {grid_bottom}")
     page.locator("#family-view .subtabs button", has_text="Chores").click()
     page.wait_for_selector("#family-view .family-row")
     # Due today / Done by must not sit on top of the chore title (issue #30 overlap on main da896a6).
