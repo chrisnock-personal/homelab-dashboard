@@ -370,3 +370,41 @@ def test_the_first_snapshot_writes_no_task_lines(tmp_path):
     watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
     assert watcher.poll_once() == []
     assert watcher.store.state()["snapshot"]["tasks_seen"] == ["old"]
+
+
+def test_a_task_still_running_is_written_when_it_finishes(tmp_path):
+    clock = Clock()
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": []}
+    watcher = ChangeWatcher(ChangeStore(tmp_path / "changes.json", clock), lambda: rows, clock)
+    watcher.poll_once()
+    clock.t += 120
+    running = {"upid": "upid-run", "type": "qmstop", "id": "101", "starttime": clock.t - 3, "status": "running"}
+    rows["tasks"] = [running]  # no end time yet
+    assert watcher.poll_once() == []
+    assert "upid-run" not in watcher.store.state()["snapshot"]["tasks_seen"]
+    clock.t += 120
+    rows["tasks"] = [task("upid-run", "qmstop", 101, clock.t - 5)]
+    assert kinds(watcher.poll_once()) == [("stopped", "web")]
+
+
+def test_after_an_upgrade_old_finished_tasks_are_not_listed_but_new_ones_are(tmp_path):
+    clock = Clock()
+    store = ChangeStore(tmp_path / "changes.json", clock)
+    rows = {"vms": [vm(101, "web")], "containers": [], "backups": [], "sources": OK, "tasks": None}
+    watcher = ChangeWatcher(store, lambda: rows, clock)
+    watcher.poll_once()  # the snapshot as an older version wrote it: no seen list
+    snap = store.state()["snapshot"]
+    snap.pop("tasks_seen", None)
+    store.save(snap, clock.t, [])
+    clock.t += 120
+    rows["tasks"] = [task("old", "qmstart", 101, clock.t - 200), task("new", "qmstop", 101, clock.t - 10)]
+    assert kinds(watcher.poll_once()) == [("stopped", "web")]
+    assert set(store.state()["snapshot"]["tasks_seen"]) == {"old", "new"}
+
+
+def test_a_busy_feed_from_several_hosts_is_not_listed_again_after_the_list_is_trimmed():
+    feed = [task(f"u{i}", "qmstart", 101, 1000 + i) for i in range(600)]
+    out, seen = task_events(feed, {"101": "web"}, 2000.0, [])
+    assert len(out) == 600 and len(seen) == 600  # nothing dropped from the remembered list
+    again, _ = task_events(feed, {"101": "web"}, 2100.0, seen)
+    assert again == []

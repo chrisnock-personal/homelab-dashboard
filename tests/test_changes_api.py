@@ -88,6 +88,7 @@ def test_a_stop_task_between_two_real_checks_is_listed_with_its_own_time(tmp_pat
                      alert_history_file=tmp_path / "alert_history.jsonl", changes_file=changes,
                      ssh_runner=fake_ssh({"deploy@192.0.2.10": PODMAN_OK, "deploy@192.0.2.11": PODMAN_OK}),
                      pve_transport=make_pve_transport(routes))
+    routes[f"/api2/json/nodes/{NODE}/tasks"] = []  # the task list is readable from the first check
     asyncio.run(asyncio.to_thread(app.state.change_watcher.poll_once))  # first check: records the starting state
     stopped_at = int(time.time()) - 30
     routes[f"/api2/json/nodes/{NODE}/tasks"] = [

@@ -168,12 +168,17 @@ def task_events(rows: Optional[Iterable[dict[str, Any]]], names: dict[str, str],
     then nothing is written and the seen list stays as it was. `names` maps a VM ID to its name; unknown IDs show as "VM <id>"."""
     if rows is None:
         return [], list(seen)
+    feed = list(rows)
+    # Remember at least four times the feed, so a busy interval cannot push a still-listed task out of the list (#21).
+    keep = max(TASKS_SEEN_KEPT, 4 * len(feed))
     known = set(seen)
     out: list[dict[str, Any]] = []
-    for row in rows:
+    for row in feed:
         upid = str(row.get("upid") or "")
         if not upid or upid in known:
             continue
+        if not row.get("endtime"):
+            continue  # still running: not remembered, so it is written when it finishes
         known.add(upid)
         seen = seen + [upid]
         kind = TASK_KINDS.get(str(row.get("type") or ""))
@@ -185,7 +190,7 @@ def task_events(rows: Optional[Iterable[dict[str, Any]]], names: dict[str, str],
         when = row.get("endtime") or row.get("starttime") or t
         out.append({"time": float(when), "kind": kind, "target": TARGETS["vm"],
                     "subject": _clip(names.get(vmid, f"VM {vmid}")), "detail": ""})
-    return out, seen[-TASKS_SEEN_KEPT:]
+    return out, seen[-keep:]
 
 
 # ---- store ---------------------------------------------------------------------------------
@@ -282,13 +287,27 @@ class ChangeWatcher:
         # Proxmox task history (#21): a start or stop between two checks shows even if the state looks the same at both ends.
         # The first snapshot only records which tasks exist, like it records the starting state.
         names = {str(row["vmid"]): row["name"] for row in data.get("vms", []) if "vmid" in row and "name" in row}
-        seen_before = list(last_snapshot.get("tasks_seen", [])) if last_snapshot else []
-        task_lines, seen_now = task_events(data.get("tasks"), names, t, seen_before)
-        if last_snapshot is None:
-            task_lines = []
+        # Tasks are tracked from the first readable task list. A snapshot from before this feature has no seen list:
+        # finished tasks that ended before the last check are treated as old history and not written, so an upgrade
+        # does not list them as new. The first snapshot itself writes no task lines.
+        rows = data.get("tasks")
+        has_seen = last_snapshot is not None and "tasks_seen" in last_snapshot
+        seen_before = list(last_snapshot.get("tasks_seen", [])) if has_seen else []
+        seen_now: Optional[list[str]]
+        if rows is not None and not has_seen:
+            cutoff = float(last) if last is not None else t
+            seed = [str(r["upid"]) for r in rows if r.get("upid") and r.get("endtime") and float(r["endtime"]) < cutoff]
+            task_lines, seen_now = task_events(rows, names, t, seed)
+            if last_snapshot is None:
+                task_lines = []
+        elif has_seen:
+            task_lines, seen_now = task_events(rows, names, t, seen_before)
+        else:
+            task_lines, seen_now = [], None  # task list not read yet and no seen list: wait for a readable poll
         have = {(e["kind"], e["subject"]) for e in events}
         events = events + [e for e in task_lines if (e["kind"], e["subject"]) not in have]  # the state diff already said it
-        snapshot["tasks_seen"] = seen_now
+        if seen_now is not None:
+            snapshot["tasks_seen"] = seen_now
         self.store.save(snapshot, t, events)
         return events
 
