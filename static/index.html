@@ -3073,6 +3073,8 @@ function stoppedByLine(item) {
   const when = new Date(s.time * 1000);
   const day = when.toDateString() === new Date().toDateString() ? "today" : `on ${when.toLocaleDateString()}`;
   const at = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // Stopped outside this dashboard (#277): the real time is known, but no dashboard stop matches it. No name, no link.
+  if (s.outside) return h("div", { class: "sm stopped-by" }, `Stopped outside this dashboard at ${at} ${day}`);
   return h("div", { class: "sm stopped-by" }, `Stopped by ${s.who} at ${at} ${day} · `,
     h("a", { href: "#settings", onclick: (e) => { e.preventDefault(); settingsPage = "activity"; location.hash = "#settings"; if (settings) renderSettings(); } }, "View in log"));
 }

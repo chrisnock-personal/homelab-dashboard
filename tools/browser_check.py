@@ -6414,7 +6414,8 @@ def stopped_by_checks(browser, url):
          "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
          "stopped_by": {"who": "Sample Admin With A Long Display Name", "time": now - 3 * 86400}},
         {"vmid": 104, "type": "vm", "name": "sample-vm-3", "status": "stopped", "cpu": 0, "uptime": 0, "host": "default",
-         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0},
+         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
+         "stopped_by": {"outside": True, "time": now - 2 * 3600}},
         {"vmid": 101, "type": "vm", "name": "sample-vm-1", "status": "running", "cpu": 1, "uptime": 500, "host": "default",
          "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0},
     ]
@@ -6425,6 +6426,9 @@ def stopped_by_checks(browser, url):
         {"id": "c2", "name": long_ct, "host": "container-host-a", "host_ip": "192.0.2.10", "status": "exited",
          "image": "example/very-long-image-name-for-the-layout-check:1.2.3", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 1GB",
          "stopped_by": {"who": "Sample Admin With A Long Display Name", "time": now - 3 * 86400}},
+        {"id": "c4", "name": "db-sample", "host": "container-host-a", "host_ip": "192.0.2.10", "status": "exited",
+         "image": "postgres:16.2", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 1GB",
+         "stopped_by": {"outside": True, "time": now - 2 * 3600}},
         {"id": "c3", "name": "web-sample", "host": "container-host-a", "host_ip": "192.0.2.10", "status": "running",
          "image": "example/web:stable", "ports": [], "cpu": 1, "mem_pct": 1, "mem_usage": "10MB / 1GB"},
     ]
@@ -6450,13 +6454,16 @@ def stopped_by_checks(browser, url):
             links = page.locator("#vms-body, #ct-body").locator("text=View in log")
             if who == "admin":
                 check(f"{tag}: a stopped VM and a stopped container each show a line",
-                      vm_line.count() == 2 and ct_line.count() == 2, f"vm={vm_line.count()} ct={ct_line.count()}")
+                      vm_line.count() == 3 and ct_line.count() == 3, f"vm={vm_line.count()} ct={ct_line.count()}")
+                check(f"{tag}: a stop outside the dashboard shows the time, no name, no link",
+                      "Stopped outside this dashboard at" in page.locator("#vms-body .card.vm", has_text="sample-vm-3").locator(".stopped-by").inner_text()
+                      and "Stopped outside this dashboard at" in page.locator("#ct-body tr", has_text="db-sample").locator(".stopped-by").inner_text()
+                      and page.locator("#vms-body .card.vm", has_text="sample-vm-3").locator("text=View in log").count() == 0)
                 check(f"{tag}: the line names who stopped it and when",
                       "Stopped by Example Person at" in vm_line.first.inner_text(), vm_line.first.inner_text())
                 check(f"{tag}: a date shows when it was not today", " on " in vm_line.nth(1).inner_text(), vm_line.nth(1).inner_text())
-                check(f"{tag}: a running container and a stopped VM with no logged stop have no line",
-                      page.locator("#ct-body tr", has_text="web-sample").locator(".stopped-by").count() == 0
-                      and page.locator("#vms-body .card.vm", has_text="sample-vm-3").locator(".stopped-by").count() == 0)
+                check(f"{tag}: a running container has no line",
+                      page.locator("#ct-body tr", has_text="web-sample").locator(".stopped-by").count() == 0)
                 check(f"{tag}: View in log is shown on each line", links.count() == 4, f"count={links.count()}")
                 m = page.evaluate("""() => {
                     const card = [...document.querySelectorAll('#vms-body .card.vm')].find(c => c.textContent.includes('very-long-name'));

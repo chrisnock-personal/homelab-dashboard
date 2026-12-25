@@ -164,6 +164,26 @@ GIB = 1024**3
 MB = 1024**2
 
 HINT_SYS_AUDIT = "The token needs Sys.Audit on the node (for example the PVEAuditor role on /nodes/<node>)"
+# Real stop times (#277): Proxmox task history for a VM, podman's exit time for a container. Read for admins only.
+LIFECYCLE_TASKS = {"qmstart", "qmstop", "qmshutdown", "qmreboot"}
+STOP_TASKS = {"qmstop", "qmshutdown"}  # a shutdown can finish minutes after the dashboard logged it
+STOP_CACHE_SECONDS = 300  # the 10 s refresh must not poll Proxmox task history every time
+STOP_MATCH_SECONDS = 15 * 60  # a dashboard stop this close before the real stop time is the same stop
+STOP_LEEWAY_SECONDS = 60  # clock differences between the dashboard and Proxmox
+
+def podman_epoch(value: Any) -> Optional[float]:
+    """Podman's ExitedAt: an epoch number or an ISO time. None when absent, zero or the year 1 placeholder (not stopped)."""
+    try:
+        if isinstance(value, (int, float)):
+            when = float(value)
+        elif isinstance(value, str) and value:
+            when = datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        else:
+            return None
+    except (ValueError, OverflowError, OSError):
+        return None
+    return when if when > 946684800 else None  # before 2000 means "never"
+
 HINT_LXC = "To list LXC containers the token needs VM.Audit on /vms (the PVEAuditor role there)"
 HINT_DATASTORE = (
     "The token needs Datastore.Audit on /storage. Only storage it can audit is listed. See the README"
@@ -670,6 +690,7 @@ def parse_podman_output(out: str, host_ip: str, source: str, meter: CpuMeter) ->
                 "cpu": None if status == "running" else 0.0,  # None: not measured yet
                 "mem_pct": parse_pct(st.get("mem_percent") or st.get("MemPerc")),
                 "mem_usage": st.get("mem_usage") or st.get("MemUsage") or "",
+                "exited_at": podman_epoch(c.get("ExitedAt")) if status != "running" else None,
                 "auto_remove": bool(c.get("AutoRemove")),  # started with --rm: a throwaway, kept out of the change log (#139)
             }
         )
@@ -1721,6 +1742,38 @@ def create_app(
             return None
         return {"who": entry["who"], "time": entry["time"]}
 
+    real_stop_cache: dict[tuple[str, int], tuple[float, bool, Optional[float]]] = {}  # (host, vmid) -> (read_at, ok, stop time)
+
+    def vm_real_stop(host: str, vmid: int) -> tuple[bool, Optional[float]]:
+        """When Proxmox last stopped this VM, from its task history (#277). Returns (readable, time): time is None when the
+        last lifecycle task was not a finished stop. Cached, so the 10 s refresh does not poll Proxmox. Read only."""
+        key = (host, vmid)
+        now = time.time()
+        cached = real_stop_cache.get(key)
+        if cached and now - cached[0] < STOP_CACHE_SECONDS:
+            return cached[1], cached[2]
+        try:
+            tasks = pve_call("GET", f"/nodes/{{node}}/tasks?vmid={vmid}&source=all&limit=50", HINT_SYS_AUDIT, host=host) or []
+        except HTTPException:
+            real_stop_cache[key] = (now, False, None)
+            return False, None
+        lifecycle = [t for t in tasks if isinstance(t, dict) and str(t.get("id")) == str(vmid)
+                     and t.get("type") in LIFECYCLE_TASKS and t.get("endtime")]
+        last = max(lifecycle, key=lambda t: float(t.get("starttime") or 0), default=None)
+        stop = float(last["endtime"]) if last and last["type"] in STOP_TASKS and last.get("status") == "OK" else None
+        real_stop_cache[key] = (now, True, stop)
+        return True, stop
+
+    def stop_info_for(latest: dict[str, dict[str, Any]], target: str, real: Optional[float]) -> Optional[dict[str, Any]]:
+        """The stopped-by line (#277). real is when it really stopped, or None when that is unknown (then no line).
+        The logged person is named only when a dashboard stop matches that time; otherwise the time alone, outside the dashboard."""
+        if real is None:
+            return None
+        logged = stopped_by_for(latest, target)
+        if logged and logged["time"] - STOP_LEEWAY_SECONDS <= real <= logged["time"] + STOP_MATCH_SECONDS:
+            return {"who": logged["who"], "time": real}
+        return {"outside": True, "time": real}
+
     def list_vms():
         """The main Proxmox host's VMs, then those of each PVE_EXTRA_HOSTS host. Each row says its host.
         A host that cannot be read is left out and listed at /api/vms/host-errors."""
@@ -1759,7 +1812,10 @@ def create_app(
         latest = stopped_by_lookup(request)
         if latest is not None:
             for row in rows:
-                found = row["status"] != "running" and stopped_by_for(latest, f"VM {row['vmid']} on {row['host']}")
+                if row["status"] == "running" or row.get("type") != "vm":
+                    continue
+                readable, real = vm_real_stop(row["host"], row["vmid"])
+                found = stop_info_for(latest, f"VM {row['vmid']} on {row['host']}", real) if readable else None
                 if found:
                     row["stopped_by"] = found
         return rows
@@ -2704,6 +2760,7 @@ def create_app(
     def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"], request: Request, host: str = DEFAULT_PVE_HOST):
         def run() -> dict[str, Any]:
             data = pve_call("POST", f"/nodes/{{node}}/qemu/{vmid}/status/{action}", HINT_VM, host=host)
+            real_stop_cache.pop((host, vmid), None)  # the task history changed: read it again next time (#277)
             return {"ok": True, "vmid": vmid, "action": action, "host": host, "task": data}
         return logged(request, f"VM {vmid} on {host}", action, run)
 
@@ -2715,19 +2772,22 @@ def create_app(
         if not hosts:
             return {"hosts": [], "generated_at": _now(), "refreshing": False}
         data = container_cache.read(hosts, wait_all=fresh)
-        shown = data["hosts"]
         latest = stopped_by_lookup(request)
-        if latest is not None:
-            # Copies, so the cached list itself never carries who stopped what (#22).
-            copies = []
-            for host in shown:
-                items = []
-                for c in host.get("containers", []):
-                    found = c.get("status") != "running" and stopped_by_for(latest, f"Container {c['name']} on {host['host']}")
-                    items.append({**c, "stopped_by": found} if found else c)
-                copies.append({**host, "containers": items})
-            shown = copies
-        return {"hosts": shown, "refreshing": data["refreshing"], "generated_at": _now()}
+        # Copies, so the cached list never carries who stopped what (#22). The exit time is used for admins'
+        # stopped-by line only and is removed from every answer (#277).
+        copies = []
+        for host in data["hosts"]:
+            items = []
+            for c in host.get("containers", []):
+                exited_at = c.get("exited_at")
+                item = {k: v for k, v in c.items() if k != "exited_at"}
+                if latest is not None and item.get("status") != "running":
+                    found = stop_info_for(latest, f"Container {item['name']} on {host['host']}", exited_at)
+                    if found:
+                        item["stopped_by"] = found
+                items.append(item)
+            copies.append({**host, "containers": items})
+        return {"hosts": copies, "refreshing": data["refreshing"], "generated_at": _now()}
 
     @app.get("/api/cleanup")
     def list_cleanup():
