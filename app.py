@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -2102,13 +2103,27 @@ def create_app(
         config = tuple(env.get(k, "") for k in ("SONARR_URL", "SONARR_API_KEY", "RADARR_URL", "RADARR_API_KEY"))
         return reader_for("arr", config, lambda: arr.ArrReader(arr.apps_from_env(env), transport=arr_transport))
 
-    updates_cache: dict[str, Any] = {"at": 0.0, "row": None}  # the Proxmox read is kept this long (#26)
+    # Only a good read is kept, for this long, and only for the same host, node and token. Any error, a missing
+    # token or a changed setting clears it, so an old figure or an error never outlives the settings that gave it.
+    updates_cache: dict[str, Any] = {"key": None, "at": 0.0, "row": None}
+
+    def updates_key(target: PveHost) -> tuple[str, str, str, str]:
+        # The secret is only hashed into the key: it is never stored as such, logged or returned.
+        digest = hashlib.sha256(target.token_secret.encode()).hexdigest()
+        return (target.host, target.node, target.token_id, digest)
 
     @app.get("/api/updates")
     def get_updates():
         """Read-only. Packages the Proxmox host would upgrade, security ones first. Nothing is installed or refreshed."""
-        if updates_cache["row"] is not None and time.monotonic() - updates_cache["at"] < UPDATES_CACHE_SECONDS:
+        target = pve_target(None)
+        if not (target.host and target.token_id and target.token_secret):
+            updates_cache.update(key=None, at=0.0, row=None)
+            return {"configured": False, "row": None}
+        key = updates_key(target)
+        fresh = time.monotonic() - updates_cache["at"] < UPDATES_CACHE_SECONDS
+        if updates_cache["row"] is not None and updates_cache["key"] == key and fresh:
             return {"configured": True, "row": updates_cache["row"]}
+        updates_cache.update(key=None, at=0.0, row=None)
         try:
             rows = pve_call("GET", "/nodes/{node}/apt/update", HINT_SYS_AUDIT)
         except HTTPException as exc:
@@ -2124,7 +2139,7 @@ def create_app(
             row = {"ok": True, "error": None, **updates.summarise(rows)}
         except updates.UpdatesError as exc:
             return {"configured": True, "row": {"ok": False, "error": str(exc)}}
-        updates_cache.update(at=time.monotonic(), row=row)
+        updates_cache.update(key=key, at=time.monotonic(), row=row)
         return {"configured": True, "row": row}
 
     def bindery_now() -> bindery.BinderyReader:

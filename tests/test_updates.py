@@ -112,3 +112,57 @@ def test_route_never_refreshes_the_package_lists(people_file):
                                 people_file=people_file)
     admin_client(people_file, app).get("/api/updates")
     assert all(method == "GET" for method, _ in seen)
+
+
+# The cache: only good reads, and only while the host, node and token stay the same (#26 review)
+
+def switchable_transport(state, seen):
+    """Answers the apt list with state["status"]; records each Proxmox call and its Authorization header."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/apt/update"):
+            seen.append((request.method, request.headers.get("Authorization", "")))
+            if state["status"] != 200:
+                return httpx.Response(state["status"], text="denied")
+            return httpx.Response(200, json={"data": ROWS})
+        return httpx.Response(404, text="not found")
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def switch(people_file, tmp_path, monkeypatch):
+    monkeypatch.setenv("PVE_HOST", "https://pve.example.com:8006")  # a token is saved only for an address in .env
+    state, seen = {"status": 403}, []
+    app = app_module.create_app(pve_settings(), ssh_runner=fake_ssh({}), pve_transport=switchable_transport(state, seen),
+                                people_file=people_file, secrets_file=str(tmp_path / "secrets.db"))
+    return admin_client(people_file, app), state, seen
+
+
+def test_an_error_is_not_kept_once_the_token_is_fixed(switch):
+    client, state, seen = switch
+    assert client.get("/api/updates").json()["row"]["ok"] is False
+    state["status"] = 200
+    row = client.get("/api/updates").json()["row"]
+    assert row["ok"] is True and row["total"] == 3
+    assert len(seen) == 2  # the error was not cached, so Proxmox was asked again
+
+
+def test_a_good_read_is_not_kept_after_the_token_is_removed(switch):
+    client, state, seen = switch
+    state["status"] = 200
+    assert client.get("/api/updates").json()["row"]["ok"] is True
+    assert client.delete("/api/config/secrets/PVE_TOKEN_SECRET").status_code == 200
+    assert client.get("/api/updates").json() == {"configured": False, "row": None}
+    assert len(seen) == 1  # nothing was read again once the token was gone
+
+
+def test_a_changed_token_starts_a_new_read_and_is_not_echoed(switch):
+    client, state, seen = switch
+    state["status"] = 200
+    assert client.get("/api/updates").json()["row"]["ok"] is True
+    new_token = "sample-updates-token-0192-000000000009"
+    assert client.put("/api/config/secrets/PVE_TOKEN_SECRET", json={"value": new_token}).status_code == 200
+    body = client.get("/api/updates").json()
+    assert body["row"]["ok"] is True
+    assert len(seen) == 2
+    assert seen[1][1].endswith(new_token) and not seen[0][1].endswith(new_token)
+    assert new_token not in str(body)  # the token is never returned
