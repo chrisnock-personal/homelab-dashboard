@@ -240,7 +240,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btns a.btn-console{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px solid rgba(106,168,245,.45);border-radius:8px;color:var(--accent);text-decoration:none}
 /* Touch screens (#32): 44 px targets, and Shutdown sits on its own row, away from Start and Reboot. */
 @media (pointer:coarse){
-  .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a{min-height:44px}
+  .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button.primary,button[data-key],.empty button{min-height:44px}
   .btns{gap:10px}
   .btns .btn-stop:not(.btn-wide){flex-basis:100%}
 }
@@ -3431,7 +3431,7 @@ function renderBookmarks() {
   if (!allGroups.length) {
     body.unshift(h("div", { class: "blank" }, h("h2", {}, "No bookmarks yet"),
       h("span", {}, "Add your first link in Settings. No files to edit."),
-      h("button", { type: "button", onclick: () => { addWhenReady = true; settingsPage = "bookmarks"; location.hash = "#settings"; } }, "Add a bookmark")));
+      h("button", { type: "button", "data-key": "add-bookmark", onclick: () => { addWhenReady = true; settingsPage = "bookmarks"; location.hash = "#settings"; } }, "Add a bookmark")));
   } else {
     if (!body.length && !groups.length) body.push(h("div", { class: "blank" }, h("h2", {}, "All groups are hidden"), h("span", {}, "Show one again in ", bookmarkSettings("Manage groups"), ".")));
     else if (!body.length) body.push(h("div", { class: "blank" }, h("h2", {}, "No links match"), h("span", {}, "Try a name, a purpose or part of an address. ", h("kbd", {}, "Esc"), " clears the search.")));

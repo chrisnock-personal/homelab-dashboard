@@ -6230,6 +6230,29 @@ def filter_style_checks(browser, url):
     ctx.close()
 
 
+def touch_buttons_checks(browser, url):
+    """#154 finding 18 and step 4: on touch (390 px), the Settings calendar buttons and the empty-state
+    "Add a bookmark" are at least 44 px high, like the VM, container, Replace and Clear buttons. Sample data only."""
+    site = RealApp(with_settings=True)
+    height = "() => { const b = document.querySelector(SEL); return b ? Math.round(b.getBoundingClientRect().height) : null; }"
+    ctx, page, errors = signed_in_page(site, browser, 390, 844, theme="dark", touch=True)
+    page.goto(site.url + "#settings")
+    page.wait_for_selector("[data-key='add-cal']")
+    for key in ("add-cal", "save-cal"):
+        h = page.evaluate(height.replace("SEL", f"'button[data-key=\"{key}\"]'"))
+        check(f"touch buttons 390px: Settings {key} is at least 44 px high", h is not None and h >= 44, str(h))
+    ctx.close()
+    ctx, page, errors = signed_in_page(site, browser, 390, 844, theme="dark", touch=True)
+    page.goto(site.url + "#alerts")
+    page.wait_for_selector("[data-key='add-bookmark']")
+    h = page.evaluate(height.replace("SEL", "'button[data-key=\"add-bookmark\"]'"))
+    check("touch buttons 390px: empty-state Add a bookmark is at least 44 px high", h is not None and h >= 44, str(h))
+    # the sample app's status checks for unreachable test services answer 503; only other errors count
+    errors = [e for e in errors if "status of 503" not in e]
+    check("touch buttons 390px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6291,6 +6314,7 @@ def main():
             "stored-data": lambda: stored_data_checks(browser, url),
             "touch-buttons": lambda: touch_button_checks(browser, url),
             "filter-style": lambda: filter_style_checks(browser, url),
+            "touch-targets": lambda: touch_buttons_checks(browser, url),
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
