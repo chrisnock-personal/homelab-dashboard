@@ -32,14 +32,18 @@ LIST_CMD = (
 )
 
 # The registry step, run on the host as a POSIX shell script. Each line: "label<TAB>http code<TAB>digest".
-# Docker Hub needs an anonymous pull token first; other registries answer HEAD directly or refuse (401/403).
+# Docker Hub, ghcr.io and lscr.io need an anonymous pull token first (lscr.io images are served with ghcr.io's
+# token); other registries answer HEAD directly or refuse (401/403).
 REGISTRY_SCRIPT = r"""
 check() {
   label=$1; reg=$2; repo=$3; tag=$4; auth=''
+  tok=''
   if [ "$reg" = registry-1.docker.io ]; then
     tok=$(curl -s --max-time %(t)d "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-    [ -n "$tok" ] && auth="Authorization: Bearer $tok"
+  elif [ "$reg" = ghcr.io ] || [ "$reg" = lscr.io ]; then
+    tok=$(curl -s --max-time %(t)d "https://ghcr.io/token?scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
   fi
+  [ -n "$tok" ] && auth="Authorization: Bearer $tok"
   resp=$(curl -s -I --max-time %(t)d -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' ${auth:+-H "$auth"} -w '\nCODE %%{http_code}\n' "https://$reg/v2/$repo/manifests/$tag")
   code=$(printf '%%s\n' "$resp" | sed -n 's/^CODE //p')
   dig=$(printf '%%s\n' "$resp" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p' | head -1)
@@ -90,6 +94,11 @@ class ImageRef:
     def pinned(self) -> bool:
         return self.digest_pinned or bool(PINNED_TAG.match(self.tag))
 
+    @property
+    def local(self) -> bool:
+        """Built on this host (a localhost registry): there is no registry to ask."""
+        return self.registry == "localhost" or self.registry.startswith("localhost:")
+
 
 def local_digests(repo_digests: Any) -> set[str]:
     """The digests ("sha256:...") of an image's RepoDigests list (None or not a list gives none)."""
@@ -106,8 +115,10 @@ def parse_list(out: str) -> list[dict[str, Any]]:
             continue
         name, sep, rest = line.partition("|")
         image, sep2, digests = rest.partition("|")
-        if not sep or not sep2 or not name or not image:
+        if not sep or not sep2 or not name:
             raise ValueError("the container list was not in the expected shape")
+        if not image:
+            continue  # a pod's infra container has no image of its own; it is not a container to check
         try:
             repo_digests = None if digests.strip() in ("", "null") else json.loads(digests)
         except json.JSONDecodeError as exc:
@@ -158,7 +169,7 @@ def build_rows(listing: list[dict[str, Any]], answers: dict[str, tuple[str, str]
         image = ImageRef(item["image"])
         if image.pinned:
             state = "pinned"
-        elif not item["has_digests"]:
+        elif image.local or not item["has_digests"]:
             state = "local"
         elif answers is None:
             state = "skipped"
@@ -198,7 +209,7 @@ class ImageUpdateChecker:
         needs = {}
         for item in listing:
             image = ImageRef(item["image"])
-            if not image.pinned and item["has_digests"]:
+            if not image.pinned and not image.local and item["has_digests"]:
                 needs[image.ref] = image
         answers: dict[str, tuple[str, str]] | None = None
         if needs and len(needs) <= MAX_CONTAINERS:

@@ -856,7 +856,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div id="bindery-body"></div>
   </section>
 
-  <section class="block service-card" id="updates" hidden title="Read-only. Packages the Proxmox host would upgrade. Nothing is installed.">
+  <section class="block service-card" id="updates" hidden title="Read-only. Packages the Proxmox host would upgrade, and container images with a newer version in their registry. Nothing is installed or pulled.">
     <div class="head"><div class="head-l"><h2>Updates</h2></div></div>
     <div id="updates-notice"></div>
     <div id="updates-body"></div>
@@ -2157,7 +2157,7 @@ function containerUpdatesCard(data) {
   const checked = hosts.filter(x => x.ok).map(x => x.checked_at);
   const sec = checked.length ? Math.floor(Date.now() / 1000 - Math.min(...checked)) : null;
   const body = h("div", {},
-    h("div", {}, h("b", {}, `${newer}`), " newer image available, ", h("b", {}, `${pinned}`), " pinned, ", h("b", {}, `${cant}`), " can't check"),
+    h("div", {}, h("b", {}, `${newer}`), newer === 1 ? " newer image available, " : " newer images available, ", h("b", {}, `${pinned}`), " pinned, ", h("b", {}, `${cant}`), " can't check"),
     sec === null ? null : h("div", { class: "sm" }, `Last checked ${agoWords(sec)}. Checked about once a day.`),
     failed.map(x => h("div", { class: "sm" }, `${x.host}: could not be read.`)),
     h("details", { class: "svc-detail" }, h("summary", {}, "Show containers ›"),

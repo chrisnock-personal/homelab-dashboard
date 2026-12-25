@@ -205,3 +205,66 @@ def test_registry_script_runs_under_sh_with_a_fake_curl(tmp_path):
     out = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=30).stdout
     answers = iu.parse_registry(out)
     assert answers == {"nginx:stable": ("429", "")}
+
+
+def test_pod_infra_containers_with_no_image_are_skipped_not_fatal():
+    out = "\n".join([
+        "pod-abc-infra||null",
+        "web|nginx:stable|" + '["docker.io/library/nginx@sha256:aaa111"]',
+        "",
+    ])
+    rows = iu.parse_list(out)
+    assert [r["name"] for r in rows] == ["web"]
+
+
+def test_localhost_images_are_built_locally_and_never_sent_to_a_registry():
+    assert iu.ImageRef("localhost/tool:latest").local
+    assert iu.ImageRef("localhost:5000/tool:latest").local
+    assert not iu.ImageRef("registry.example.net/tool:latest").local
+    listing = iu.parse_list("tool|localhost/tool:latest|" + '["localhost/tool@sha256:eee555"]')
+    rows = iu.build_rows(listing, None)
+    assert rows[0]["state"] == "local"
+    calls = []
+    list_out = "tool|localhost/tool:latest|" + '["localhost/tool@sha256:eee555"]' + "\n"
+
+    def ssh(target, command, timeout):
+        calls.append(command)
+        assert command == iu.LIST_CMD, "the registry step must not run for a locally built image"
+        return list_out
+
+    out = iu.ImageUpdateChecker(ssh, clock=lambda: 1000.0).read({"lab": "lab-target"})
+    assert out["hosts"][0]["rows"][0]["state"] == "local"
+    assert calls == [iu.LIST_CMD]
+
+
+def test_registry_script_fetches_a_ghcr_token_for_ghcr_and_lscr_images():
+    script = iu.registry_script([iu.ImageRef("ghcr.io/owner/app:latest"), iu.ImageRef("lscr.io/linuxserver/sonarr:latest")])
+    assert "https://ghcr.io/token?scope=repository:$repo:pull" in script
+    assert "lscr.io" in script
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+def test_ghcr_public_image_gets_a_token_and_a_private_one_still_needs_sign_in(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    path = bindir / "curl"
+    path.write_text(textwrap.dedent("""\
+        #!/bin/sh
+        case "$*" in
+          *ghcr.io/token*) echo '{"token":"ghtok"}' ;;
+          */v2/linuxserver/sonarr/manifests*)
+            case "$*" in
+              *Bearer\\ ghtok*) echo "HTTP/2 200"; echo "Docker-Content-Digest: sha256:new999" ;;
+            esac
+            echo "CODE 200" ;;
+          */v2/owner/private/manifests*) echo "CODE 401" ;;
+        esac
+        """))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    images = [iu.ImageRef("lscr.io/linuxserver/sonarr:latest"), iu.ImageRef("ghcr.io/owner/private:latest")]
+    script = iu.registry_script(images)
+    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+    out = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True, timeout=30).stdout
+    answers = iu.parse_registry(out)
+    assert answers["lscr.io/linuxserver/sonarr:latest"] == ("200", "sha256:new999")
+    assert answers["ghcr.io/owner/private:latest"] == ("401", "")
