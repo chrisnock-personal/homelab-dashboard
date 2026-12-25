@@ -715,7 +715,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#updates" id="jump-updates" hidden>Proxmox updates</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
+    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#github" id="jump-github" hidden>GitHub</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#updates" id="jump-updates" hidden>Proxmox updates</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -824,6 +824,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Speedtest Tracker</h2></div></div>
     <div id="speedtracker-notice"></div>
     <div id="speedtracker-body"></div>
+  </section>
+
+  <section class="block service-card" id="github" hidden title="Read-only. Merges, pull requests and open issues across all the owner's repos.">
+    <div class="head"><div class="head-l"><h2>GitHub</h2></div></div>
+    <div id="github-notice"></div>
+    <div id="github-body"></div>
   </section>
 
   <section class="block service-card" id="speed" hidden title="Read-only. The last speed test, from Home Assistant.">
@@ -1098,6 +1104,7 @@ const SOURCES = {
   linux: { url: "/api/linux-machines", draw: () => { renderLinux(); renderServicesEmpty(); paintServiceStates(); } },
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
   speedtracker: { url: "/api/speedtest-tracker", draw: () => { renderSpeedtracker(); renderSpeed(); renderServicesEmpty(); paintServiceStates(); } },
+  github: { url: "/api/github", draw: () => { renderGithub(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   bindery: { url: "/api/bindery", draw: () => { renderBindery(); renderServicesEmpty(); paintServiceStates(); } },
   updates: { url: "/api/updates", draw: () => { renderUpdates(); renderServicesEmpty(); paintServiceStates(); } },
@@ -1130,10 +1137,10 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers", "linux"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "bindery", "updates", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "github", "arr", "bindery", "updates", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker", "updates"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker", "github", "updates"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (!session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108, #218)
@@ -1194,7 +1201,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", bindery: "bindery", updates: "updates", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", github: "github", internet: "internet", sonarr: "arr", radarr: "arr", bindery: "bindery", updates: "updates", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1481,7 +1488,7 @@ function renderCerts() {
 
 /* What the Services tab says when no card is on it. */
 function renderServicesEmpty() {
-  const box = $("services-empty"), shown = !!document.querySelector("#services-view > section.service-card:not([hidden]):not(#internet)");
+  const box = $("services-empty"), shown = !!document.querySelector("#services-view > section.service-card:not([hidden]):not(#internet):not(#github)");
   const waiting = CARD_SOURCES.some(id => !store[id]) || !smartHome;
   box.hidden = shown;
   if (shown) return;
@@ -1988,6 +1995,43 @@ function renderSpeedtracker() {
     svcCard("Internet speed", level, word, r.stale ? "Old data" : r.old ? "Old result" : "", figures,
       [note ? h("div", { class: "sm pihole-note" }, note) : null,
        data.url ? h("a", { class: "sm", href: data.url, target: "_blank", rel: "noopener" }, "Open Speedtest Tracker") : null])));
+}
+
+/* GitHub (#269). Its "Not set up" card is optional, so it does not count as a set-up service in renderServicesEmpty. */
+/* GitHub (#269): merges, pull requests and open issues across the owner's repos. Signed in only. The token is set in Settings. */
+function renderGithub() {
+  const entry = store.github, data = entry && entry.data;
+  const show = !!data;
+  $("github").hidden = $("jump-github").hidden = !show;
+  if (!show) return;
+  clear($("github-notice"), errorNotice(entry, "GitHub"));
+  const r = data.row;
+  if (!data.configured || !r || r.state === "unset") {
+    clear($("github-body"), h("div", { class: "pihole-grid" }, svcCard("GitHub", "none", "Not set up", "", null,
+      [h("div", { class: "sm pihole-note" }, "Add a read-only GitHub token under Settings, Services to see merges, pull requests and issues across all repos.")])));
+    return;
+  }
+  if (r.state === "error") {
+    clear($("github-body"), h("div", { class: "pihole-grid" }, svcCard("GitHub", "bad", "Can't reach GitHub", "", h("span", { class: "sm bad" }, `Could not be read: ${r.error}.`), [])));
+    return;
+  }
+  const stale = !!r.stale;
+  const figures = h("div", {},
+    h("div", { class: "svc-big" }, h("b", {}, `${r.merged_today}`), " merged today", stale ? " (old)" : ""),
+    h("div", {}, `${r.merged_7d} merged in 7 days`),
+    h("div", {}, `${r.open_prs} open pull requests, ${r.open_issues} open issues`),
+    h("div", { class: "sm" }, "Totals across all repos."),
+    h("details", { class: "svc-detail" },
+      h("summary", {}, "Show repos ›"),
+      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Repo"), h("th", {}, "Today"), h("th", {}, "7 days"), h("th", {}, "PRs"), h("th", {}, "Issues"))),
+        h("tbody", {}, (r.repos || []).map(x => h("tr", {}, h("td", {}, x.repo), h("td", {}, `${x.merged_today}`), h("td", {}, `${x.merged_7d}`),
+          h("td", {}, `${x.open_prs}`), h("td", {}, x.open_issues === null ? "not known" : `${x.open_issues}`)))))));
+  const notes = [
+    stale ? h("div", { class: "sm pihole-note" }, `GitHub did not answer in time. Figures are from ${fmtTime(r.at * 1000)}.`) : null,
+    r.truncated ? h("div", { class: "sm pihole-note" }, `Only the first ${r.repos.length} of ${r.repo_count} repos are counted.`) : null,
+  ];
+  clear($("github-body"), h("div", { class: "pihole-grid" }, svcCard("GitHub", stale ? "bad" : "good", stale ? "Can't reach GitHub" : `${r.repo_count} repos`,
+    stale ? "Old data" : "", figures, notes)));
 }
 
 /* Sonarr and Radarr, one card each: a bar of the queue split into running and stuck. Stuck above 5 is red, 1 to 5 amber. */
@@ -3657,6 +3701,7 @@ const SERVICES = [
   { id: "bindery", name: "Bindery", drives: "the Bindery card on the Services tab (downloads, missing books, health warnings)", keys: ["BINDERY_URL"], secret: "BINDERY_API_KEY" },
   { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
   { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
+  { id: "github", name: "GitHub", drives: "the GitHub card on the Services tab (merges, pull requests and open issues across all repos)", keys: [], secret: "GITHUB_TOKEN" },
   { id: "speedtracker", name: "Speedtest Tracker", drives: "the Speedtest Tracker card on the Services tab (latest download, upload and ping)", keys: ["SPEEDTEST_TRACKER_URL", "SPEED_PLAN_DOWN_MBPS", "SPEED_PLAN_UP_MBPS"], secret: "SPEEDTEST_TRACKER_TOKEN" },
   { id: "nzbget", name: "NZBGet", drives: "the NZBGet card on the Services tab (speed and queue)", keys: ["NZBGET_URL", "NZBGET_USERNAME"], secret: "NZBGET_PASSWORD" },
   { id: "jellyfin", name: "Jellyfin", drives: "the Jellyfin card on the Services tab (who is watching, library sizes)", keys: ["JELLYFIN_URL"], secret: "JELLYFIN_API_KEY" },
