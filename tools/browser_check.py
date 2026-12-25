@@ -1276,6 +1276,53 @@ def csv_export_checks(browser, url):
     ctx.close()
 
 
+def console_link_checks(browser, url):
+    """Issue #20: a VM that has a console address gets an "Open console" link to its own Proxmox page.
+    The link opens in a new tab, sends nothing to the dashboard and does not open the history pop-up.
+    Only the mocked API is called; the Proxmox page is answered by the test, so no real host is reached."""
+    console_base = "https://pve.example.com:8006/?console=kvm&novnc=1&vmid="
+    vms = [dict(v, console=f"{console_base}{v['vmid']}&node=NODE") if v["vmid"] in (101, 110) else dict(v) for v in S.VMS]
+
+    for width in (1280, 390):
+        actions = []
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/vms": vms}, actions=actions)
+        ctx.route("https://pve.example.com:8006/**", lambda route: route.fulfill(status=200, content_type="text/html", body="<p>sample</p>"))
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
+        tag = f"console link ({width}px)"
+
+        def card(name):
+            return page.locator("#vms-body .card", has_text=name)
+
+        link = card("vm_example_b").get_by_role("link", name="Open console")
+        check(f"{tag}: a running VM has one Open console link", link.count() == 1)
+        check(f"{tag}: a stopped VM with a console address also has the link", card("vm_example_a").get_by_role("link", name="Open console").count() == 1)
+        check(f"{tag}: a VM without a console address has no link", card("vm_example_c").get_by_role("link", name="Open console").count() == 0)
+        if link.count() == 1:
+            check(f"{tag}: the link opens the VM's noVNC console on its own Proxmox", link.get_attribute("href") == f"{console_base}110&node=NODE", link.get_attribute("href") or "")
+            check(f"{tag}: the link opens in a new tab without giving the new page this one", link.get_attribute("target") == "_blank" and "noopener" in (link.get_attribute("rel") or ""))
+            link.scroll_into_view_if_needed()
+            box = link.bounding_box()
+            check(f"{tag}: the link is at least 36 px tall", box is not None and box["height"] >= 36, str(box))
+            check(f"{tag}: the link stays inside the card", page.evaluate("(el) => { const c = el.closest('.card').getBoundingClientRect(); const r = el.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1; }", link.element_handle()))
+
+            # Clicking the link opens a new tab, sends no request to the dashboard and does not open the history pop-up.
+            before = len(actions)
+            with ctx.expect_page() as popup_info:
+                link.click()
+            popup = popup_info.value
+            popup.wait_for_load_state()
+            check(f"{tag}: clicking opens the Proxmox page in a new tab", popup.url.startswith(console_base), popup.url)
+            popup.close()
+            page.wait_for_timeout(300)
+            check(f"{tag}: clicking the link does not open the history pop-up", not page.is_visible("#history-modal"))
+            check(f"{tag}: clicking the link sends no dashboard request", len(actions) == before, str(actions[before:]))
+        check(f"{tag}: no console errors", not errors, str(errors[:2]))
+        ctx.close()
+
+
 def bindery_card_checks(browser, url):
     """Issue #66: the Bindery card on the Services tab. Read-only; the key never reaches the page.
     States: Working, Needs a look, Could not check (no figures), and Could not check with old figures marked old.
@@ -5486,6 +5533,7 @@ def main():
             "container-history": lambda: container_history_checks(browser, url),
             "csv-export": lambda: csv_export_checks(browser, url),
             "activity-log": lambda: activity_log_checks(browser, url),
+            "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
