@@ -556,7 +556,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   nav.tabs{order:3;width:100%}
   nav.tabs{flex-wrap:wrap}
   nav.tabs a{flex:1 0 auto;padding:9px 8px;font-size:.92em}
-  .cal-layout{grid-template-columns:1fr}
   .cal-day{min-height:4.5rem}
   .cal-chip{font-size:11px}
   nav.sections{flex-wrap:wrap;white-space:normal;margin:0}
@@ -570,6 +569,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .apis div{grid-template-columns:1fr;gap:2px}
   .hint{display:none}
   .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
+  .family-row .fam-title,.family-row .fam-status{grid-column:2;min-width:0}
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
   .acts button,.acts a,.btns button,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
@@ -648,6 +648,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-panel { display: flex; flex-direction: column; gap: .4rem; }
 .cal-times { display: flex; gap: .6rem; flex-wrap: wrap; }
 .cal-times[hidden] { display: none; }
+/* Phone: stack the Today panel under the month grid. Must follow .cal-layout above, or its 16rem column wins. */
+@media (max-width:720px){ .cal-layout{grid-template-columns:minmax(0,1fr)} }
 .fam-title { flex: 1; min-width: 10rem; }
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
 .export { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin: 0 0 .6rem; }
@@ -685,7 +687,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
+    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#updates" id="jump-updates" hidden>Proxmox updates</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -818,6 +820,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Bindery</h2></div></div>
     <div id="bindery-notice"></div>
     <div id="bindery-body"></div>
+  </section>
+
+  <section class="block service-card" id="updates" hidden title="Read-only. Packages the Proxmox host would upgrade. Nothing is installed.">
+    <div class="head"><div class="head-l"><h2>Proxmox host updates</h2></div></div>
+    <div id="updates-notice"></div>
+    <div id="updates-body"></div>
   </section>
 
   <section class="block service-card" id="music" hidden title="Read-only. What is playing and connected players.">
@@ -1064,6 +1072,7 @@ const SOURCES = {
   speedtracker: { url: "/api/speedtest-tracker", draw: () => { renderSpeedtracker(); renderSpeed(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   bindery: { url: "/api/bindery", draw: () => { renderBindery(); renderServicesEmpty(); paintServiceStates(); } },
+  updates: { url: "/api/updates", draw: () => { renderUpdates(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
@@ -1093,10 +1102,10 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers", "linux"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "bindery", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "bindery", "updates", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker", "updates"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (!session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108, #218)
@@ -1157,7 +1166,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", bindery: "bindery", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", bindery: "bindery", updates: "updates", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -2017,6 +2026,34 @@ function renderBindery() {
   if (r.stale) { level = "bad"; word = "Could not check"; }
   clear($("bindery-body"), h("div", { class: "pihole-grid" }, svcCard("Bindery", level, word, r.stale ? "Old data" : "", figures,
     [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}. Not current.`) : null])));
+}
+
+/* Proxmox host updates (#26, first slice). Read-only: the list is what apt would upgrade, security first.
+   The list's age is not on the reply, so it is always said as unknown. Never "up to date" when a check fails. */
+function renderUpdates() {
+  const entry = store.updates, data = entry && entry.data;
+  const r = data && data.configured ? data.row : null;
+  const show = !!r || (!!(entry && entry.error) && !(data && data.configured));
+  $("updates").hidden = $("jump-updates").hidden = !show;
+  if (!show) return;
+  clear($("updates-notice"), errorNotice(entry, "Proxmox host updates"));
+  if (!r) { clear($("updates-body"), null); return; }
+  let level, word, figures;
+  if (!r.ok) {
+    level = "none"; word = "Can't check";
+    figures = h("span", { class: "sm" }, r.error || "No figures yet.");
+  } else if (r.total === 0) {
+    level = "good"; word = "No updates listed";
+    figures = h("div", {}, h("div", { class: "sm" }, "Age of the list unknown here, so it may be out of date."));
+  } else {
+    level = r.security > 0 ? "bad" : "warn";
+    word = r.security > 0 ? `${r.security} security` : `${r.total} to update`;
+    figures = h("div", {},
+      h("div", {}, h("b", {}, `${r.total}`), " to upgrade, ", h("b", {}, `${r.security}`), " security"),
+      h("div", { class: "sm" }, r.names.join(", ")),
+      h("div", { class: "sm" }, "List age unknown. Nothing is installed from here."));
+  }
+  clear($("updates-body"), h("div", { class: "pihole-grid" }, svcCard("Proxmox host", level, word, "", figures, [])));
 }
 
 /* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */
@@ -4221,7 +4258,7 @@ function renderFamily() {
       onchange: (e) => toggleChore(item, e.target.checked) });
     return h("div", { class: "srow family-row" }, check, avatarFor(item.person_id),
       h("span", { class: "fam-title" }, h("b", {}, item.title), " ", h("span", { class: "sm" }, `${who} · ${item.points} pts${item.due ? " · " + item.due : ""}`)),
-      h("span", { class: "sm" }, done ? `Done by ${personName(done.by)}` : item.editable_today ? "Due today" : ""),
+      h("span", { class: "sm fam-status" }, done ? `Done by ${personName(done.by)}` : item.editable_today ? "Due today" : ""),
       isAdmin() ? h("span", { class: "acts" },
         button("Edit", `Edit ${item.title} for ${who}`, () => openChoreForm(item)),
         button("Delete", `Delete ${item.title} for ${who}`, () => openConfirm(`Delete "${item.title}"?`, "It is removed from this week onwards. Past weeks keep it.", "Delete", "btn-stop",
