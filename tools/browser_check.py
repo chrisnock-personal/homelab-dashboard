@@ -196,6 +196,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
+        "/api/chores": {"week": "2026-12-14", "today": "2026-12-14", "is_current_week": True, "people": [], "items": [], "totals": {}},
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -5255,9 +5256,13 @@ def backup_restore_checks(browser, web_url):
     import backup_archive
     site = RealApp()
     chores = pathlib.Path(site.folder.name) / "chores.json"
-    chores.write_text(json.dumps({"version": 1, "chores": [{"id": "c1", "title": "Sample chore"}]}), encoding="utf-8")
+    chores.write_text(json.dumps({"version": 1, "chores": [{"id": "c1", "title": "Sample chore", "person_id": "p1", "points": 1,
+                                                          "due": None, "repeat": "weekly", "start": "2026-12-01", "done": {}}]}), encoding="utf-8")
     sample_zip = pathlib.Path(site.folder.name) / "sample-backup.zip"
-    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps({"version": 1, "chores": [{"id": "c2", "title": "Restored chore"}, {"id": "c3", "title": "Second"}]}).encode()}, {}))
+    def _chore(cid, title):  # every field the chore store reads, so /api/chores can still list the restored file
+        return {"id": cid, "title": title, "person_id": "p1", "points": 1, "due": None, "repeat": "weekly",
+                "start": "2026-12-01", "done": {}}
+    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps({"version": 1, "chores": [_chore("c2", "Restored chore"), _chore("c3", "Second")]}).encode()}, {}))
     bad_file = pathlib.Path(site.folder.name) / "photo.zip"
     bad_file.write_bytes(b"this is not a backup archive")
     ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
