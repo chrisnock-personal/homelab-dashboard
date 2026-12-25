@@ -289,5 +289,5 @@ def test_static_page_served_from_repo_folder(client_factory):
 def test_each_vm_links_to_its_own_proxmox_page_and_containers_get_no_link(client_factory):
     rows = client_factory().get("/api/vms").json()
     vm = next(r for r in rows if r["vmid"] == 111)
-    assert vm["console"] == "https://pve.example.com:8006/#v1:0:=qemu%2F111"
+    assert vm["console"] == "https://pve.example.com:8006/?console=kvm&novnc=1&vmid=111&node=pve-node"
     assert all("console" not in r for r in rows if r.get("type") != "vm")

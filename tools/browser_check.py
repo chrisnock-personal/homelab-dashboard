@@ -1279,8 +1279,8 @@ def console_link_checks(browser, url):
     """Issue #20: a VM that has a console address gets an "Open console" link to its own Proxmox page.
     The link opens in a new tab, sends nothing to the dashboard and does not open the history pop-up.
     Only the mocked API is called; the Proxmox page is answered by the test, so no real host is reached."""
-    console_base = "https://pve.example.com:8006/#v1:0:=qemu%2F"
-    vms = [dict(v, console=f"{console_base}{v['vmid']}") if v["vmid"] in (101, 110) else dict(v) for v in S.VMS]
+    console_base = "https://pve.example.com:8006/?console=kvm&novnc=1&vmid="
+    vms = [dict(v, console=f"{console_base}{v['vmid']}&node=NODE") if v["vmid"] in (101, 110) else dict(v) for v in S.VMS]
 
     for width in (1280, 390):
         actions = []
@@ -1300,7 +1300,7 @@ def console_link_checks(browser, url):
         check(f"{tag}: a stopped VM with a console address also has the link", card("vm_example_a").get_by_role("link", name="Open console").count() == 1)
         check(f"{tag}: a VM without a console address has no link", card("vm_example_c").get_by_role("link", name="Open console").count() == 0)
         if link.count() == 1:
-            check(f"{tag}: the link goes to the VM's own Proxmox page", link.get_attribute("href") == f"{console_base}110", link.get_attribute("href") or "")
+            check(f"{tag}: the link opens the VM's noVNC console on its own Proxmox", link.get_attribute("href") == f"{console_base}110&node=NODE", link.get_attribute("href") or "")
             check(f"{tag}: the link opens in a new tab without giving the new page this one", link.get_attribute("target") == "_blank" and "noopener" in (link.get_attribute("rel") or ""))
             link.scroll_into_view_if_needed()
             box = link.bounding_box()
