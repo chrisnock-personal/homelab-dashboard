@@ -196,6 +196,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
+        "/api/chores": {"week": "2026-12-14", "today": "2026-12-14", "is_current_week": True, "people": [], "items": [], "totals": {}},
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -4347,6 +4348,84 @@ def family_checks(browser, url):
     ctx.close()
 
 
+def chore_nudge_checks(browser, url):
+    """Issue #30: a gentle chore nudge, page only. A count on the Family tab, one line a day per person until "Got it",
+    quiet hours (may cross midnight), and a per-device off switch. Sample data only (Sam and Mia); no server route."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, calendar = family_sample()
+    # Give Sam one undone chore due today, so both Sam and Mia have a line (the sample has only Mia's Homework undone).
+    chores = {**chores,
+              "items": chores["items"] + [{"chore_id": "c3", "title": "Dishes", "person_id": "p1", "points": 2, "due": None,
+                                           "repeat": "daily", "date": chores["week"], "done": None, "editable_today": True}],
+              "totals": {"p1": {"due": 2, "done": 1, "points": 3, "points_due": 5}, "p2": chores["totals"]["p2"]}}
+    key = "homelab.chore-nudge"
+
+    def open_family(page):
+        page.goto(url)
+        page.wait_for_selector("#tab-family")
+        page.wait_for_function("document.querySelector('#tab-family .nudge-count') !== null", timeout=10000)
+        page.click("#tab-family")
+        page.wait_for_selector("#family-view .subtabs")
+        page.locator("#family-view .subtabs button", has_text="Chores").click()
+        page.wait_for_selector("#family-view .family-cards")
+
+    def lines(page):
+        return page.locator("#family-view .nudge-line").all_inner_texts()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    open_family(page)
+    check("nudge: the Family tab shows the count of chores left today", page.inner_text("#tab-family .nudge-count") == "2", page.inner_text("#tab-family"))
+    check("nudge: one line each for Sam and Mia", len(lines(page)) == 2 and "Sam: 1 chore left today" in lines(page)[0] and "Mia: 1 chore left today" in lines(page)[1], str(lines(page)))
+    page.locator("#family-view .nudge-line button", has_text="Got it").first.click()
+    check("nudge: Got it hides Sam's line for today", len(lines(page)) == 1 and "Mia" in lines(page)[0], str(lines(page)))
+    open_family(page)
+    check("nudge: a reload today does not bring Sam's line back", len(lines(page)) == 1 and "Mia" in lines(page)[0], str(lines(page)))
+    check("nudge: the count stays on the tab", page.inner_text("#tab-family .nudge-count") == "2")
+    check("nudge: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.evaluate("""() => {
+        const h = new Date().getHours();
+        const s = (h + 23) % 24, e = (h + 1) % 24;
+        const both = { on: true, quietStart: s, quietEnd: e, seen: '' };
+        window.__quiet = [inQuietHours(23, 20, 7), inQuietHours(6, 20, 7), inQuietHours(20, 20, 7), inQuietHours(7, 20, 7),
+            inQuietHours(12, 20, 7), inQuietHours(10, 9, 17), inQuietHours(9, 9, 17), inQuietHours(5, 9, 9)];
+        localStorage.setItem('homelab.chore-nudge', JSON.stringify({ p1: both, p2: both }));
+    }""")
+    check("nudge quiet: 23:00 and 06:00 are quiet, 07:00 and noon are not, 20:00 starts it, 09:00 to 09:00 is never quiet",
+          page.evaluate("window.__quiet") == [True, True, True, False, False, True, True, False], str(page.evaluate("window.__quiet")))
+    page.reload()
+    open_family(page)
+    check("nudge quiet: both lines say reminders are paused, with no Got it",
+          len(lines(page)) == 2 and all("Quiet hours now" in t and "Got it" not in t for t in lines(page)), str(lines(page)))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.evaluate("() => localStorage.setItem('homelab.chore-nudge', JSON.stringify({ p1: { on: false } }))")
+    page.reload()
+    open_family(page)
+    check("nudge off: Sam's switch off means no line for Sam, Mia's stays", len(lines(page)) == 1 and "Mia" in lines(page)[0], str(lines(page)))
+    check("nudge off: the count stays on the tab", page.inner_text("#tab-family .nudge-count") == "2")
+    check("nudge off: Sam's switch is listed as off in settings", page.locator("#family-view .nudge-set input[type=checkbox]").first.is_checked() is False)
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    open_family(page)
+    box = page.locator("#family-view .nudge").bounding_box()
+    check("nudge phone: the panel fits the width", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, str(box))
+    check("nudge phone: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+
+
 def signin_checks(browser, url):
     """Sign-in dialog with the mock server: people tiles, keypad PIN entry, and the signed-out Settings message."""
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
@@ -5224,9 +5303,13 @@ def backup_restore_checks(browser, web_url):
     import backup_archive
     site = RealApp()
     chores = pathlib.Path(site.folder.name) / "chores.json"
-    chores.write_text(json.dumps({"version": 1, "chores": [{"id": "c1", "title": "Sample chore"}]}), encoding="utf-8")
+    chores.write_text(json.dumps({"version": 1, "chores": [{"id": "c1", "title": "Sample chore", "person_id": "p1", "points": 1,
+                                                          "due": None, "repeat": "weekly", "start": "2026-12-01", "done": {}}]}), encoding="utf-8")
     sample_zip = pathlib.Path(site.folder.name) / "sample-backup.zip"
-    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps({"version": 1, "chores": [{"id": "c2", "title": "Restored chore"}, {"id": "c3", "title": "Second"}]}).encode()}, {}))
+    def _chore(cid, title):  # every field the chore store reads, so /api/chores can still list the restored file
+        return {"id": cid, "title": title, "person_id": "p1", "points": 1, "due": None, "repeat": "weekly",
+                "start": "2026-12-01", "done": {}}
+    sample_zip.write_bytes(backup_archive.build({"chores.json": json.dumps({"version": 1, "chores": [_chore("c2", "Restored chore"), _chore("c3", "Second")]}).encode()}, {}))
     bad_file = pathlib.Path(site.folder.name) / "photo.zip"
     bad_file.write_bytes(b"this is not a backup archive")
     ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
@@ -5681,6 +5764,7 @@ def main():
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
+            "chore-nudge": lambda: chore_nudge_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),
