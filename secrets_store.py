@@ -34,15 +34,16 @@ SECRET_KEYS = {
     "NZBGET_PASSWORD": ("NZBGet password", "The password of the NZBGet user above"),
     "SONARR_API_KEY": ("Sonarr API key", "Settings > General > Security in Sonarr"),
     "RADARR_API_KEY": ("Radarr API key", "Settings > General > Security in Radarr"),
+    "BINDERY_API_KEY": ("Bindery API key", "Settings > General in Bindery. It can control Bindery; the card only reads"),
     "NTFY_TOKEN": ("ntfy access token", "Only for a protected ntfy topic. Leave unset for a public one"),
     "SPEEDTEST_TRACKER_TOKEN": ("Speedtest Tracker API token", "Create it under your user in Speedtest Tracker (Admin > API tokens). It only needs to read results"),
 }
 # Card secrets: set on the Settings tab. Changing the address beside one needs the secret entered again.
-CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "NTFY_TOKEN",
+CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "BINDERY_API_KEY", "NTFY_TOKEN",
                     "JELLYFIN_API_KEY", "QBITTORRENT_PASSWORD", "CALIBRE_PASSWORD", "MUSICASSISTANT_TOKEN", "SPEEDTEST_TRACKER_TOKEN")
 CARD_URL_SECRETS = {
     "PLEX_URL": "PLEX_TOKEN", "NZBGET_URL": "NZBGET_PASSWORD", "SONARR_URL": "SONARR_API_KEY",
-    "RADARR_URL": "RADARR_API_KEY", "NTFY_URL": "NTFY_TOKEN",
+    "RADARR_URL": "RADARR_API_KEY", "BINDERY_URL": "BINDERY_API_KEY", "NTFY_URL": "NTFY_TOKEN",
     "JELLYFIN_URL": "JELLYFIN_API_KEY", "QBITTORRENT_URL": "QBITTORRENT_PASSWORD",
     "CALIBRE_URL": "CALIBRE_PASSWORD", "MUSICASSISTANT_URL": "MUSICASSISTANT_TOKEN",
     "SPEEDTEST_TRACKER_URL": "SPEEDTEST_TRACKER_TOKEN",

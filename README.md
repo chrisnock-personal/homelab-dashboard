@@ -196,6 +196,8 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `SONARR_API_KEY` | Optional. Sonarr's API key, from its Settings > General page (path to confirm on your version). Kept on the server, never sent to the page or put in a URL. The key can control Sonarr: the Arr APIs have no read-only key. |
 | `RADARR_URL` | Optional. Address of Radarr, for example `https://192.0.2.62:7878`. |
 | `RADARR_API_KEY` | Optional. Radarr's API key, same rules as `SONARR_API_KEY`. |
+| `BINDERY_URL` | Optional. Address of Bindery (the book manager that replaces Readarr) for the Bindery card, for example `https://192.0.2.70:8787`. The card is read-only. |
+| `BINDERY_API_KEY` | Optional. Bindery's API key, same rules as `SONARR_API_KEY`. The key can control Bindery; the card only reads. The card's reply shapes are not yet checked against a real Bindery install. |
 | `PLEX_URL` | Optional. Address of the Plex Media Server for the Plex card, for example `https://192.0.2.63:32400`. Read-only: streams, viewers and library sizes. |
 | `PLEX_TOKEN` | Optional. A Plex token from the server owner's account. Kept on the server, sent only in a header, never shown on the page. A token from the owner's account can see wide account data. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. The Jellyfin card: streams, who is watching, library counts. The API key has admin rights in Jellyfin. |
@@ -247,7 +249,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 **New files:** `config_store.py`, `config_fields.py`. Changed: `app.py`, `static/index.html`, `tests/conftest.py`, `tests/test_site_guard.py`, `.gitignore`, `.env.example`, `README.md`. New tests: `tests/test_configstore.py`, `tests/test_config_settings.py`.
 
 ### Tokens (`secrets.db`)
-The service tokens and passwords can be set on the Settings tab (admin only) instead of `.env`: the Proxmox token secret (`PVE_TOKEN_SECRET`, and `PVE_TOKEN_SECRET:<host>` for each extra Proxmox host), the Home Assistant token (`HA_TOKEN`), Plex (`PLEX_TOKEN`), Jellyfin (`JELLYFIN_API_KEY`), qBittorrent (`QBITTORRENT_PASSWORD`), Calibre (`CALIBRE_PASSWORD`), Music Assistant (`MUSICASSISTANT_TOKEN`), NZBGet (`NZBGET_PASSWORD`), Sonarr (`SONARR_API_KEY`), Radarr (`RADARR_API_KEY`), ntfy (`NTFY_TOKEN`), Speedtest Tracker (`SPEEDTEST_TRACKER_TOKEN`) and each Pi-hole (`PIHOLE_TOKEN:<name>`).
+The service tokens and passwords can be set on the Settings tab (admin only) instead of `.env`: the Proxmox token secret (`PVE_TOKEN_SECRET`, and `PVE_TOKEN_SECRET:<host>` for each extra Proxmox host), the Home Assistant token (`HA_TOKEN`), Plex (`PLEX_TOKEN`), Jellyfin (`JELLYFIN_API_KEY`), qBittorrent (`QBITTORRENT_PASSWORD`), Calibre (`CALIBRE_PASSWORD`), Music Assistant (`MUSICASSISTANT_TOKEN`), NZBGet (`NZBGET_PASSWORD`), Sonarr (`SONARR_API_KEY`), Radarr (`RADARR_API_KEY`), Bindery (`BINDERY_API_KEY`), ntfy (`NTFY_TOKEN`), Speedtest Tracker (`SPEEDTEST_TRACKER_TOKEN`) and each Pi-hole (`PIHOLE_TOKEN:<name>`).
 
 - **Write-only:** the page shows "Set" or "Not set", the source, and who changed it and when. It never sends a value back, and a saved value cannot be read again, only replaced or removed.
 - **Stored** in `secrets.db` next to `app.py`, mode 0600, git-ignored, separate from `config.db`. `SECRETS_DB` (optional) moves it. The history records saves and removals with who and when, never the value.

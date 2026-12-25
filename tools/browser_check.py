@@ -211,6 +211,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/nzbget": {"configured": False, "row": None},
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
+        "/api/bindery": {"configured": False, "row": None},
         "/api/plex": {"configured": False, "row": None},
         "/api/jellyfin": {"configured": False, "row": None},
         "/api/qbittorrent": {"configured": False, "row": None},
@@ -1272,6 +1273,58 @@ def csv_export_checks(browser, url):
     page.goto(url + "#vms")
     page.wait_for_selector("#vms-body .vm")
     check("csv export: phone width shows the button and notice without sideways scrolling", page.is_visible("#export-vms") and overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+
+
+def bindery_card_checks(browser, url):
+    """Issue #66: the Bindery card on the Services tab. Read-only; the key never reaches the page.
+    States: Working, Needs a look, Could not check (no figures), and Could not check with old figures marked old.
+    Sample data only (Bindery is a made-up address on 192.0.2.x); no real service is contacted."""
+    key_text = "bindery-key-sample-1234"
+    now = int(time.time())
+
+    def row(**kw):
+        base = {"name": "Bindery", "ok": True, "stale": False, "error": None, "queued": 4, "stuck": 0,
+                "missing": 12, "warnings": 0, "at": now}
+        base.update(kw)
+        return {"configured": True, "row": base}
+
+    cases = [
+        ("working", row(), "Working", "Queued 4", "No health warnings"),
+        ("needs a look", row(stuck=3), "Needs a look", "Stuck 3", "No health warnings"),
+        ("health warning", row(warnings=2), "Needs a look", "Stuck 0", "2 health warning(s)"),
+        ("could not check", row(ok=False, queued=None, stuck=None, missing=None, warnings=None, at=None,
+                                error="the address did not answer in time"), "Could not check", "the address did not answer in time", None),
+        ("old figures", row(ok=False, stale=True, error="the API key was refused", at=now - 3 * 3600), "Could not check", "Old data", "Not current"),
+    ]
+    for width in (1280, 390):
+        for label, reply, word, want_a, want_b in cases:
+            ctx, page, errors = new_page(browser, width, 900, theme="dark")
+            install_routes(page, overrides={"/api/bindery": reply})
+            page.goto(url + "#services")
+            page.wait_for_selector("#services-view", state="attached")
+            tag = f"bindery {label} ({width}px)"
+            page.wait_for_selector("#bindery:visible", timeout=10000)
+            card = page.locator("#bindery-body .pihole-card")
+            text = card.inner_text()
+            check(f"{tag}: the card and its jump link show", page.is_visible("#jump-bindery"))
+            check(f"{tag}: the state word is {word}", word in text, text[:120])
+            check(f"{tag}: the figures or message show", want_a in text, text[:160])
+            if want_b:
+                check(f"{tag}: {want_b} shows", want_b in text, text[:160])
+            check(f"{tag}: the API key never reaches the page", key_text not in page.content())
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            if width == 390:
+                box = card.bounding_box()
+                check(f"{tag}: the card fits the phone width", box is not None and box["width"] <= 390, str(box))
+            ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/bindery": {"configured": False, "row": None}})
+    page.goto(url + "#services")
+    page.wait_for_function("() => document.querySelector('#services-empty') && document.querySelector('#services-empty').textContent.includes('No services are set up')", timeout=15000)
+    check("bindery not set up: the card is hidden", not page.is_visible("#bindery") and not page.is_visible("#jump-bindery"))
+    check("bindery not set up: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -5433,6 +5486,7 @@ def main():
             "container-history": lambda: container_history_checks(browser, url),
             "csv-export": lambda: csv_export_checks(browser, url),
             "activity-log": lambda: activity_log_checks(browser, url),
+            "bindery-card": lambda: bindery_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
