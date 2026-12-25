@@ -26,6 +26,7 @@ def make_app(tmp_path, transport=None, ssh=None, settings=None):
 def task_routes(*tasks, extra=None):
     routes = healthy_routes()
     routes[f"/api2/json/nodes/{NODE}/tasks"] = list(tasks)
+    routes.setdefault("/api2/json/access/permissions", {f"/nodes/{NODE}": {"Sys.Audit": 1}})
     routes.update(extra or {})
     return routes
 
@@ -148,6 +149,42 @@ def test_a_member_is_never_sent_the_line_the_time_or_the_name(tmp_path):
     body = member.get("/api/vms").text
     assert "stopped_by" not in body and "Owner" not in body and "outside" not in body
     assert "stopped_by" not in TestClient(app, base_url=SITE).get("/api/vms").text
+
+
+def test_without_sys_audit_on_the_node_there_is_no_vm_line_even_with_task_history(tmp_path):
+    now = time.time()
+    no_audit = {"/api2/json/access/permissions": {f"/nodes/{NODE}": {"VM.Audit": 1}}}
+    app = make_app(tmp_path, transport=make_pve_transport(task_routes(stop_task(101, now - 7200), extra=no_audit)))
+    admin = admin_client(tmp_path / "people.json", app)
+    assert "stopped_by" not in vm_rows(admin)[101]
+
+
+def test_a_failed_sys_audit_check_means_no_vm_line(tmp_path):
+    now = time.time()
+    transport = make_pve_transport(task_routes(stop_task(101, now - 7200)), status_overrides={"/permissions": 403})
+    admin = admin_client(tmp_path / "people.json", make_app(tmp_path, transport=transport))
+    assert "stopped_by" not in vm_rows(admin)[101]
+
+
+def test_the_sys_audit_check_is_read_once_per_five_minutes(tmp_path):
+    record = []
+    transport = make_pve_transport(task_routes(), record=record)
+    admin = admin_client(tmp_path / "people.json", make_app(tmp_path, transport=transport))
+    for _ in range(4):
+        admin.get("/api/vms")
+    checks = [path for _, path, _ in record if path.endswith("/access/permissions")]
+    assert len(checks) == 1
+
+
+def test_a_start_between_the_logged_stop_and_the_real_stop_is_not_the_same_stop(tmp_path):
+    now = time.time()
+    tasks = task_routes(stop_task(101, now + 120), stop_task(101, now + 30, kind="qmstart"))
+    app = make_app(tmp_path, transport=make_pve_transport(tasks))
+    admin = admin_client(tmp_path / "people.json", app)
+    assert admin.post("/api/vms/101/stop").status_code == 200
+    info = vm_rows(admin)[101]["stopped_by"]
+    assert info.get("outside") is True and "who" not in info
+    assert info["time"] == now + 120
 
 
 # ---------- containers ----------

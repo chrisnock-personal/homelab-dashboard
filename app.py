@@ -1742,35 +1742,61 @@ def create_app(
             return None
         return {"who": entry["who"], "time": entry["time"]}
 
-    real_stop_cache: dict[tuple[str, int], tuple[float, bool, Optional[float]]] = {}  # (host, vmid) -> (read_at, ok, stop time)
+    real_stop_cache: dict[tuple[str, int], tuple[float, bool, Optional[float], list[float]]] = {}  # (host, vmid) -> (read_at, readable, stop, starts)
+    audit_cache: dict[str, tuple[float, bool]] = {}  # host -> (checked_at, token may read the whole task history)
 
-    def vm_real_stop(host: str, vmid: int) -> tuple[bool, Optional[float]]:
-        """When Proxmox last stopped this VM, from its task history (#277). Returns (readable, time): time is None when the
-        last lifecycle task was not a finished stop. Cached, so the 10 s refresh does not poll Proxmox. Read only."""
+    def token_can_audit(host: str) -> bool:
+        """True only when the token has Sys.Audit on the host's node. Without it Proxmox returns only the token's own
+        tasks and no error, so the history cannot be trusted (#277 follow-up). Read only, cached like the tasks."""
+        now = time.time()
+        cached = audit_cache.get(host)
+        if cached and now - cached[0] < STOP_CACHE_SECONDS:
+            return cached[1]
+        node = pve_target(host).node
+        try:
+            granted = pve_call("GET", "/access/permissions?path=/nodes/{node}", HINT_SYS_AUDIT, host=host)
+            node_perms = granted.get(f"/nodes/{node}") if isinstance(granted, dict) else None
+            ok = isinstance(node_perms, dict) and bool(node_perms.get("Sys.Audit"))
+        except HTTPException:
+            ok = False
+        audit_cache[host] = (now, ok)
+        return ok
+
+    def vm_real_stop(host: str, vmid: int) -> tuple[bool, Optional[float], list[float]]:
+        """When Proxmox last stopped this VM, from its task history (#277). Returns (readable, stop time, start times).
+        Not readable when the token lacks Sys.Audit or the read fails. The stop time is None when the last lifecycle
+        task was not a finished stop. Cached, so the 10 s refresh does not poll Proxmox. Read only."""
         key = (host, vmid)
         now = time.time()
         cached = real_stop_cache.get(key)
         if cached and now - cached[0] < STOP_CACHE_SECONDS:
-            return cached[1], cached[2]
+            return cached[1], cached[2], cached[3]
+        if not token_can_audit(host):
+            real_stop_cache[key] = (now, False, None, [])
+            return False, None, []
         try:
             tasks = pve_call("GET", f"/nodes/{{node}}/tasks?vmid={vmid}&source=all&limit=50", HINT_SYS_AUDIT, host=host) or []
         except HTTPException:
-            real_stop_cache[key] = (now, False, None)
-            return False, None
+            real_stop_cache[key] = (now, False, None, [])
+            return False, None, []
         lifecycle = [t for t in tasks if isinstance(t, dict) and str(t.get("id")) == str(vmid)
                      and t.get("type") in LIFECYCLE_TASKS and t.get("endtime")]
         last = max(lifecycle, key=lambda t: float(t.get("starttime") or 0), default=None)
         stop = float(last["endtime"]) if last and last["type"] in STOP_TASKS and last.get("status") == "OK" else None
-        real_stop_cache[key] = (now, True, stop)
-        return True, stop
+        starts = sorted(float(t["endtime"]) for t in lifecycle if t["type"] == "qmstart")
+        real_stop_cache[key] = (now, True, stop, starts)
+        return True, stop, starts
 
-    def stop_info_for(latest: dict[str, dict[str, Any]], target: str, real: Optional[float]) -> Optional[dict[str, Any]]:
+    def stop_info_for(latest: dict[str, dict[str, Any]], target: str, real: Optional[float],
+                      starts: Optional[list[float]] = None) -> Optional[dict[str, Any]]:
         """The stopped-by line (#277). real is when it really stopped, or None when that is unknown (then no line).
-        The logged person is named only when a dashboard stop matches that time; otherwise the time alone, outside the dashboard."""
+        The logged person is named only when a dashboard stop matches that time and no start came in between;
+        otherwise the time alone, outside the dashboard."""
         if real is None:
             return None
         logged = stopped_by_for(latest, target)
-        if logged and logged["time"] - STOP_LEEWAY_SECONDS <= real <= logged["time"] + STOP_MATCH_SECONDS:
+        if logged and logged["time"] - STOP_LEEWAY_SECONDS <= real <= logged["time"] + STOP_MATCH_SECONDS \
+                and not any(logged["time"] < began < real for began in (starts or [])):
             return {"who": logged["who"], "time": real}
         return {"outside": True, "time": real}
 
@@ -1814,8 +1840,8 @@ def create_app(
             for row in rows:
                 if row["status"] == "running" or row.get("type") != "vm":
                     continue
-                readable, real = vm_real_stop(row["host"], row["vmid"])
-                found = stop_info_for(latest, f"VM {row['vmid']} on {row['host']}", real) if readable else None
+                readable, real, starts = vm_real_stop(row["host"], row["vmid"])
+                found = stop_info_for(latest, f"VM {row['vmid']} on {row['host']}", real, starts) if readable else None
                 if found:
                     row["stopped_by"] = found
         return rows
