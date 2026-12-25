@@ -1702,7 +1702,25 @@ def create_app(
     last_lxc_errors: list[dict] = []
     host_check = {"done": False}  # set once the VM list has tried every extra host
 
-    @app.get("/api/vms")
+    def stopped_by_lookup(request: Request) -> Optional[dict[str, dict[str, Any]]]:
+        """Admins only (#22): the newest action logged on each target, read once per list. None for anyone else,
+        so the server never sends who stopped what to a non-admin."""
+        person = signed_in(request)
+        if person is None or not person["admin"]:
+            return None
+        latest: dict[str, dict[str, Any]] = {}
+        for entry in activity.entries(limit=10**9):  # newest first
+            latest.setdefault(entry["target"], entry)
+        return latest
+
+    def stopped_by_for(latest: dict[str, dict[str, Any]], target: str) -> Optional[dict[str, Any]]:
+        """Who stopped it and when. Only when the newest logged action on it is a stop that finished OK.
+        A start, a failed stop, an unknown result or no entry gives None: never a guess."""
+        entry = latest.get(target)
+        if entry is None or entry["ok"] is not True or entry["action"] not in ("stop", "shutdown"):
+            return None
+        return {"who": entry["who"], "time": entry["time"]}
+
     def list_vms():
         """The main Proxmox host's VMs, then those of each PVE_EXTRA_HOSTS host. Each row says its host.
         A host that cannot be read is left out and listed at /api/vms/host-errors."""
@@ -1733,6 +1751,18 @@ def create_app(
                 query = urlencode({"console": "kvm", "novnc": 1, "vmid": int(row["vmid"]), "node": node})
                 row["console"] = f"{base}/?{query}"
         return sorted(rows, key=lambda r: (order[r["host"]], r["vmid"]))
+
+    @app.get("/api/vms")
+    def list_vms_for_page(request: Request):
+        """The VM list, with the stopped-by line for admins only (#22). Nobody else is sent who stopped a VM."""
+        rows = list_vms()
+        latest = stopped_by_lookup(request)
+        if latest is not None:
+            for row in rows:
+                found = row["status"] != "running" and stopped_by_for(latest, f"VM {row['vmid']} on {row['host']}")
+                if found:
+                    row["stopped_by"] = found
+        return rows
 
     @app.get("/api/vms/host-errors")
     def vm_host_errors():
@@ -2678,14 +2708,26 @@ def create_app(
         return logged(request, f"VM {vmid} on {host}", action, run)
 
     @app.get("/api/containers")
-    def list_containers(fresh: bool = False):
+    def list_containers(request: Request, fresh: bool = False):
         """Each container host's last good list at once, refreshed in the background (#139). `fresh=1` reads every
         host before answering. A host that cannot be read keeps its last list and says so."""
         hosts = settings.podman_hosts
         if not hosts:
             return {"hosts": [], "generated_at": _now(), "refreshing": False}
         data = container_cache.read(hosts, wait_all=fresh)
-        return {"hosts": data["hosts"], "refreshing": data["refreshing"], "generated_at": _now()}
+        shown = data["hosts"]
+        latest = stopped_by_lookup(request)
+        if latest is not None:
+            # Copies, so the cached list itself never carries who stopped what (#22).
+            copies = []
+            for host in shown:
+                items = []
+                for c in host.get("containers", []):
+                    found = c.get("status") != "running" and stopped_by_for(latest, f"Container {c['name']} on {host['host']}")
+                    items.append({**c, "stopped_by": found} if found else c)
+                copies.append({**host, "containers": items})
+            shown = copies
+        return {"hosts": shown, "refreshing": data["refreshing"], "generated_at": _now()}
 
     @app.get("/api/cleanup")
     def list_cleanup():
