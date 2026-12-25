@@ -1309,6 +1309,17 @@ def activity_log_checks(browser, url):
     check("activity log: no console errors", not errors, f"{errors[:2]} failed responses: {sorted(set(bad))}")
     ctx.close()
 
+    # The server cut the list: the page says so, and the entries it did send still show.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={**admin, "/api/activity": {"items": entries, "limit": 2000, "truncated": True}})
+    page.goto(url + "#settings")
+    page.click('.set-nav button[data-page="activity"]')
+    page.wait_for_selector('[data-settings-page="activity"]:not([hidden])')
+    notice = page.inner_text("#activity")
+    check("activity log: a cut-off list says how many newest actions are shown", "Only the newest 2000 actions are shown" in notice, notice[:160])
+    check("activity log: the entries that did arrive still show", page.locator("#activity .activity-log tbody tr").count() == 3)
+    ctx.close()
+
     # Members do not see the page or the request.
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": {"id": "p2", "name": "Mia", "admin": False}}, "/api/activity": (403, "Admins only")})

@@ -82,7 +82,7 @@ import secrets_store
 import job_logs
 import jobs
 import restore_tests
-from activity_log import ActionLog, ActivityError, RETENTION_DAYS as ACTIVITY_KEEP_DAYS, day_epoch
+from activity_log import ActionLog, ActivityError, RETENTION_DAYS as ACTIVITY_KEEP_DAYS, VIEW_LIMIT as ACTIVITY_VIEW_LIMIT, day_epoch
 from container_cpu import CpuMeter, parse_cpu_time, parse_uptime
 from chores import ChoreStore, monday_of, parse_day, total_by_person
 from events import EventStore, expand, month_grid, parse_month
@@ -2539,8 +2539,10 @@ def create_app(
             lo, hi = day_epoch(day_from), day_epoch(day_to)
         except ActivityError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        return {"items": activity.entries(who=who, target=target, day_from=lo,
-                                          day_to=(hi + 86400) if hi is not None else None)}
+        items = activity.entries(who=who, target=target, day_from=lo,
+                                 day_to=(hi + 86400) if hi is not None else None, limit=ACTIVITY_VIEW_LIMIT)
+        # The page filters only what it received, so it must know when older entries were cut off.
+        return {"items": items, "limit": ACTIVITY_VIEW_LIMIT, "truncated": len(items) >= ACTIVITY_VIEW_LIMIT}
 
     @app.post("/api/vms/{vmid}/{action}")
     def control_vm(vmid: int, action: Literal["start", "stop", "shutdown", "reboot"], request: Request, host: str = DEFAULT_PVE_HOST):

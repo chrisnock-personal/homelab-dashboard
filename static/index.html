@@ -3608,12 +3608,16 @@ function alertHistoryBlock() {
 /* #22: the action log, admins only. The server answers only for admins; the filters here narrow what it sent. */
 let activityLog = null, activityFilter = { who: "", target: "", days: 7 };
 function localDay(d) { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+let activityRequest = 0;  // only the newest request may set the list, so a slow old reply cannot replace a newer period
 async function loadActivity() {
   if (!isAdmin()) { activityLog = null; return; }
+  const mine = ++activityRequest;
   const from = new Date();
   from.setDate(from.getDate() - (activityFilter.days - 1));
-  try { activityLog = await getJson(`/api/activity?day_from=${localDay(from)}&day_to=${localDay(new Date())}`); }
-  catch (err) { activityLog = { error: err.message }; }
+  let reply;
+  try { reply = await getJson(`/api/activity?day_from=${localDay(from)}&day_to=${localDay(new Date())}`); }
+  catch (err) { reply = { error: err.message }; }
+  if (mine === activityRequest) activityLog = reply;
 }
 function activityBlock() {
   const head = settingsHead("Action log (admins only)", []);
@@ -3649,7 +3653,8 @@ function activityBlock() {
           h("td", { "data-label": "Action" }, e.action),
           h("td", { "data-label": "Result", class: e.ok === false ? "bad" : null }, status(e), e.result ? h("div", { class: "sm" }, e.result) : null))))))
     : h("div", { class: "empty" }, items.length ? "No actions match this filter." : "No actions in this period.");
-  return h("section", { class: "block", id: "activity" }, head, note, filters, table);
+  const cut = activityLog.truncated ? h("div", { class: "notice err", role: "status" }, h("b", {}, "Only the newest ", String(activityLog.limit), " actions are shown. "), "Pick a shorter period to see the rest; the Person and Target filters only search these.") : null;
+  return h("section", { class: "block", id: "activity" }, head, note, filters, cut, table);
 }
 
 function renderSettings() {
