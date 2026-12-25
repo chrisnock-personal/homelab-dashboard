@@ -634,6 +634,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .family-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .6rem; margin: .8rem 0; }
 .family-name { display: flex; align-items: center; gap: .5rem; }
 .family-row { align-items: center; }
+.nudge { margin: .8rem 0; padding: .7rem .9rem; }
+.nudge h3 { margin: 0 0 .3rem; font-size: 15px; }
+.nudge-line { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; justify-content: space-between; padding: .3rem 0; }
+.nudge-settings summary { cursor: pointer; margin-top: .4rem; font-size: 13px; color: var(--text2); }
+.nudge-set { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; padding: .3rem 0; }
+.nudge-count { display: inline-block; margin-left: .35rem; min-width: 1.3rem; padding: 0 .35rem; border-radius: 999px; background: var(--warn); color: var(--on); font-size: 12px; font-weight: 700; text-align: center; }
 .subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: .4rem 0; }
 .cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .cal-head span { font-size: 12px; color: var(--muted); text-align: center; }
@@ -3924,6 +3930,7 @@ async function loadSession() {
   catch (_) { session = { setup_needed: false, person: null }; }
   sessionKnown = true;
   paintPerson();
+  nudgeStart();
   if (session.setup_needed) openSetup();
   paintGate();
   promptForGate();
@@ -4125,8 +4132,66 @@ async function loadFamily(week) {
     family = await getJson(week ? `/api/chores?week=${week}` : "/api/chores");
     familyWeek = family.week;
     familyError = null;
+    if (family.is_current_week) paintNudge(family.items);
   } catch (err) { familyError = err; }
   renderFamily();
+}
+/* Chore nudge (#30): page only, no server route. A count on the Family tab and at most one line a day per
+   person on the Family tab, until "Got it". Settings are kept per person on this device. Quiet hours may cross midnight.
+   Counts come from the chores the server marks due today (editable_today) and not yet done. */
+const NUDGE_KEY = "homelab.chore-nudge";
+let nudgeDue = {}, nudgeTimer = null;
+function nudgeAll() { try { return JSON.parse(localStorage.getItem(NUDGE_KEY)) || {}; } catch (_) { return {}; } }
+function nudgeFor(id) { return { on: true, quietStart: 20, quietEnd: 7, seen: "", ...(nudgeAll()[id] || {}) }; }
+function nudgeSet(id, change) {
+  const all = nudgeAll();
+  all[id] = { ...nudgeFor(id), ...change };
+  try { localStorage.setItem(NUDGE_KEY, JSON.stringify(all)); } catch (_) { /* storage blocked: the nudge still shows this visit */ }
+}
+function localDay(d = new Date()) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function clockHour(n) { return `${String(n).padStart(2, "0")}:00`; }
+function inQuietHours(hour, start, end) { return start === end ? false : start < end ? hour >= start && hour < end : hour >= start || hour < end; }
+function paintNudge(items) {
+  nudgeDue = {};
+  for (const it of items || []) if (it.editable_today && !it.done) nudgeDue[it.person_id] = (nudgeDue[it.person_id] || 0) + 1;
+  const total = Object.values(nudgeDue).reduce((n, c) => n + c, 0);
+  clear($("tab-family"), "Family", total ? h("span", { class: "nudge-count", title: `${total} chores left today` }, `${total}`) : null);
+}
+async function nudgeRefresh() {
+  if (!session.person) { paintNudge([]); return; }
+  try { paintNudge((await getJson("/api/chores")).items); } catch (_) { /* the Family tab shows its own error */ }
+}
+function nudgeStart() {
+  if (!nudgeTimer) nudgeTimer = setInterval(nudgeRefresh, 5 * 60 * 1000);
+  nudgeRefresh();
+}
+function hourSelect(value, label, onpick) {
+  return h("select", { "aria-label": label, onchange: (e) => onpick(Number(e.target.value)) },
+    Array.from({ length: 24 }, (_, i) => h("option", { value: i, selected: i === value }, clockHour(i))));
+}
+function nudgeBlock() {
+  if (!family || !session.person || !Object.keys(nudgeDue).length) return null;
+  const today = localDay(), hour = new Date().getHours();
+  const lines = family.people.filter(p => nudgeDue[p.id] && nudgeFor(p.id).on && nudgeFor(p.id).seen !== today).map(p => {
+    const s = nudgeFor(p.id), n = nudgeDue[p.id], quiet = inQuietHours(hour, s.quietStart, s.quietEnd);
+    return h("div", { class: "nudge-line" },
+      h("span", {}, h("b", {}, p.name), `: ${n} chore${n === 1 ? "" : "s"} left today`,
+        quiet ? h("span", { class: "sm" }, ` Quiet hours now (${clockHour(s.quietStart)} to ${clockHour(s.quietEnd)}). Reminders are paused.`) : null),
+      quiet ? null : button("Got it", `Got it for ${p.name}`, () => { nudgeSet(p.id, { seen: today }); renderFamily(); }));
+  });
+  const settings = family.people.filter(p => nudgeDue[p.id] || p.id === session.person.id).map(p => {
+    const s = nudgeFor(p.id);
+    return h("div", { class: "nudge-set" },
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: s.on, onchange: (e) => { nudgeSet(p.id, { on: e.target.checked }); renderFamily(); } }), `Reminders for ${p.name}`),
+      h("span", { class: "sm" }, "Quiet from"),
+      hourSelect(s.quietStart, `Quiet hours start for ${p.name}`, (v) => { nudgeSet(p.id, { quietStart: v }); renderFamily(); }),
+      h("span", { class: "sm" }, "to"),
+      hourSelect(s.quietEnd, `Quiet hours end for ${p.name}`, (v) => { nudgeSet(p.id, { quietEnd: v }); renderFamily(); }));
+  });
+  return h("section", { class: "card nudge", "aria-label": "Chores left today" },
+    lines.length ? h("h3", {}, "Chores left today") : null,
+    ...lines,
+    h("details", { class: "nudge-settings" }, h("summary", {}, "Reminder settings on this device"), settings));
 }
 function personName(id) { const p = family && family.people.find(x => x.id === id); return p ? p.name : "Former member"; }
 function initialOf(name) { return (name || "?").trim().slice(0, 1).toUpperCase(); }
@@ -4192,7 +4257,7 @@ function renderFamily() {
           () => deleteChore(item.chore_id)), "btn-stop")) : null);
   })) : h("div", { class: "empty" }, "No chores due this week.");
   const backup = isAdmin() ? h("p", {}, h("a", { class: "button", href: "/api/chores/backup", download: "" }, "Download chores backup")) : null;
-  clear(view, sub, head, cards, rows, backup);
+  clear(view, sub, nudgeBlock(), head, cards, rows, backup);
 }
 async function deleteChore(id) {
   try { await getJson(`/api/chores/${id}`, sendJson("DELETE", {})); toast("Chore removed from this week onwards"); }
