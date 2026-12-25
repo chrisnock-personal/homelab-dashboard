@@ -2159,6 +2159,12 @@ function smartErrors(sm) {
   const names = sm && sm.errors ? Object.keys(sm.errors) : [];
   return names.length ? names.map(k => `${k.replace(/_/g, " ")}: ${sm.errors[k]}`).join("; ") : "Not reported";
 }
+function smartNote(sm) {
+  if (!sm) return "The SMART reading has not loaded yet.";
+  if (sm.state === "ok") return "Read from Proxmox about every 30 minutes.";
+  if (sm.access === "refused") return "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given.";
+  return "The SMART read failed. It will be tried again.";
+}
 function openDisk(i, silent) {
   const d = diskRows[i];
   if (!d) return;
@@ -2174,7 +2180,7 @@ function openDisk(i, silent) {
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
-      smartFor(d) && smartFor(d).state === "ok" ? "Read from Proxmox about every 30 minutes." : "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given."));
+      smartNote(smartFor(d))));
   drawer.hidden = false;
   if (!silent) drawer.querySelector("button").focus();
 }
