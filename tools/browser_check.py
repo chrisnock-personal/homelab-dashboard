@@ -1375,6 +1375,42 @@ def bindery_card_checks(browser, url):
     ctx.close()
 
 
+def chart_png_checks(browser, url):
+    """Issue #31 (PNG part): "Save PNG" in the over-time pop-up writes the charts as a PNG, in the current theme,
+    with a title, the range and the time of the save. The file is made in the page: the save makes no request to
+    any other address. Sample data only (the host pop-up of pve-node)."""
+    import hashlib
+    import struct
+
+    hashes = {}
+    for theme in ("dark", "light"):
+        ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        open_folded(page, "vms")
+        page.locator(".card.kpi.clickable", has_text="Host CPU").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        check(f"chart PNG {theme}: the Save PNG button shows", page.is_visible("#history-png"))
+        asked = []
+        page.on("request", lambda r: asked.append(r.url))
+        with page.expect_download() as info:
+            page.click("#history-png")
+        dl = info.value
+        data = pathlib.Path(dl.path()).read_bytes()
+        name = dl.suggested_filename
+        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-pve-node-hour-\d{12}\.png", name) is not None, name)
+        check(f"chart PNG {theme}: a real PNG file", data[:8] == b"\x89PNG\r\n\x1a\n", repr(data[:8]))
+        width, height = struct.unpack(">II", data[16:24])
+        check(f"chart PNG {theme}: four charts at 2x, with a title area", width == 1296 and height > 800, f"{width}x{height}")
+        outside = [u for u in asked if not u.startswith(url)]
+        check(f"chart PNG {theme}: the save asks no other address", not outside, "; ".join(outside[:2]))
+        check(f"chart PNG {theme}: no console errors", not errors, "; ".join(errors[:2]))
+        hashes[theme] = hashlib.sha256(data).hexdigest()
+        ctx.close()
+    check("chart PNG: the picture changes with the theme", hashes["dark"] != hashes["light"])
+
+
 def stop_hold_checks(browser, url):
     """Issue #20: a running VM has one "Power off…" button. It opens a pop-up with a 2-second hold or the VM name typed in.
     Opening, Escape, Cancel, letting go early or leaving the button send nothing; the page refreshing does not cut a hold. Desktop and 390 px.
@@ -5535,6 +5571,7 @@ def main():
             "activity-log": lambda: activity_log_checks(browser, url),
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
+            "chart-png": lambda: chart_png_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
