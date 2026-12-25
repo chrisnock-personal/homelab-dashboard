@@ -1567,7 +1567,7 @@ def image_updates_card_checks(browser, url):
     Sample names on 192.0.2.x only; no real host is contacted."""
     def host(rows=None, ok=True, error=None):
         return {"host": "sample-host", "ok": ok, "error": error,
-                "rows": rows if rows is not None else [], "checked_at": "2026-12-25T06:00:00Z"}
+                "rows": rows if rows is not None else [], "checked_at": int(time.time()) - 3600}
 
     rows_all = [
         {"name": "web-sample", "image": "docker.io/library/nginx:1.27", "state": "newer", "word": "Newer image available"},
@@ -1649,6 +1649,48 @@ def phone_card_button_checks(browser, url):
         tag = f"phone card buttons {label} (390px)"
         check(f"{tag}: Hide sits at the card's right edge", m["hide"] and abs(m["card"] - 14 - m["hide"]["right"]) <= 2, str(m))
         check(f"{tag}: Refresh sits just left of Hide", m["refresh"] and m["hide"] and 0 < m["hide"]["x"] - m["refresh"]["right"] <= 12, str(m))
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
+def image_updates_long_names_checks(browser, url):
+    """#26 layout (Bob's review of #274): real-length names in the Containers table. The Status column must stay
+    on screen inside the card, and the page must not scroll sideways, at 1280 and 390 px. Sample names only."""
+    now = int(time.time())
+    rows = [
+        {"name": "vaultwarden-prev-20261223-150349", "image": "docker.io/vaultwarden/server:1.33.2", "state": "pinned", "word": "Pinned"},
+        {"name": "parley_controller-frontend-1", "image": "localhost/parley_controller-frontend:latest",
+         "state": "local", "word": "Can't check: built locally"},
+        {"name": "notes-sample", "image": "ghcr.io/example/notes-with-a-very-long-image-path-name:latest",
+         "state": "current", "word": "Up to date"},
+    ]
+    reply = {"configured": True, "enabled": True,
+             "hosts": [{"host": "sample-host", "ok": True, "error": None, "rows": rows, "checked_at": now - 600}]}
+    for width in (1280, 390):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/image-updates": reply})
+        page.goto(url + "#services")
+        page.wait_for_selector("#updates:visible", timeout=10000)
+        page.click("#updates details.svc-detail summary")
+        page.wait_for_selector("#updates table.img-tbl", state="visible", timeout=5000)
+        tag = f"image table long names ({width}px)"
+        m = page.evaluate("""() => {
+            const card = document.querySelector('#updates').getBoundingClientRect();
+            const status = [...document.querySelectorAll('#updates table.img-tbl th')].find(t => t.textContent.trim() === 'Status');
+            const sr = status.getBoundingClientRect();
+            const cells = [...document.querySelectorAll('#updates table.img-tbl td:nth-child(3)')].map(td => td.getBoundingClientRect().right);
+            return { cardRight: card.right, statusRight: sr.right, cellMax: Math.max(...cells),
+                     pageScroll: document.documentElement.scrollWidth, viewport: window.innerWidth };
+        }""")
+        if width == 1280:
+            check(f"{tag}: the Status column is shown inside the card",
+                  m["statusRight"] <= m["cardRight"] + 1 and m["cellMax"] <= m["cardRight"] + 1, str(m))
+        else:  # on a phone the table stacks: each row's status word is the line under the name and image
+            words = page.locator("#updates table.img-tbl td", has_text="Can't check: built locally")
+            check(f"{tag}: the status word is shown inside the card",
+                  words.count() == 1 and words.is_visible() and m["cellMax"] <= m["cardRight"] + 1, str(m))
+        check(f"{tag}: the page does not scroll sideways", m["pageScroll"] <= m["viewport"], str(m))
+        check(f"{tag}: the long names are all shown", page.locator("#updates table.img-tbl td").filter(has_text="vaultwarden-prev-20261223-150349").count() == 1)
         check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
         ctx.close()
 
@@ -6404,6 +6446,7 @@ def main():
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "image-updates-card": lambda: image_updates_card_checks(browser, url),
+            "image-updates-long-names": lambda: image_updates_long_names_checks(browser, url),
             "phone-card-buttons": lambda: phone_card_button_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
