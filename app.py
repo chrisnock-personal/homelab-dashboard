@@ -76,6 +76,7 @@ import morning
 import wake
 import config_store
 import diskforecast
+import smart_health
 import history
 import secrets_store
 import job_logs
@@ -2371,6 +2372,44 @@ def create_app(
         """Read-only. Lists every disk Proxmox returns; nothing is hard-coded."""
         data = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
         return {"items": [normalize_disk(d) for d in data if isinstance(d, dict)]}
+
+    smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+    def smart_of(disk: str) -> dict[str, Any]:
+        """One disk's SMART reading. A refused read is "not_reported" with the reason, never a guess."""
+        try:
+            payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(disk, safe='')}", HINT_SYS_AUDIT)
+        except HTTPException as exc:
+            return smart_health.not_reported(str(exc.detail))
+        return smart_health.parse(payload)
+
+    @app.get("/api/disks/smart")
+    def disk_smart():
+        """Read-only. Temperature, power-on hours and error counts per disk. Kept for 30 minutes, so the disks are
+        not asked on every refresh (sleeping disks stay asleep between reads)."""
+        target = (settings.pve_host, settings.pve_node)
+        cached = smart_cache.get(target)
+        if cached and time.monotonic() - cached[0] < 1800:
+            return cached[1]
+        listed = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
+        items: list[dict[str, Any]] = []
+        for d in listed:
+            if not isinstance(d, dict):
+                continue
+            name = str(d.get("devpath") or "").rsplit("/", 1)[-1]
+            device = d.get("devpath") or None
+            kind = smart_health.disk_kind(d.get("type"), d.get("model"))
+            limit = smart_health.limit_for(kind)
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                reading = smart_health.not_reported("Disk name is not usable")
+            else:
+                reading = smart_of(name)
+            items.append({"device": device, "kind": kind, "limit_c": limit,
+                          "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
+                          **reading})
+        result = {"items": items, "checked_at": datetime.now(timezone.utc).isoformat()}
+        smart_cache[target] = (time.monotonic(), result)
+        return result
 
     forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 

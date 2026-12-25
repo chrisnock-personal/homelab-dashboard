@@ -146,11 +146,51 @@ def container_history_sample(range_name="day", empty=False, hourly=False):
             "metrics": metrics, "cap_mb": 200}
 
 
+# #19: sample SMART readings for the sample disks (placeholder devices; one over its limit, one refused)
+SMART_SAMPLE = {"checked_at": "2026-12-25T00:00:00+00:00", "items": [
+    {"device": "/dev/sda", "kind": "ssd", "limit_c": 70, "temperature_c": 41, "temperature_state": "ok",
+     "state": "ok", "power_on_hours": 18342, "errors": {"reallocated_sector_ct": 0}, "reason": None},
+    {"device": "/dev/sdb", "kind": "hdd", "limit_c": 50, "temperature_c": 54, "temperature_state": "over",
+     "state": "ok", "power_on_hours": 40210, "errors": {}, "reason": None},
+    {"device": "/dev/sdc", "kind": None, "limit_c": None, "temperature_c": None, "temperature_state": "unknown",
+     "state": "not_reported", "power_on_hours": None, "errors": {}, "reason": "Permission refused"},
+]}
+
+
+def smart_disk_checks(browser, url):
+    """#19: the Temperature column and the disk panel show the SMART reading, "Not reported" when it is refused,
+    and a warning when a disk is at or over its limit. Sample data only; nothing is read from a host."""
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("#disks-body tbody tr")
+    rows = page.locator("#disks-body tbody tr")
+
+    def temp_cell(device):
+        return rows.filter(has_text=device).locator("td[data-label='Temperature']")
+
+    check("smart: a disk under its limit shows its temperature, not flagged",
+          "41 °C" in temp_cell("/dev/sda").inner_text() and temp_cell("/dev/sda").locator(".badge.bad").count() == 0)
+    check("smart: a disk over its limit is flagged red and says so",
+          "54 °C, over limit" in temp_cell("/dev/sdb").inner_text()
+          and temp_cell("/dev/sdb").locator(".badge.bad").count() == 1)
+    check("smart: a refused reading says Not reported", "Not reported" in temp_cell("/dev/sdc").inner_text())
+    rows.filter(has_text="/dev/sdb").first.click()
+    drawer = page.inner_text("#disk-drawer")
+    check("smart: the disk panel shows temperature, hours and no errors",
+          "54 °C" in drawer and "40210 h" in drawer and "Error counts" in drawer, drawer[:120])
+    check("smart: the panel says the reading comes about every 30 minutes",
+          "about every 30 minutes" in drawer)
+    page.keyboard.press("Escape")
+    check("smart: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
-        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
+        "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
@@ -3938,7 +3978,7 @@ def overview_checks(browser, url):
     page.wait_for_selector("#disks-body tbody tr")
     page.locator("#disks-body tbody tr").first.click()
     check("disk drawer opens", page.is_visible("#disk-drawer"))
-    check("disk drawer shows Serial and says SMART details are not read", "EX-0001" in page.inner_text("#disk-drawer") and "are not read" in page.inner_text("#disk-drawer"))
+    check("disk drawer shows Serial and the SMART reading (about every 30 minutes)", "EX-0001" in page.inner_text("#disk-drawer") and "about every 30 minutes" in page.inner_text("#disk-drawer"))
     check("disk forecast: the system disk says when it will be full", "Full in about 90 days, from the last 14 days" in page.text_content("body"))
     page.screenshot(path=str(SHOTS / "disk-detail-dark.png"))
     page.keyboard.press("Escape")
@@ -4970,6 +5010,7 @@ def main():
             "stored-data": lambda: stored_data_checks(browser, url),
             "touch-buttons": lambda: touch_button_checks(browser, url),
             "header-one": lambda: header_one_checks(browser, url),
+            "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
