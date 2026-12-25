@@ -3,6 +3,7 @@
 Usage (from the repo root):  python3 tools/browser_check.py [overview backups ...]   (no names: everything)
 Needs: pip install -r requirements-dev.txt && python3 -m playwright install chromium
 """
+import datetime
 import json
 import os
 from urllib.parse import parse_qs
@@ -196,7 +197,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
-        "/api/chores": {"week": "2026-12-14", "today": "2026-12-14", "is_current_week": True, "people": [], "items": [], "totals": {}},
+        "/api/chores": {"week": sample_week(), "today": sample_week(), "is_current_week": True, "people": [], "items": [], "totals": {}},
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
@@ -4356,16 +4357,22 @@ def select_checks(browser):
         ctx.close()
 
 
+def sample_week():
+    """The Monday of this week, so the sample chores stay current (they were pinned to 14 Dec and went stale)."""
+    today = datetime.date.today()
+    return (today - datetime.timedelta(days=today.weekday())).isoformat()
+
+
 def family_sample():
     """Sample chores and calendar for the Family tab (sample names only)."""
-    week = "2026-12-14"
+    week = sample_week()
     chores = {
         "week": week, "today": week, "is_current_week": True,
         "people": [{"id": "p1", "name": "Sam", "colour": "#cc6633", "admin": True},
                    {"id": "p2", "name": "Mia", "colour": "#3366cc", "admin": False}],
         "items": [
             {"chore_id": "c1", "title": "Bins", "person_id": "p1", "points": 3, "due": "by 8pm", "repeat": "weekly",
-             "date": week, "done": {"by": "p1", "at": "2026-12-14T18:00:00+00:00"}, "editable_today": True},
+             "date": week, "done": {"by": "p1", "at": f"{week}T18:00:00+00:00"}, "editable_today": True},
             {"chore_id": "c2", "title": "Homework", "person_id": "p2", "points": 5, "due": None, "repeat": "daily",
              "date": week, "done": None, "editable_today": True},
         ],
@@ -4467,6 +4474,10 @@ def chore_nudge_checks(browser, url):
         return page.locator("#family-view .nudge-line").all_inner_texts()
 
     ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    # Quiet hours would hide the "Got it" button, so the quiet window is set to two hours away from the clock now (not at night).
+    hour = datetime.datetime.now().hour
+    quiet = {"on": True, "quietStart": (hour + 12) % 24, "quietEnd": (hour + 13) % 24, "seen": ""}
+    ctx.add_init_script(f"if (!localStorage.getItem('{key}')) localStorage.setItem('{key}', JSON.stringify({{ p1: {json.dumps(quiet)}, p2: {json.dumps(quiet)} }}))")
     install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
     open_family(page)
     check("nudge: the Family tab shows the count of chores left today", page.inner_text("#tab-family .nudge-count") == "2", page.inner_text("#tab-family"))
