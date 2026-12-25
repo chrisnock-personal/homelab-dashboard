@@ -5772,6 +5772,42 @@ def header_one_row_checks(browser, url):
             ctx.close()
 
 
+def button_size_checks(browser, url):
+    """#32 (bigger buttons): on a touch screen, buttons and the Console link are at least 44 px high, Shutdown sits on its own
+    row away from Start and Reboot, and the VM card buttons fit inside the card at phone and desktop widths. Sample data."""
+    for width, touch in ((390, True), (1100, False)):
+        ctx, page, errors = new_page(browser, width, 900, theme="light", touch=touch)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        data = page.evaluate("""() => {
+            const card = [...document.querySelectorAll('.vm')].find(c => c.querySelector('.btns button.btn-stop'));
+            if (!card) return null;
+            const r = el => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
+            const cr = r(card);
+            const btns = [...card.querySelectorAll('.btns > *')].map(el => ({ label: el.textContent.trim(), ...r(el), sw: el.scrollWidth, cw: el.clientWidth }));
+            return { coarse: matchMedia('(pointer:coarse)').matches, card: cr, btns };
+        }""")
+        if data is None:
+            check(f"buttons {width}px: a running VM card with buttons is shown", False, "no card")
+            ctx.close()
+            continue
+        if touch:
+            check(f"buttons {width}px: the browser reports a touch pointer", data["coarse"], str(data["coarse"]))
+            small = [b["label"] for b in data["btns"] if b["h"] < 44]
+            check(f"buttons {width}px: every button and the Console link is at least 44 px high on touch", not small, str(small))
+            shut = next((b for b in data["btns"] if b["label"] == "Shutdown"), None)
+            reboot = next((b for b in data["btns"] if b["label"] == "Reboot"), None)
+            check("buttons 390px touch: Shutdown is on its own row, below Reboot",
+                  shut is not None and reboot is not None and shut["y"] >= reboot["b"] - 1, str((shut, reboot)))
+        out = [b["label"] for b in data["btns"] if b["x"] < data["card"]["x"] - 0.5 or b["r"] > data["card"]["r"] + 0.5]
+        check(f"buttons {width}px: the VM card buttons stay inside the card", not out, str(out))
+        clipped = [b["label"] for b in data["btns"] if b["sw"] > b["cw"] + 1]
+        check(f"buttons {width}px: no button label is cut off", not clipped, str(clipped))
+        check(f"buttons {width}px: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -5811,6 +5847,7 @@ def main():
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
+            "button-size": lambda: button_size_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
