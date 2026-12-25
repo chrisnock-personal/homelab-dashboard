@@ -1276,13 +1276,13 @@ def csv_export_checks(browser, url):
 
 
 def stop_hold_checks(browser, url):
-    """Issue #20: Stop (pull the plug) is a separate control on a running VM. It needs a 2-second hold or the VM
-    name typed in. Letting go early cancels, a double press sends one stop, and a refused stop says so.
+    """Issue #20: a running VM has one "Power off…" button. It opens a pop-up with a 2-second hold or the VM name typed in.
+    Opening, Escape, Cancel, a list refresh, letting go early or leaving the button send nothing. Desktop and 390 px.
     Only the mocked API is called (sample VM vm_example_b, vmid 110); no real VM is touched."""
     stop_path = "/api/vms/110/stop"
 
-    def open_page(actions, refuse=False):
-        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    def open_page(actions, width=1280, refuse=False):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
         install_routes(page, actions=actions)
         if refuse:
             def fail(route):
@@ -1297,65 +1297,152 @@ def stop_hold_checks(browser, url):
     def card(page):
         return page.locator("#vms-body .card", has_text="vm_example_b")
 
-    def stop_button(page):
-        return card(page).get_by_role("button", name=re.compile(r"^Stop \(pull the plug\)"))
+    def power_button(page):
+        return card(page).get_by_role("button", name="Power off…")
+
+    def open_popup(page):
+        power_button(page).click()
+        page.wait_for_selector("#form-dialog[open]")
+
+    def hold_button(page):
+        return page.locator("#form-dialog").get_by_role("button", name=re.compile(r"^Hold 2 seconds to power off"))
+
+    def press(page, hold_ms, leave_to=None):
+        hold_button(page).scroll_into_view_if_needed()
+        box = hold_button(page).bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(hold_ms)
+        if leave_to:
+            page.mouse.move(*leave_to)
+        page.mouse.up()
+        page.wait_for_timeout(300)
 
     def stops(actions):
         return [a for a in actions if a[0] == "POST" and a[1] == stop_path]
 
-    def press_centre(page, hold_ms):
-        stop_button(page).scroll_into_view_if_needed()
-        box = stop_button(page).bounding_box()
-        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        page.mouse.down()
-        page.wait_for_timeout(hold_ms)
-        page.mouse.up()
+    def hold_full(page, actions):
+        # The page refreshes itself every 10 s, and that refresh cancels a hold by design (#20). A 2-second hold
+        # can be cut by it, so try up to three times; the check still needs exactly one stop.
+        for _ in range(3):
+            press(page, 2600)
+            if stops(actions):
+                return
 
-    # Stop sits apart from Shut down, with its warning, on a running VM only.
+    # The card: one wide Power off… button, and none of the old stop controls.
     actions = []
     ctx, page, errors = open_page(actions)
-    check("stop: a running VM has the Stop control", stop_button(page).count() == 1)
-    check("stop: Shut down is still a separate control", card(page).get_by_role("button", name="Shutdown").count() == 1)
-    check("stop: the card says when Stop is for", "Use only if shut down does not work. Unsaved data is lost." in card(page).inner_text())
+    check("power off: the card has one Power off… button", power_button(page).count() == 1)
+    text = card(page).inner_text()
+    check("power off: the card has no old stop text or hold button", "Type name to stop" not in text and "Stop (pull the plug)" not in text and "Use only if" not in text and card(page).get_by_role("button", name=re.compile(r"Stop")).count() == 0)
+    check("power off: Reboot and Shutdown stay on the card", card(page).get_by_role("button", name="Reboot").count() == 1 and card(page).get_by_role("button", name="Shutdown").count() == 1)
 
-    # Letting go after 0.7 s sends nothing.
-    press_centre(page, 700)
-    page.wait_for_timeout(2300)
-    check("stop: letting go early sends nothing", not stops(actions), str(actions))
+    # Opening the pop-up sends nothing; the title and warning are as agreed.
+    open_popup(page)
+    check("power off: opening the pop-up sends nothing", not stops(actions), str(actions))
+    check("power off: the pop-up title names the VM", "Power off vm_example_b?" in page.inner_text("#form-dialog"))
+    check("power off: the pop-up says when to use it", "Use only if Shutdown does not work. Unsaved data is lost." in page.inner_text("#form-dialog"))
+    check("power off: the confirm button says Power off VM", page.locator("#form-dialog button.primary").inner_text().strip() == "Power off VM")
 
-    # A full hold shows progress, then sends one stop.
-    stop_button(page).scroll_into_view_if_needed()
-    box = stop_button(page).bounding_box()
+    # Letting go early, or leaving the button before the 2 seconds, sends nothing.
+    press(page, 700)
+    page.wait_for_timeout(1700)
+    check("power off: letting go early sends nothing", not stops(actions), str(actions))
+    box = hold_button(page).bounding_box()
+    press(page, 700, leave_to=(box["x"] + box["width"] / 2, 5))
+    page.wait_for_timeout(1700)
+    check("power off: leaving the button before 2 s sends nothing", not stops(actions), str(actions))
+
+    # A list refresh during the hold sends nothing and clears the hold.
+    hold_button(page).scroll_into_view_if_needed()
+    box = hold_button(page).bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
-    page.wait_for_timeout(1000)
-    check("stop: the button shows progress while held", "holding" in (stop_button(page).get_attribute("class") or ""))
-    page.wait_for_timeout(1600)
+    page.wait_for_timeout(800)
+    check("power off: the hold shows progress while held", "holding" in (hold_button(page).get_attribute("class") or ""))
+    page.evaluate("refreshAll()")
+    page.wait_for_timeout(1700)
     page.mouse.up()
     page.wait_for_timeout(300)
-    check("stop: a full 2-second hold sends one stop to the VM path", len(stops(actions)) == 1, str(actions))
+    check("power off: a list refresh mid-hold sends nothing", not stops(actions), str(actions))
+    check("power off: no console errors so far", not errors, str(errors[:2]))
 
-    # Pressing again while the stop is in flight does nothing: the button is disabled until the list refreshes.
-    press_centre(page, 2600)  # the list refresh (1.5 s) replaces the card partway through; the old button takes no press
-    page.wait_for_timeout(200)
-    check("stop: a second press during the stop sends nothing more", len(stops(actions)) == 1, str(actions))
-    check("stop: no console errors", not errors, str(errors[:2]))
+    # A full 2-second hold sends one stop, and the pop-up closes.
+    hold_full(page, actions)
+    check("power off: a full 2-second hold sends one stop to the VM path", len(stops(actions)) == 1, str(actions))
+    check("power off: the pop-up closes after the hold", not page.is_visible("#form-dialog[open]"))
     ctx.close()
 
-    # Letting go away from the button cancels; a card redrawn mid-hold sends nothing.
+    # Escape and Cancel mid-hold send nothing.
     actions = []
     ctx, page, errors = open_page(actions)
-    stop_button(page).scroll_into_view_if_needed()
-    box = stop_button(page).bounding_box()
+    open_popup(page)
+    hold_button(page).scroll_into_view_if_needed()
+    box = hold_button(page).bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
-    page.wait_for_timeout(500)
-    page.mouse.move(box["x"] + box["width"] / 2, 5)
+    page.wait_for_timeout(800)
+    page.keyboard.press("Escape")
     page.mouse.up()
+    page.wait_for_timeout(2000)
+    check("power off: Escape mid-hold closes and sends nothing", not page.is_visible("#form-dialog[open]") and not stops(actions), str(actions))
+    open_popup(page)
+    page.locator("#form-dialog .modal-actions button", has_text="Cancel").click()
+    check("power off: Cancel closes without sending", not page.is_visible("#form-dialog[open]") and not stops(actions), str(actions))
+    ctx.close()
+
+    # The keyboard holds too: Space held briefly does nothing; Enter held 2 seconds sends one stop.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    open_popup(page)
+    hold_button(page).focus()
+    page.keyboard.down("Space")
+    page.wait_for_timeout(500)
+    page.keyboard.up("Space")
+    page.wait_for_timeout(2000)
+    check("power off: a short Space tap sends nothing", not stops(actions), str(actions))
+    hold_button(page).focus()
+    page.keyboard.down("Enter")
     page.wait_for_timeout(2300)
-    check("stop: letting go outside the button cancels", not stops(actions), str(actions))
-    stop_button(page).scroll_into_view_if_needed()
-    box = stop_button(page).bounding_box()
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(300)
+    check("power off: Enter held 2 seconds sends one stop", len(stops(actions)) == 1, str(actions))
+    ctx.close()
+
+    # A refused stop says so, and the card button works again.
+    actions = []
+    ctx, page, errors = open_page(actions, refuse=True)
+    open_popup(page)
+    press(page, 2300)
+    page.wait_for_selector("text=Failed stop on vm_example_b", timeout=5000)
+    check("power off: a refused stop says it failed, with the reason", "lacks a permission" in page.inner_text("#toast"), page.inner_text("#toast")[:200])
+    page.wait_for_timeout(300)
+    check("power off: after a refusal Power off… works again", power_button(page).is_enabled())
+    ctx.close()
+
+    # The typed name: wrong is refused and sends nothing; exact sends one stop.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    open_popup(page)
+    page.fill("#form-dialog input", "vm_example_x")
+    page.click("#form-dialog button.primary")
+    page.wait_for_selector("#form-dialog .notice.err")
+    check("power off: a wrong name is refused and nothing is sent", "does not match" in page.inner_text("#form-dialog") and not stops(actions), str(actions))
+    page.fill("#form-dialog input", "vm_example_b")
+    page.click("#form-dialog button.primary")
+    page.wait_for_timeout(400)
+    check("power off: the exact name sends one stop", len(stops(actions)) == 1, str(actions))
+    ctx.close()
+
+    # 390 px: the card button and the pop-up fit, and the hold works with a list refresh mid-hold.
+    actions = []
+    ctx, page, errors = open_page(actions, width=390)
+    check("power off at 390 px: no page overflow on the card", overflow_of(page) <= 0, str(overflow_of(page)))
+    open_popup(page)
+    fits = page.evaluate("() => { const r = document.querySelector('#form-dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }")
+    check("power off at 390 px: the pop-up fits the screen", fits)
+    hold_button(page).scroll_into_view_if_needed()
+    box = hold_button(page).bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
     page.wait_for_timeout(800)
@@ -1363,50 +1450,10 @@ def stop_hold_checks(browser, url):
     page.wait_for_timeout(1700)
     page.mouse.up()
     page.wait_for_timeout(300)
-    check("stop: a card redraw mid-hold sends nothing", not stops(actions), str(actions))
-    ctx.close()
-
-    # The keyboard holds too: Space or Enter held for 2 seconds; a short tap does nothing.
-    actions = []
-    ctx, page, errors = open_page(actions)
-    stop_button(page).focus()
-    page.keyboard.down("Space")
-    page.wait_for_timeout(500)
-    page.keyboard.up("Space")
-    page.wait_for_timeout(2000)
-    check("stop: a short Space tap sends nothing", not stops(actions), str(actions))
-    stop_button(page).focus()
-    page.keyboard.down("Enter")
-    page.wait_for_timeout(2300)
-    page.keyboard.up("Enter")
-    page.wait_for_timeout(300)
-    check("stop: Enter held for 2 seconds sends one stop", len(stops(actions)) == 1, str(actions))
-    ctx.close()
-
-    # A refused stop says so, and the button is usable again.
-    actions = []
-    ctx, page, errors = open_page(actions, refuse=True)
-    press_centre(page, 2300)
-    page.wait_for_selector("text=Failed stop on vm_example_b", timeout=5000)
-    check("stop: a refused stop says it failed, with the reason", "lacks a permission" in page.inner_text("#toast"), page.inner_text("#toast")[:200])
-    page.wait_for_timeout(300)
-    check("stop: after a refusal the Stop button works again", stop_button(page).is_enabled())
-    ctx.close()
-
-    # The typed-name route needs the exact VM name before anything is sent.
-    actions = []
-    ctx, page, errors = open_page(actions)
-    card(page).get_by_role("button", name="Type name to stop").click()
-    page.wait_for_selector("#form-dialog[open]")
-    check("stop: the typed-name form names the VM", "vm_example_b" in page.inner_text("#form-dialog"))
-    page.fill("#form-dialog input", "vm_example_x")
-    page.click("#form-dialog button.primary")
-    page.wait_for_selector("#form-dialog .notice.err")
-    check("stop: a wrong name is refused and nothing is sent", "does not match" in page.inner_text("#form-dialog") and not stops(actions), str(actions))
-    page.fill("#form-dialog input", "vm_example_b")
-    page.click("#form-dialog button.primary")
-    page.wait_for_timeout(400)
-    check("stop: the exact name sends one stop", len(stops(actions)) == 1, str(actions))
+    check("power off at 390 px: a refresh mid-hold sends nothing", not stops(actions), str(actions))
+    hold_full(page, actions)
+    check("power off at 390 px: a full hold sends one stop", len(stops(actions)) == 1, str(actions))
+    check("power off at 390 px: no console errors", not errors, str(errors[:2]))
     ctx.close()
 
 
