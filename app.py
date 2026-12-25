@@ -61,6 +61,7 @@ import nzbget
 import speedtracker
 import arr
 import bindery
+import updates
 import plex
 import media
 import history_cap
@@ -145,6 +146,7 @@ SSH_TARGET_RE = re.compile(r"^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+$")
 NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 HOST_QUERY_TIMEOUT = 8.0  # seconds, per container host, for the whole query
+UPDATES_CACHE_SECONDS = 300.0  # the Proxmox host's update list is read at most this often (#26)
 CLEANUP_LIBVIRT_TIMEOUT = 15.0  # seconds, for the whole libvirt read (several virsh calls)
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
 BACKUP_CACHE_SECONDS = 60.0  # a finished answer is reused this long; logs already read are kept
@@ -2067,6 +2069,31 @@ def create_app(
         env = card_env()
         config = tuple(env.get(k, "") for k in ("SONARR_URL", "SONARR_API_KEY", "RADARR_URL", "RADARR_API_KEY"))
         return reader_for("arr", config, lambda: arr.ArrReader(arr.apps_from_env(env), transport=arr_transport))
+
+    updates_cache: dict[str, Any] = {"at": 0.0, "row": None}  # the Proxmox read is kept this long (#26)
+
+    @app.get("/api/updates")
+    def get_updates():
+        """Read-only. Packages the Proxmox host would upgrade, security ones first. Nothing is installed or refreshed."""
+        if updates_cache["row"] is not None and time.monotonic() - updates_cache["at"] < UPDATES_CACHE_SECONDS:
+            return {"configured": True, "row": updates_cache["row"]}
+        try:
+            rows = pve_call("GET", "/nodes/{node}/apt/update", HINT_SYS_AUDIT)
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                return {"configured": False, "row": None}
+            if exc.status_code == 403:
+                # The token may lack the right to read the list; the Proxmox version rule is not verified here (see PR).
+                row = {"ok": False, "error": "Can't check: the token cannot read the update list"}
+            else:
+                row = {"ok": False, "error": str(exc.detail)}
+            return {"configured": True, "row": row}
+        try:
+            row = {"ok": True, "error": None, **updates.summarise(rows)}
+        except updates.UpdatesError as exc:
+            return {"configured": True, "row": {"ok": False, "error": str(exc)}}
+        updates_cache.update(at=time.monotonic(), row=row)
+        return {"configured": True, "row": row}
 
     def bindery_now() -> bindery.BinderyReader:
         env = card_env()

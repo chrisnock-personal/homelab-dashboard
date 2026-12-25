@@ -212,6 +212,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
         "/api/bindery": {"configured": False, "row": None},
+        "/api/updates": {"configured": False, "row": None},
         "/api/plex": {"configured": False, "row": None},
         "/api/jellyfin": {"configured": False, "row": None},
         "/api/qbittorrent": {"configured": False, "row": None},
@@ -1372,6 +1373,55 @@ def bindery_card_checks(browser, url):
     page.wait_for_function("() => document.querySelector('#services-empty') && document.querySelector('#services-empty').textContent.includes('No services are set up')", timeout=15000)
     check("bindery not set up: the card is hidden", not page.is_visible("#bindery") and not page.is_visible("#jump-bindery"))
     check("bindery not set up: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def updates_card_checks(browser, url):
+    """#26 first slice: the Proxmox host updates card on the Services tab. Read-only; counts only.
+    States: count with security first, no updates listed (age unknown), can't check, and not set up (hidden).
+    Sample package names only; no real host is contacted."""
+    def row(**kw):
+        base = {"ok": True, "error": None, "total": 3, "security": 1,
+                "names": ["openssl", "pve-manager", "libc6"], "age_known": False}
+        base.update(kw)
+        return {"configured": True, "row": base}
+
+    cases = [
+        ("security first", row(), "1 security", "3 to upgrade", "pve-manager"),
+        ("no security", row(total=2, security=0, names=["pve-manager", "libc6"]), "2 to update", "List age unknown", "pve-manager"),
+        ("none listed", row(total=0, security=0, names=[]), "No updates listed", "Age of the list unknown", None),
+        ("can't check", row(ok=False, total=None, security=None, names=None,
+                            error="Can't check: the token cannot read the update list"),
+         "Can't check", "the token cannot read the update list", None),
+    ]
+    for width in (1280, 390):
+        for label, reply, word, want_a, want_b in cases:
+            ctx, page, errors = new_page(browser, width, 900, theme="dark")
+            install_routes(page, overrides={"/api/updates": reply})
+            page.goto(url + "#services")
+            page.wait_for_selector("#services-view", state="attached")
+            tag = f"updates {label} ({width}px)"
+            page.wait_for_selector("#updates:visible", timeout=10000)
+            card = page.locator("#updates-body .pihole-card")
+            text = card.inner_text()
+            check(f"{tag}: the card and its jump link show", page.is_visible("#jump-updates"))
+            check(f"{tag}: the state word is {word}", word in text, text[:120])
+            check(f"{tag}: the figures or message show", want_a in text, text[:160])
+            if want_b:
+                check(f"{tag}: {want_b} shows", want_b in text, text[:160])
+            check(f"{tag}: never says up to date", "up to date" not in text.lower(), text[:120])
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            if width == 390:
+                box = card.bounding_box()
+                check(f"{tag}: the card fits the phone width", box is not None and box["width"] <= 390, str(box))
+            ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/updates": {"configured": False, "row": None}})
+    page.goto(url + "#services")
+    page.wait_for_function("() => document.querySelector('#services-empty') && document.querySelector('#services-empty').textContent.includes('No services are set up')", timeout=15000)
+    check("updates not set up: the card is hidden", not page.is_visible("#updates") and not page.is_visible("#jump-updates"))
+    check("updates not set up: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -5548,6 +5598,7 @@ def main():
             "activity-log": lambda: activity_log_checks(browser, url),
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
+            "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
