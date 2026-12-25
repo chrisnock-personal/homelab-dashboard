@@ -4234,6 +4234,19 @@ def family_checks(browser, url):
     page.wait_for_selector("#family-view .cal-grid")
     check("family phone: calendar fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
     check("family phone: sub-tabs visible", page.locator("#family-view .subtabs button").count() == 2)
+    page.locator("#family-view .subtabs button", has_text="Chores").click()
+    page.wait_for_selector("#family-view .family-row")
+    # Due today / Done by must not sit on top of the chore title (issue #30 overlap on main da896a6).
+    rows = page.evaluate("""() => [...document.querySelectorAll('#family-view .family-row')].map(row => {
+        const status = [...row.children].find(c => c.classList.contains('sm') && !c.classList.contains('fam-title'));
+        const t = row.querySelector('.fam-title').getBoundingClientRect(), s = status.getBoundingClientRect();
+        const r = row.getBoundingClientRect();
+        return { overlap: t.left < s.right && s.left < t.right && t.top < s.bottom && s.top < t.bottom,
+                 fits: t.right <= r.right + 0.5 && s.right <= r.right + 0.5 };
+    })""")
+    check("family phone: chore titles and status text do not overlap", bool(rows) and not any(r["overlap"] for r in rows), str(rows))
+    check("family phone: chore titles and status stay inside their row", bool(rows) and all(r["fits"] for r in rows), str(rows))
+    check("family phone: no console errors", not errors, "; ".join(errors[:3]))
     ctx.close()
 
 

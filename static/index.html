@@ -570,6 +570,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .apis div{grid-template-columns:1fr;gap:2px}
   .hint{display:none}
   .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
+  .family-row .fam-title,.family-row .fam-status{grid-column:2;min-width:0}
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
   .acts button,.acts a,.btns button,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
@@ -4150,7 +4151,7 @@ function renderFamily() {
       onchange: (e) => toggleChore(item, e.target.checked) });
     return h("div", { class: "srow family-row" }, check, avatarFor(item.person_id),
       h("span", { class: "fam-title" }, h("b", {}, item.title), " ", h("span", { class: "sm" }, `${who} · ${item.points} pts${item.due ? " · " + item.due : ""}`)),
-      h("span", { class: "sm" }, done ? `Done by ${personName(done.by)}` : item.editable_today ? "Due today" : ""),
+      h("span", { class: "sm fam-status" }, done ? `Done by ${personName(done.by)}` : item.editable_today ? "Due today" : ""),
       isAdmin() ? h("span", { class: "acts" },
         button("Edit", `Edit ${item.title} for ${who}`, () => openChoreForm(item)),
         button("Delete", `Delete ${item.title} for ${who}`, () => openConfirm(`Delete "${item.title}"?`, "It is removed from this week onwards. Past weeks keep it.", "Delete", "btn-stop",
