@@ -1650,6 +1650,7 @@ def activity_log_checks(browser, url):
         {"id": "a3", "time": now - 60, "who": "Sam", "target": "lab-vm-b on pve-02", "action": "reboot", "ok": None, "result": "Unknown: the dashboard stopped before the result was written"},
     ]
     admin = {"/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}, "/api/activity": {"items": entries},
+             "/api/calendar/sources": {"calendars": [], "available": [], "available_error": "", "people": [], "saved": True},
              "/api/people": {"items": []}, "/api/config/settings": {"store_ok": True, "error": "", "items": []},
              "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
              "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}}
@@ -5808,6 +5809,188 @@ def button_size_checks(browser, url):
         ctx.close()
 
 
+def outside_calendar_checks(browser, url):
+    """#29 (first slice): Home Assistant calendar events on the family calendar, read-only, tagged by source, with the
+    age of a last copy and a clear note when a calendar has no copy. Sample data only; signed-in member."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, base = family_sample()
+    outside_event = {"id": "ha-sample1", "title": "Parents evening", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22",
+                     "all_day": False, "start": "08:00", "end": "08:30", "source": "Home Assistant: family", "readonly": True,
+                     "created_by": None}
+
+    def calendar_with(state, age=0, message=None):
+        entry = {"entity": "calendar.family", "label": "Home Assistant: family", "person_id": "p2", "state": state, "age_minutes": age}
+        if message:
+            entry["message"] = message
+        days = {k: list(v) for k, v in base["days"].items()}
+        if state != "unreachable":
+            # The server sorts each day: all-day first, then by start time.
+            days["2026-12-22"] = sorted(days["2026-12-22"] + [outside_event], key=lambda e: (not e["all_day"], e["start"] or ""))
+        return {**base, "days": days, "outside": [entry]}
+
+    def open_day(page):
+        page.goto(url)
+        page.wait_for_selector("#tab-family")
+        page.click("#tab-family")
+        page.wait_for_selector("#family-view .cal-layout")
+        page.locator("#family-view button.cal-num", has_text="22").first.click()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
+    open_day(page)
+    panel = page.locator("#family-view .cal-panel").inner_text()
+    check("outside: a Home Assistant event shows in the day panel with its source", "Parents evening" in panel and "from Home Assistant: family" in panel, panel[:160])
+    check("outside: the event is tagged (HA) on its chip", page.locator("#family-view .cal-chip", has_text="Parents evening").count() == 1
+          and "(HA)" in page.locator("#family-view .cal-chip", has_text="Parents evening").first.inner_text())
+    check("outside: no Edit or Delete for a Home Assistant event", page.get_by_role("button", name="Edit Parents evening").count() == 0
+          and page.get_by_role("button", name="Delete Parents evening").count() == 0)
+    check("outside: a fresh copy shows no warning", page.locator("#family-view [role=status]").count() == 0)
+    check("outside 1280px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("stale", age=42), "/api/session": member})
+    open_day(page)
+    note = page.locator("#family-view [role=status]").all_inner_texts()
+    check("outside: an unreachable calendar with a copy says how old it is", any("copy from 42 min ago" in t for t in note), str(note))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("unreachable", message="Home Assistant did not answer in time."),
+                                     "/api/session": member})
+    open_day(page)
+    note = page.locator("#family-view [role=status]").all_inner_texts()
+    check("outside: with no copy, the page says the calendar is unreachable and shows no events from it",
+          any("can't be reached and has no copy yet" in t for t in note) and page.locator("#family-view .cal-chip", has_text="Parents evening").count() == 0, str(note))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="light", touch=True)
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
+    open_day(page)
+    check("outside 390px: the calendar with an outside event still fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("outside 390px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def calendar_source_checks(browser, url):
+    """#29 (Bob's review of #265): an admin picks the Home Assistant calendar and the person by name in Settings;
+    Save sends the ids, the list shows names, and the block fits a phone. Sample data only (Ann, Sam, Family).
+    Set PR265_SHOTS to a folder to save the screenshots for the owner's review."""
+    shots = pathlib.Path(os.environ["PR265_SHOTS"]) if os.environ.get("PR265_SHOTS") else None
+    admin = {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}
+    people = {"items": [{"id": "p1", "name": "Ann", "colour": "#cc6633", "admin": True}, {"id": "p2", "name": "Sam", "colour": "#3366cc", "admin": False}]}
+    state = {"calendars": []}
+    sent = []
+    family = [{"entity": "calendar.family", "name": "Family"}, {"entity": "calendar.school_term", "name": "School term"}]
+
+    def sources_reply():
+        names = {p["id"]: p["name"] for p in people["items"]}
+        return {"calendars": [{"entity": c["entity"], "person_id": c["person_id"], "person_name": names.get(c["person_id"], "Former member")}
+                              for c in state["calendars"]],
+                "available": family, "available_error": "", "people": [{"id": p["id"], "name": p["name"]} for p in people["items"]], "saved": True}
+
+    def handle(route, request):
+        body = request.post_data_json if request.post_data else None
+        sent.append((request.method, urlparse(request.url).path, body))
+        if request.method == "PUT":
+            state["calendars"] = body["calendars"]
+            return route.fulfill(json={"ok": True, "calendars": len(body["calendars"])})
+        return route.fulfill(json=sources_reply())
+
+    def open_services(page):
+        page.goto(url + "#settings")
+        page.click('.set-nav button[data-page="services"]')
+        page.wait_for_selector('[data-card="ha-calendars"]')
+
+    overrides = {"/api/session": admin, "/api/people": people, "/api/activity": {"items": []}, "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+                 "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+                 "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}}
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides=overrides)
+    page.route("**/api/calendar/sources", handle)
+    missing = []
+    page.on("response", lambda r: missing.append(urlparse(r.url).path) if r.status >= 400 else None)
+    open_services(page)
+    card = page.locator('[data-card="ha-calendars"]')
+    check("sources: an admin sees the Home Assistant calendars block in Services", card.count() == 1)
+    page.locator('[data-card="ha-calendars"] select[aria-label="Calendar from Home Assistant"]').select_option(label="Family")
+    page.locator('[data-card="ha-calendars"] select[aria-label="Person"]').select_option(label="Sam")
+    card.get_by_role("button", name="Add calendar").click()
+    card.get_by_role("button", name="Save calendars").click()
+    page.wait_for_function("() => document.querySelector('[data-card=\"ha-calendars\"] .card')")
+    put = [b for m, p, b in sent if m == "PUT"]
+    check("sources: Save sends the calendar id and the person id", put == [{"calendars": [{"entity": "calendar.family", "person_id": "p2"}]}], str(put))
+    shown = card.inner_text()
+    check("sources: the list shows the calendar and person by name, not id", "Family" in shown and "for Sam" in shown and "calendar.family" not in shown and "p2" not in shown, shown[:200])
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+        page.wait_for_timeout(500)  # Save re-draws Settings; let it settle before the picture
+        page.locator('[data-card="ha-calendars"]').screenshot(path=str(shots / "setting-desktop.png"))
+    check("sources 1280px: no console errors", not errors, "; ".join(errors[:2]) + " " + str(sorted(set(missing))))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="light", touch=True)
+    install_routes(page, overrides=overrides)
+    page.route("**/api/calendar/sources", handle)
+    open_services(page)
+    page.locator('[data-card="ha-calendars"]').scroll_into_view_if_needed()
+    check("sources 390px: the calendar block fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    if shots:
+        page.wait_for_timeout(300)
+        page.locator('[data-card="ha-calendars"]').screenshot(path=str(shots / "setting-phone.png"))
+    check("sources 390px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def calendar_panel_checks(browser, url):
+    """#29 (Bob's review of #265): in the day panel, Edit and Delete never cover the event text, on desktop and phone;
+    the panel heading has the same side padding as the rows. Writes month-desktop.png and month-phone.png when
+    PR265_SHOTS is set. Sample data only (Sam is signed in; Mia's Home Assistant event)."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, base = family_sample()
+    own = {"id": "own-1", "title": "Dentist visit with a long title", "person_id": "p1", "date": "2026-12-22", "end_date": "2026-12-22",
+           "all_day": False, "start": "10:00", "end": "10:30", "start_time": "10:00", "readonly": False, "created_by": "p1", "source": None}
+    outside_event = {"id": "ha-sample1", "title": "Parents evening", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22",
+                     "all_day": False, "start": "18:00", "end": "19:00", "source": "Home Assistant: family", "readonly": True, "created_by": None}
+    days = {k: list(v) for k, v in base["days"].items()}
+    days["2026-12-22"] = sorted(days["2026-12-22"] + [own, outside_event], key=lambda e: (not e["all_day"], e["start"] or ""))
+    cal = {**base, "days": days, "outside": [{"entity": "calendar.family", "label": "Home Assistant: family", "person_id": "p2", "state": "ok", "age_minutes": 0}]}
+
+    def disjoint(a, b):
+        return (a["x"] + a["width"] <= b["x"] + 0.5 or b["x"] + b["width"] <= a["x"] + 0.5
+                or a["y"] + a["height"] <= b["y"] + 0.5 or b["y"] + b["height"] <= a["y"] + 0.5)
+
+    shots = os.environ.get("PR265_SHOTS")
+    for label, width, height, touch in (("desktop", 1280, 900, False), ("phone", 390, 844, True)):
+        ctx, page, errors = new_page(browser, width, height, theme="light", touch=touch)
+        install_routes(page, overrides={"/api/chores": chores, "/api/calendar": cal, "/api/session": member})
+        page.goto(url)
+        page.wait_for_selector("#tab-family")
+        page.click("#tab-family")
+        page.wait_for_selector("#family-view .cal-layout")
+        page.locator("#family-view button.cal-num", has_text="22").first.click()
+        row = page.locator("#family-view .cal-event", has_text="Dentist visit").first
+        title = row.locator(".fam-title").bounding_box()
+        edit = row.get_by_role("button", name="Edit Dentist visit with a long title").bounding_box()
+        delete = row.get_by_role("button", name="Delete Dentist visit with a long title").bounding_box()
+        check(f"calendar panel {label}: Edit and Delete do not cover the event text",
+              title and edit and delete and disjoint(title, edit) and disjoint(title, delete) and disjoint(edit, delete),
+              f"title {title} edit {edit} delete {delete}")
+        pads = page.evaluate("""() => {
+            const panel = document.querySelector('#family-view .cal-panel');
+            const row = panel.querySelector('.srow');
+            const side = el => getComputedStyle(el).paddingLeft;
+            return { heading: side(panel.querySelector('h3')), row: side(row) };
+        }""")
+        check(f"calendar panel {label}: the heading has the same side padding as the rows", pads["heading"] == pads["row"], str(pads))
+        check(f"calendar panel {label}: no console errors", not errors, "; ".join(errors[:2]))
+        if shots:
+            pathlib.Path(shots).mkdir(parents=True, exist_ok=True)
+            page.locator("#family-view").screenshot(path=os.path.join(shots, f"month-{'desktop' if label == 'desktop' else 'phone'}.png"))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -5885,6 +6068,9 @@ def main():
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "chore-nudge": lambda: chore_nudge_checks(browser, url),
+            "outside-calendar": lambda: outside_calendar_checks(browser, url),
+            "calendar-sources": lambda: calendar_source_checks(browser, url),
+            "calendar-panel": lambda: calendar_panel_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),

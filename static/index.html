@@ -433,6 +433,8 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 .srow{display:grid;grid-template-columns:36px 190px 1fr auto;gap:13px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .srow:first-child{border-top:0}.srow.plain{grid-template-columns:190px 1fr auto}
 .srow .mark{flex:none;width:36px;height:36px}.srow .mono{color:var(--muted)}
+.srow.cal-event{grid-template-columns:minmax(0,1fr) auto}.srow.cal-event .acts{grid-column:2}
+.srow.cal-event .fam-title{min-width:0}  /* the 10rem minimum is for the chores row; here it pushed the title under the buttons */
 .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button,.acts a{padding:4px 9px;font-size:12px}
 a.button{border:1px solid var(--border);background:var(--surface2);border-radius:8px;font-weight:600;color:inherit}
 a.button:hover{text-decoration:none;border-color:var(--accent)}
@@ -580,6 +582,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
   .family-row .fam-title,.family-row .fam-status{grid-column:2;min-width:0}
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
+  .srow.cal-event{grid-template-columns:minmax(0,1fr)}.srow.cal-event .acts{grid-column:1}
   .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
   .kpis{grid-template-columns:minmax(0,1fr)}
@@ -659,8 +662,10 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-num { align-self: flex-start; font-size: 12px; font-weight: 600; background: none; border: 0; color: var(--text); padding: 0 2px; cursor: pointer; }
 .cal-chip { display: block; width: 100%; min-width: 0; text-align: left; font-size: 12px; padding: 2px 4px; border-radius: 6px; background: var(--surface2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-top: 0; border-right: 0; border-bottom: 0; cursor: pointer; }
 .cal-more { font-size: 12px; background: none; border: 0; color: var(--accent); text-align: left; padding: 0; cursor: pointer; }
+.cal-src { font-style: normal; color: var(--muted); font-size: 11px; }
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: .8rem; align-items: start; }
 .cal-panel { display: flex; flex-direction: column; gap: .4rem; }
+.cal-panel > h3, .cal-panel > .sm { padding-inline: 14px; }
 .cal-times { display: flex; gap: .6rem; flex-wrap: wrap; }
 .cal-times[hidden] { display: none; }
 /* Phone: stack the Today panel under the month grid. Must follow .cal-layout above, or its 16rem column wins. */
@@ -670,6 +675,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .export { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin: 0 0 .6rem; }
 .export[hidden] { display: none; }
 .log-filters { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; margin: .4rem 0; }
+.sm-row { display: flex; flex-wrap: wrap; gap: .5rem .9rem; align-items: center; margin: .5rem 0; }
 </style>
 </head>
 <body>
@@ -3404,6 +3410,63 @@ async function loadConfigSettings() {
   try { configSettings = await getJson("/api/config/settings"); }
   catch (_) { configSettings = null; }
   await loadSecretStatus();
+  await loadCalSources();
+}
+
+/* Home Assistant calendars on the family calendar (#29). Admins pick the calendar and the person by name;
+   the server checks each choice. The draft is kept in memory until saved. */
+let calSources = null, calSourcesError = null, calDraft = [];
+async function loadCalSources() {
+  if (!isAdmin()) { calSources = null; calSourcesError = null; calDraft = []; return; }
+  try {
+    calSources = await getJson("/api/calendar/sources");
+    calSourcesError = null;
+    calDraft = calSources.calendars.map(c => ({ entity: c.entity, person_id: c.person_id }));
+  } catch (err) { calSources = null; calSourcesError = err.message; calDraft = []; }
+}
+function calName(entity) {
+  const found = calSources && calSources.available.find(a => a.entity === entity);
+  return found ? found.name : entity;
+}
+function calPersonName(id) {
+  const p = calSources && calSources.people.find(x => x.id === id);
+  return p ? p.name : "Former member";
+}
+function calendarBlock() {
+  if (!calSources) return h("section", { class: "block service", "data-card": "ha-calendars" },
+    h("div", { class: "svc-head" }, h("h2", {}, "Home Assistant calendars")),
+    h("div", { class: "notice err", role: "alert" }, calSourcesError || "The calendars could not be loaded."));
+  const pickCal = h("select", { "aria-label": "Calendar from Home Assistant" },
+    calSources.available.length ? calSources.available.map(a => h("option", { value: a.entity }, a.name))
+      : h("option", { value: "" }, "No calendars found"));
+  const pickPerson = h("select", { "aria-label": "Person" }, calSources.people.map(p => h("option", { value: p.id }, p.name)));
+  const rows = calDraft.map((c, i) => h("div", { class: "srow plain", "data-cal": c.entity },
+    h("b", {}, calName(c.entity)), h("span", { class: "sm" }, `for ${calPersonName(c.person_id)}`),
+    button("Remove", `Remove ${calName(c.entity)}`, () => { calDraft.splice(i, 1); renderSettings(); }, "btn-stop")));
+  const add = button("Add calendar", null, () => {
+    const entity = pickCal.value;
+    if (!entity) return toast("Pick a calendar from Home Assistant first", "err");
+    if (calDraft.some(c => c.entity === entity)) return toast("That calendar is already on the list", "err");
+    if (calDraft.length >= 8) return toast("Up to 8 calendars", "err");
+    calDraft.push({ entity, person_id: pickPerson.value });
+    renderSettings();
+  }, "", "add-cal");
+  const save = button("Save calendars", null, async () => {
+    try {
+      const reply = await getJson("/api/calendar/sources", sendJson("PUT", { calendars: calDraft }));
+      toast(`Saved ${reply.calendars} Home Assistant calendar${reply.calendars === 1 ? "" : "s"}`);
+      await loadCalSources();
+      renderSettings();
+    } catch (err) { toast(err.message, "err"); }
+  }, "primary", "save-cal");
+  return h("section", { class: "block service", "data-card": "ha-calendars" },
+    h("div", { class: "svc-head" }, h("h2", {}, "Home Assistant calendars")),
+    h("span", { class: "sm" }, "Events from these calendars show on the family calendar as read-only, tagged with the person you pick. Admins only; applies at once."),
+    calSources.available_error ? h("div", { class: "notice err", role: "status" }, calSources.available_error) : null,
+    !calSources.saved ? h("div", { class: "notice err", role: "status" }, "The settings database is not available, so changes cannot be saved. Settings come from .env.") : null,
+    calDraft.length ? h("div", { class: "card" }, rows) : h("div", { class: "empty" }, "No Home Assistant calendars on the family calendar yet."),
+    h("div", { class: "sm-row" }, h("label", {}, "Calendar ", pickCal), h("label", {}, "Person ", pickPerson), add),
+    h("div", { class: "sm-row" }, save));
 }
 
 /* Write-only tokens. A saved value is never sent back: the page shows only whether one is set and who changed it.
@@ -3732,7 +3795,7 @@ function configPages() {
     h("span", { class: "sm" }, `Drives: ${svc.drives}`),
     ...configCard(rows(svc.keys), tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret), storeOk, usable,
       svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name))),
-];
+  ...(isAdmin() ? [calendarBlock()] : [])];
   pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
@@ -4374,7 +4437,13 @@ function monthLabel(month) { return new Date(month + "-01T00:00:00Z").toLocaleDa
 function shiftMonth(month, n) { const d = new Date(month + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); }
 function dayLabel(iso) { return new Date(iso + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }); }
 function calPerson(id) { const p = cal && cal.people.find(x => x.id === id); return p || { name: "Former member", colour: "#6b7280" }; }
-function canChangeEvent(ev) { return !!session.person && (isAdmin() || session.person.id === ev.person_id); }
+function canChangeEvent(ev) { return !ev.readonly && !!session.person && (isAdmin() || session.person.id === ev.person_id); }
+// Outside calendars (Home Assistant, #29): say how old the copy is, or that there is none.
+function outsideNote(list) {
+  return (list || []).map(c => c.state === "unreachable"
+    ? `${c.label} can't be reached and has no copy yet. ${c.message || ""}`.trim()
+    : c.state === "stale" ? `${c.label}: can't be reached, so this is the copy from ${c.age_minutes < 1 ? "under a minute" : c.age_minutes + " min"} ago.` : null).filter(Boolean);
+}
 function eventTime(ev) { return ev.all_day ? "All day" : ev.start + (ev.end ? "–" + ev.end : ""); }
 async function loadCalendar(month) {
   if (!session.person) return; // signed out: nothing is read (#218)
@@ -4395,6 +4464,7 @@ function renderCalendar(view, sub) {
     h("button", { type: "button", onclick: () => loadCalendar(shiftMonth(calMonth, 1)) }, "Next month →"),
     session.person ? button("Add event", null, () => openEventForm(null, selected), "primary", "add-event") : null]),
     h("p", { class: "sm", "aria-live": "polite" }, `${monthLabel(calMonth)}. Each day shows two events; "+ more" opens the whole day.`),
+    outsideNote(cal.outside).map(t => h("p", { class: "sm", role: "status" }, t)),
     h("label", {}, "Show ", h("select", { onchange: (e) => { calFilter = e.target.value; renderFamily(); } },
       h("option", { value: "all", selected: calFilter === "all" }, "Everyone"),
       people.map(p => h("option", { value: p.id, selected: calFilter === p.id }, p.name)))));
@@ -4410,7 +4480,7 @@ function renderCalendar(view, sub) {
         String(Number(iso.slice(8)))),
       all.slice(0, 2).map(ev => h("button", { type: "button", class: "cal-chip", style: `border-left:4px solid ${calPerson(ev.person_id).colour}`,
         onclick: () => { calDay = iso; renderFamily(); } },
-        h("b", {}, initialOf(calPerson(ev.person_id).name)), " ", ev.all_day ? "" : ev.start + " ", ev.title)),
+        h("b", {}, initialOf(calPerson(ev.person_id).name)), " ", ev.all_day ? "" : ev.start + " ", ev.title, ev.readonly ? h("i", { class: "cal-src" }, " (HA)") : null)),
       n > 2 ? h("button", { type: "button", class: "cal-more", onclick: () => { calDay = iso; renderFamily(); } }, `+${n - 2} more`) : null));
   }
   const grid = h("div", { class: "cal-grid" }, cells);
@@ -4421,7 +4491,7 @@ function renderCalendar(view, sub) {
     events.map(ev => {
       const who = calPerson(ev.person_id);
       return h("div", { class: "srow cal-event", style: `border-left:4px solid ${who.colour}` },
-        h("span", { class: "fam-title" }, h("b", {}, ev.title), h("br"), h("span", { class: "sm" }, `${eventTime(ev)} · ${who.name}${ev.end_date !== ev.date ? " · until " + ev.end_date : ""}`)),
+        h("span", { class: "fam-title" }, h("b", {}, ev.title), h("br"), h("span", { class: "sm" }, `${eventTime(ev)} · ${who.name}${ev.end_date !== ev.date ? " · until " + ev.end_date : ""}${ev.readonly ? " · from " + ev.source + ", change it there" : ""}`)),
         canChangeEvent(ev) ? h("span", { class: "acts" },
           button("Edit", `Edit ${ev.title}`, () => openEventForm(ev, selected)),
           button("Delete", `Delete ${ev.title}`, () => openConfirm(`Delete "${ev.title}"?`, "The event is removed.", "Delete", "btn-stop",
