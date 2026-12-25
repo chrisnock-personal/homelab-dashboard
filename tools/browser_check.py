@@ -1377,6 +1377,47 @@ def bindery_card_checks(browser, url):
     ctx.close()
 
 
+def chart_png_checks(browser, url):
+    """Issue #31 (PNG part): "Save PNG" in the over-time pop-up writes the charts as a PNG, in the current theme,
+    with a title, the range and the time of the save. The file is made in the page: the save makes no request to
+    any other address. Sample data only (the host pop-up of pve-node)."""
+    import hashlib
+    import struct
+
+    hashes = {}
+    for theme in ("dark", "light"):
+        ctx, page, errors = new_page(browser, 1280, 900, theme=theme)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        open_folded(page, "vms")
+        page.locator(".card.kpi.clickable", has_text="Host CPU").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+        check(f"chart PNG {theme}: the Save PNG button shows", page.is_visible("#history-png"))
+        asked = []
+        page.on("request", lambda r: asked.append(r.url))
+        with page.expect_download() as info:
+            page.click("#history-png")
+        dl = info.value
+        data = pathlib.Path(dl.path()).read_bytes()
+        name = dl.suggested_filename
+        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-pve-node-hour-\d{12}\.png", name) is not None, name)
+        check(f"chart PNG {theme}: a real PNG file", data[:8] == b"\x89PNG\r\n\x1a\n", repr(data[:8]))
+        width, height = struct.unpack(">II", data[16:24])
+        check(f"chart PNG {theme}: four charts at 2x, with a title area", width == 1296 and height > 800, f"{width}x{height}")
+        outside = [u for u in asked if not u.startswith(url)]
+        check(f"chart PNG {theme}: the save asks no other address", not outside, "; ".join(outside[:2]))
+        check(f"chart PNG {theme}: no console errors", not errors, "; ".join(errors[:2]))
+        hashes[theme] = hashlib.sha256(data).hexdigest()
+        if theme == "dark":
+            saved = page.evaluate("() => pngSavedAt('2026-12-25T12:30:45.123Z')")
+            check("chart PNG: saved time reads like 2026-12-25 12:30 UTC", saved == "2026-12-25 12:30 UTC", saved)
+            stats = page.evaluate("() => pngStats(document.querySelector('#history-body .hchart'))")
+            check("chart PNG: the three figures on the stats line are separated", stats.count("   ·   ") == 2, stats)
+        ctx.close()
+    check("chart PNG: the picture changes with the theme", hashes["dark"] != hashes["light"])
+
+
 def updates_card_checks(browser, url):
     """#26 first slice: the Proxmox host updates card on the Services tab. Read-only; counts only.
     States: count with security first, no updates listed (age unknown), can't check, and not set up (hidden).
@@ -5687,6 +5728,7 @@ def main():
             "activity-log": lambda: activity_log_checks(browser, url),
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
+            "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
