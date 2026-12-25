@@ -4074,9 +4074,19 @@ function paintPerson() {
   // Signed out, the sign-in gate has the one Sign in button, so the header does not repeat it (#227).
   button.hidden = sessionKnown && !session.person && !session.setup_needed;
 }
+/* A failed request (the network is not ready after a wake, or the server is restarting) is not a sign-out.
+   Retry with short waits; coming back to the tab or the network returning retries at once. Only a real reply decides. */
+const SESSION_RETRY_MS = [1500, 3000, 6000, 10000];
+let sessionWake = null;
+function waitForSession(ms) { return new Promise(resolve => { const t = setTimeout(resolve, ms); sessionWake = () => { clearTimeout(t); resolve(); }; }); }
+function wakeSession() { const wake = sessionWake; sessionWake = null; if (wake) wake(); }
 async function loadSession() {
-  try { session = await getJson("/api/session"); }
-  catch (_) { session = { setup_needed: false, person: null }; }
+  let answer = null;
+  for (let attempt = 0; answer === null; attempt++) {
+    try { answer = await getJson("/api/session"); }
+    catch (_) { await waitForSession(SESSION_RETRY_MS[Math.min(attempt, SESSION_RETRY_MS.length - 1)]); }
+  }
+  session = answer;
   sessionKnown = true;
   paintPerson();
   nudgeStart();
@@ -5580,6 +5590,8 @@ settleOnSection(firstLoad);
 setInterval(() => refreshAll(), REFRESH_MS);
 setInterval(tick, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); refreshAll(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wakeSession(); });
+addEventListener("online", wakeSession);
 /* Only reads the last results; the server does the checking, however many pages are open. */
 /* Red strip (#63): services whose down alert was sent and that have not recovered yet. Signed in only: the history is protected. */
 async function loadAlertStrip() {
