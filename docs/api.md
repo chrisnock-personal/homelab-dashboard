@@ -93,6 +93,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/arr` | Signed in | Queued and stuck downloads, imports and warnings from Sonarr and Radarr. |
 | GET | `/api/bindery` | Signed in | Read-only. Queued and stuck downloads, missing books and health warnings from Bindery. Old figures are marked stale. |
 | GET | `/api/updates` | Signed in | Read-only. How many packages the Proxmox host would upgrade, and how many are security updates. Nothing is installed or refreshed. Cached for five minutes. |
+| GET | `/api/image-updates` | Signed in | Read-only. For each container host, whether each container's image has a newer digest in its registry. Uses one SSH call to read local image digests and one registry HEAD request per image; nothing is pulled or changed. Checked about once a day per host (failed hosts retry after an hour). Pinned and locally built images are not asked about. Turn off with `IMAGE_UPDATE_CHECK=off`. |
 | GET | `/api/plex` | Signed in | Current streams and item counts per library from Plex. |
 | GET | `/api/jellyfin` | Signed in | Read-only figures from Jellyfin, when it is configured. Old figures are marked stale. |
 | GET | `/api/qbittorrent` | Signed in | Read-only figures from qBittorrent, when it is configured. Old figures are marked stale. |

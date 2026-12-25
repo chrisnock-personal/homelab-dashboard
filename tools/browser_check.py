@@ -216,6 +216,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/bindery": {"configured": False, "row": None},
         "/api/github": {"configured": False, "row": None},
         "/api/updates": {"configured": False, "row": None},
+        "/api/image-updates": {"configured": False, "enabled": False, "hosts": []},
         "/api/plex": {"configured": False, "row": None},
         "/api/jellyfin": {"configured": False, "row": None},
         "/api/qbittorrent": {"configured": False, "row": None},
@@ -1556,6 +1557,70 @@ def updates_card_checks(browser, url):
     page.wait_for_function("() => document.querySelector('#services-empty') && document.querySelector('#services-empty').textContent.includes('No services are set up')", timeout=15000)
     check("updates not set up: the card is hidden", not page.is_visible("#updates") and not page.is_visible("#jump-updates"))
     check("updates not set up: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def image_updates_card_checks(browser, url):
+    """#26 first slice: the container image card on the Services tab. Read-only; counts and image names only.
+    States: newer image found, all current, pinned, built locally, registry needs sign-in, rate limit, no answer,
+    too many containers, and off (switch set to off). Never says "up to date" for a pinned or local image.
+    Sample names on 192.0.2.x only; no real host is contacted."""
+    def host(rows=None, ok=True, error=None):
+        return {"host": "sample-host", "ok": ok, "error": error,
+                "rows": rows if rows is not None else [], "checked_at": "2026-12-25T06:00:00Z"}
+
+    rows_all = [
+        {"name": "web-sample", "image": "docker.io/library/nginx:1.27", "state": "newer", "word": "Newer image available"},
+        {"name": "notes-sample", "image": "ghcr.io/example/notes:latest", "state": "current", "word": "Up to date"},
+        {"name": "db-sample", "image": "docker.io/library/postgres:16.2", "state": "pinned", "word": "Pinned"},
+        {"name": "local-sample", "image": "localhost/app:dev", "state": "local", "word": "Can't check: built locally"},
+        {"name": "priv-sample", "image": "registry.example.net/team/api:latest", "state": "private",
+         "word": "Can't check: the registry needs a sign-in"},
+        {"name": "rate-sample", "image": "docker.io/library/redis:latest", "state": "rate",
+         "word": "Can't check: registry rate limit reached"},
+    ]
+    cases = [
+        ("mixed states", {"configured": True, "enabled": True, "hosts": [host(rows_all)]},
+         ["1 newer", "Newer image available", "Pinned", "Can't check: built locally", "Can't check: the registry needs a sign-in"], None),
+        ("nothing newer", {"configured": True, "enabled": True, "hosts": [host(rows_all[1:2])]},
+         ["No newer images", "Up to date"], "Newer image"),
+        ("no host answered", {"configured": True, "enabled": True,
+                              "hosts": [host(ok=False, error="The container list could not be read.")]},
+         ["Can't check", "The container list could not be read."], "No newer images"),
+        ("too many", {"configured": True, "enabled": True,
+                      "hosts": [host([{"name": "many-sample", "image": "docker.io/library/x:latest",
+                                       "state": "skipped", "word": "Not checked: too many containers on this host"}])]},
+         ["Not checked: too many containers on this host"], "Up to date"),
+    ]
+    for width in (1280, 390):
+        for label, reply, wants, banned in cases:
+            ctx, page, errors = new_page(browser, width, 900, theme="dark")
+            install_routes(page, overrides={"/api/image-updates": reply})
+            page.goto(url + "#services")
+            page.wait_for_selector("#services-view", state="attached")
+            tag = f"image updates {label} ({width}px)"
+            page.wait_for_selector("#updates:visible", timeout=10000)
+            text = page.locator("#updates").text_content()
+            for want in wants:
+                check(f"{tag}: shows '{want}'", want in text, text[:200])
+            if banned:
+                check(f"{tag}: does not show '{banned}'", banned not in text, text[:200])
+            rows_text = page.evaluate("() => [...document.querySelectorAll('#updates tr')].map(tr => tr.textContent)")
+            bad = [t for t in rows_text if ("db-sample" in t or "local-sample" in t) and "Up to date" in t]
+            check(f"{tag}: never says up to date for a pinned or local image", not bad, "; ".join(bad))
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            if width == 390:
+                box = page.locator("#updates").bounding_box()
+                check(f"{tag}: the card fits the phone width", box is not None and box["width"] <= 390, str(box))
+            ctx.close()
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/image-updates": {"configured": True, "enabled": False, "hosts": []}})
+    page.goto(url + "#services")
+    page.wait_for_selector("#updates:visible", timeout=10000)
+    text = page.locator("#updates").text_content()
+    check("image updates off: the card says the check is off", "off" in text.lower(), text[:200])
+    check("image updates off: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -6309,6 +6374,7 @@ def main():
             "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
+            "image-updates-card": lambda: image_updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),

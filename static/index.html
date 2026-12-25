@@ -715,7 +715,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#github" id="jump-github" hidden>GitHub</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#updates" id="jump-updates" hidden>Proxmox updates</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
+    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#github" id="jump-github" hidden>GitHub</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#updates" id="jump-updates" hidden>Updates</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -857,7 +857,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   </section>
 
   <section class="block service-card" id="updates" hidden title="Read-only. Packages the Proxmox host would upgrade. Nothing is installed.">
-    <div class="head"><div class="head-l"><h2>Proxmox host updates</h2></div></div>
+    <div class="head"><div class="head-l"><h2>Updates</h2></div></div>
     <div id="updates-notice"></div>
     <div id="updates-body"></div>
   </section>
@@ -1108,6 +1108,7 @@ const SOURCES = {
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
   bindery: { url: "/api/bindery", draw: () => { renderBindery(); renderServicesEmpty(); paintServiceStates(); } },
   updates: { url: "/api/updates", draw: () => { renderUpdates(); renderServicesEmpty(); paintServiceStates(); } },
+  imageUpdates: { url: "/api/image-updates", draw: () => { renderUpdates(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
@@ -1137,10 +1138,10 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers", "linux"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "github", "arr", "bindery", "updates", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "github", "arr", "bindery", "updates", "imageUpdates", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
-const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker", "github", "updates"]);
+const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker", "github", "updates", "imageUpdates"]);
 /* Read one source. While a read is on its way, more calls share it. */
 function refresh(key) {
   if (!session.person) return Promise.resolve(); // signed out: nothing is read, and no prompt is opened from here (#108, #218)
@@ -2105,11 +2106,19 @@ function renderBindery() {
 function renderUpdates() {
   const entry = store.updates, data = entry && entry.data;
   const r = data && data.configured ? data.row : null;
-  const show = !!r || (!!(entry && entry.error) && !(data && data.configured));
+  const imgEntry = store.imageUpdates, imgData = imgEntry && imgEntry.data;
+  const imgShown = !!(imgData && imgData.configured) || !!(imgEntry && imgEntry.error);
+  const show = !!r || (!!(entry && entry.error) && !(data && data.configured)) || imgShown;
   $("updates").hidden = $("jump-updates").hidden = !show;
   if (!show) return;
-  clear($("updates-notice"), errorNotice(entry, "Proxmox host updates"));
-  if (!r) { clear($("updates-body"), null); return; }
+  clear($("updates-notice"), h("div", {}, errorNotice(entry, "Proxmox host updates"), errorNotice(imgEntry, "Container updates")));
+  const cards = [];
+  if (r) cards.push(proxmoxUpdatesCard(r));
+  if (imgData && imgData.configured) cards.push(containerUpdatesCard(imgData));
+  clear($("updates-body"), cards.length ? h("div", { class: "pihole-grid" }, cards) : null);
+}
+
+function proxmoxUpdatesCard(r) {
   let level, word, figures;
   if (!r.ok) {
     level = "none"; word = "Can't check";
@@ -2125,7 +2134,36 @@ function renderUpdates() {
       h("div", { class: "sm" }, r.names.join(", ")),
       h("div", { class: "sm" }, "List age unknown. Nothing is installed from here."));
   }
-  clear($("updates-body"), h("div", { class: "pihole-grid" }, svcCard("Proxmox host", level, word, "", figures, [])));
+  return svcCard("Proxmox host", level, word, "", figures, []);
+}
+
+/* Container images (#26, second slice): a newer image in its registry, checked about once a day per host.
+   A container that cannot be checked says why; it is never "up to date" without a registry answer. Read-only. */
+function containerUpdatesCard(data) {
+  if (!data.enabled) return svcCard("Containers", "none", "Off", "", h("span", { class: "sm" }, "Image checks are off (IMAGE_UPDATE_CHECK=off)."), []);
+  const hosts = data.hosts || [];
+  const rows = hosts.flatMap(x => (x.rows || []).map(r => ({ ...r, host: x.host })));
+  const failed = hosts.filter(x => !x.ok);
+  if (!hosts.length || failed.length === hosts.length) {
+    return svcCard("Containers", "none", "Can't check", "", h("span", { class: "sm" }, failed.length ? "The container list could not be read." : "No container host is set."), []);
+  }
+  const n = s => rows.filter(r => r.state === s).length;
+  const newer = n("newer"), pinned = n("pinned"), current = n("current");
+  const cant = rows.length - newer - pinned - current;
+  let level, word;
+  if (newer) { level = "warn"; word = `${newer} newer`; }
+  else if (cant && !current) { level = "none"; word = "Can't check"; }
+  else { level = "good"; word = "No newer images"; }
+  const checked = hosts.filter(x => x.ok).map(x => x.checked_at);
+  const sec = checked.length ? Math.floor(Date.now() / 1000 - Math.min(...checked)) : null;
+  const body = h("div", {},
+    h("div", {}, h("b", {}, `${newer}`), " newer image available, ", h("b", {}, `${pinned}`), " pinned, ", h("b", {}, `${cant}`), " can't check"),
+    sec === null ? null : h("div", { class: "sm" }, `Last checked ${agoWords(sec)}. Checked about once a day.`),
+    failed.map(x => h("div", { class: "sm" }, `${x.host}: could not be read.`)),
+    h("details", { class: "svc-detail" }, h("summary", {}, "Show containers ›"),
+      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Container"), h("th", {}, "Image"), h("th", {}, "Status"))),
+        h("tbody", {}, rows.map(r => h("tr", {}, h("td", {}, r.name), h("td", {}, r.image), h("td", {}, r.word)))))));
+  return svcCard("Containers", level, word, "", body, []);
 }
 
 /* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */

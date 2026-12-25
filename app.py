@@ -62,6 +62,7 @@ import speedtracker
 import github
 import arr
 import bindery
+import image_updates
 import updates
 import plex
 import media
@@ -1772,6 +1773,7 @@ def create_app(
     cpu_meter = CpuMeter()
     container_cache = ContainerCache(lambda name, target: query_container_host(name, target, run_ssh, cpu_meter),
                                      timeout=HOST_QUERY_TIMEOUT)
+    image_checker = image_updates.ImageUpdateChecker(run_ssh)  # daily, read-only, on the container hosts (#26)
     backup_cache: dict[str, Any] = {}
 
     @app.get("/api/thresholds")
@@ -2103,6 +2105,17 @@ def create_app(
         return reader_for("arr", config, lambda: arr.ArrReader(arr.apps_from_env(env), transport=arr_transport))
 
     updates_cache: dict[str, Any] = {"at": 0.0, "row": None}  # the Proxmox read is kept this long (#26)
+
+    @app.get("/api/image-updates")
+    def get_image_updates():
+        """Read-only. Container images with a newer version in their registry. Checked about once a day per host,
+        over the existing SSH: no image is pulled. IMAGE_UPDATE_CHECK=off turns the check off."""
+        enabled = card_env().get("IMAGE_UPDATE_CHECK", "on").strip().lower() != "off"
+        if not settings.podman_hosts:
+            return {"configured": False, "enabled": enabled, "hosts": []}
+        if not enabled:
+            return {"configured": True, "enabled": False, "hosts": []}
+        return {"configured": True, "enabled": True, "hosts": image_checker.read(settings.podman_hosts)["hosts"]}
 
     @app.get("/api/updates")
     def get_updates():
