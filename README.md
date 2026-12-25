@@ -52,6 +52,8 @@ Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`. 
 
 Every API route, who may call it and what it does is listed in [docs/api.md](docs/api.md).
 
+A restore test recorded by hand on the Backups tab (**Record a test**, signed in) is kept in `restore_tests.json` next to `app.py` (not committed), with the name of the person who saved it. The newer of that record and the one in `job-status.json` is shown. A damaged file shows "Restore test not read" and is not overwritten.
+
 ## Bookmarks
 ![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)
 

@@ -24,7 +24,7 @@ STATE_WORDS = {"failed": "Failed", "missed": "Missed", "not_checked": "Not check
 QUIET = ("off", "waiting")  # said by the file with "ok": null; neither good nor bad
 RESTORE_SCOPES = ("stored", "method")  # stored: a saved backup was restored; method: a throwaway copy proves the script only
 RESTORE_DEFAULT_DAYS = 90  # a restore test older than this is due (the owner can set max_age_days per job or item)
-RESTORE_ORDER = ("failed", "due", "never", "method", "tested")  # worst first, for a job with items
+RESTORE_ORDER = ("failed", "unread", "due", "never", "method", "tested")  # worst first, for a job with items
 
 
 class JobsError(Exception):
@@ -215,7 +215,7 @@ def restore_status(raw: Any, now: float) -> dict[str, Any]:
     The file is written by another program: a missing, odd or future record counts as never tested. A newer failure
     replaces an older pass because only one record is kept. A pass is due after max_age_days (default 90).
     """
-    never = {"state": "never", "label": "Never tested", "age": None, "detail": ""}
+    never = {"state": "never", "label": "Never tested", "age": None, "detail": "", "by": ""}
     if not isinstance(raw, dict) or not _time(raw.get("at")) or raw["at"] > now + CLOCK_SLACK:
         return never
     if raw.get("scope") not in RESTORE_SCOPES or type(raw.get("ok")) is not bool:
@@ -234,31 +234,45 @@ def restore_status(raw: Any, now: float) -> dict[str, Any]:
         state, label = "method", f"Method tested only, {_age_words(age)}"
     else:
         state, label = "tested", f"Restore tested {_age_words(age)}"
-    return {"state": state, "label": label, "age": age, "detail": detail}
+    return {"state": state, "label": label, "age": age, "detail": detail, "by": _clean(raw.get("who"))}
 
 
 def _restore_record(entry: Any) -> Any:
     return entry.get("restore_test") if isinstance(entry, dict) else None
 
 
-def with_restore(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
+def restore_for(key: str, entries: Optional[dict[str, Any]], now: float, manual: Optional[dict[str, Any]] = None,
+                unread: bool = False) -> dict[str, Any]:
+    """The restore test of one job or item (key "Job" or "Job/Item"): the newer of the status file's record and the
+    dashboard's own record (restore_tests.json, #133 step 3). unread: the dashboard's file could not be read, so
+    only the status file's record is used and otherwise the test is "not read", never "never tested"."""
+    status_raw = _restore_record((entries or {}).get(key))
+    mine = None if unread else (manual or {}).get(key)
+    picks = [raw for raw in (status_raw, mine) if isinstance(raw, dict) and _time(raw.get("at"))]
+    if not picks and unread:
+        return {"state": "unread", "label": "Restore test not read", "age": None, "detail": "", "by": ""}
+    return restore_status(max(picks, key=lambda raw: raw["at"]) if picks else None, now)
+
+
+def with_restore(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float, manual: Optional[dict[str, Any]] = None,
+                 unread: bool = False) -> dict[str, Any]:
     """The restore test on a job and on each of its items. A job with items takes its worst item's test.
     Automation jobs make no backup, so they have none."""
     if job.get("kind") == "automation":
         return job
-    entries = entries or {}
     if not job["items"]:
-        return {**job, "restore": restore_status(_restore_record(entries.get(job["name"])), now)}
-    items = [{**item, "restore": restore_status(_restore_record(entries.get(f"{job['name']}/{item['name']}")), now)} for item in job["items"]]
+        return {**job, "restore": restore_for(job["name"], entries, now, manual, unread)}
+    items = [{**item, "restore": restore_for(f"{job['name']}/{item['name']}", entries, now, manual, unread)} for item in job["items"]]
     worst = min((item["restore"] for item in items), key=lambda r: RESTORE_ORDER.index(r["state"]))
     return {**job, "items": items, "restore": worst}
 
 
-def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float) -> dict[str, Any]:
+def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: float, manual: Optional[dict[str, Any]] = None,
+                unread: bool = False) -> dict[str, Any]:
     """A job without a source, with what the status file says. A grouped job takes its worst item."""
     entries = entries or {}
     if not job["items"]:
-        return with_restore({**job, **entry_status(entries.get(job["name"]), now)}, entries, now)
+        return with_restore({**job, **entry_status(entries.get(job["name"]), now)}, entries, now, manual, unread)
     items = [{**item, **entry_status(entries.get(f"{job['name']}/{item['name']}"), now)} for item in job["items"]]
     state = min((item["state"] for item in items), key=list(STATE_WORDS).index)
     worst = [item for item in items if item["state"] == state]
@@ -269,4 +283,4 @@ def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: flo
     elif state == "not_checked" and len(worst) == len(items):
         words = STATE_WORDS[state]
     # The oldest run of them, so "ran in the last 24 hours" is only said when all of them did.
-    return with_restore({**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}, entries, now)
+    return with_restore({**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}, entries, now, manual, unread)
