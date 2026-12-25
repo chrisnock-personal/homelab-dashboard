@@ -5085,11 +5085,15 @@ function linkedSection() {
   const el = $(location.hash.slice(1));
   return el && ($("top").contains(el) || $("services-view").contains(el)) ? el : null;
 }
+/* The installed app (#27) reopens on the tab used last. A normal browser visit does not use or change this. */
+const TAB_HASH_RE = /^#(bookmarks|infrastructure|metrics|services|backups|home|family|settings)$/;
+function isInstalledApp() { return matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
 function showView() {
   const linked = linkedSection();
   const next = linked ? linked.closest("main").dataset.view : location.hash === "#services" ? "services" : location.hash === "#backups" ? "backups" : location.hash === "#metrics" || location.hash === "#infrastructure" ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
+  if (isInstalledApp() && TAB_HASH_RE.test(location.hash)) { try { localStorage.setItem("homelab_last_tab", location.hash); } catch (_) {} }
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
   paintGate();
@@ -5577,6 +5581,11 @@ document.addEventListener("keydown", (e) => {
 initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
+if (isInstalledApp() && !location.hash) {
+  let last = null;
+  try { last = localStorage.getItem("homelab_last_tab"); } catch (_) {}
+  if (last && TAB_HASH_RE.test(last)) history.replaceState(null, "", last);
+}
 setDefaultOpen("cleanup", false); // folded until the viewer opens it
 checkConfigStore();
 const firstLoad = loadSession().then(() => { refreshAll(); loadCurrentView(); }); // protected sources wait for the session (#108)

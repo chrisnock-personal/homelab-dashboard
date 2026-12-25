@@ -6043,6 +6043,47 @@ def install_checks(browser, url):
     own_srv.server_close()
 
 
+STANDALONE_INIT = """(() => { const orig = window.matchMedia.bind(window);
+  window.matchMedia = q => q === '(display-mode: standalone)' ? { matches: true, media: q, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } } : orig(q); })();"""
+
+
+def installed_tab_checks(browser, url):
+    """#27 (installed app): an installed app reopens on the tab used last; a normal browser visit still opens the default
+    tab. Sample data only. The installed app is faked with matchMedia('(display-mode: standalone)')."""
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    ctx.add_init_script(STANDALONE_INIT)
+    page = ctx.new_page()
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("#tab-bookmarks[aria-current]", state="attached")
+    page.locator("#tab-backups").click()
+    page.wait_for_function("location.hash === '#backups'")
+    check("installed app: the Backups tab is used", page.evaluate("location.hash") == "#backups")
+    again = ctx.new_page()
+    install_routes(again)
+    again.goto(url)
+    again.wait_for_selector("#tab-backups[aria-current]", state="attached")
+    check("installed app: opening it again reopens on the last tab (Backups)",
+          again.evaluate("location.hash") == "#backups" and again.get_attribute("#tab-backups", "aria-current") == "page",
+          again.evaluate("location.hash"))
+    ctx.close()
+    # A normal browser visit: the last tab is not used, so the default tab opens.
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    install_routes(page)
+    page.goto(url)
+    page.wait_for_selector("#tab-bookmarks[aria-current]", state="attached")
+    page.locator("#tab-backups").click()
+    page.wait_for_function("location.hash === '#backups'")
+    fresh = ctx.new_page()
+    install_routes(fresh)
+    fresh.goto(url)
+    fresh.wait_for_selector("#tab-bookmarks[aria-current]", state="attached")
+    check("normal browser: a plain visit still opens the default tab, not the last one",
+          fresh.evaluate("location.hash") == "" and fresh.get_attribute("#tab-bookmarks", "aria-current") == "page",
+          fresh.evaluate("location.hash"))
+    ctx.close()
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6084,6 +6125,7 @@ def main():
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "button-size": lambda: button_size_checks(browser, url),
             "install": lambda: install_checks(browser, url),
+            "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
