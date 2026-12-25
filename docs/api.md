@@ -91,6 +91,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/pihole` | Signed in | Blocked ads and queries today, and whether DNS is up, per Pi-hole. |
 | GET | `/api/nzbget` | Signed in | Download speed, queue size and time left from NZBGet. |
 | GET | `/api/arr` | Signed in | Queued and stuck downloads, imports and warnings from Sonarr and Radarr. |
+| GET | `/api/bindery` | Signed in | Read-only. Queued and stuck downloads, missing books and health warnings from Bindery. Old figures are marked stale. |
 | GET | `/api/plex` | Signed in | Current streams and item counts per library from Plex. |
 | GET | `/api/jellyfin` | Signed in | Read-only figures from Jellyfin, when it is configured. Old figures are marked stale. |
 | GET | `/api/qbittorrent` | Signed in | Read-only figures from qBittorrent, when it is configured. Old figures are marked stale. |

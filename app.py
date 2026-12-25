@@ -60,6 +60,7 @@ from changes import ChangeStore, ChangeWatcher, KEEP_DAYS as CHANGES_KEEP_DAYS, 
 import nzbget
 import speedtracker
 import arr
+import bindery
 import plex
 import media
 import history_cap
@@ -814,6 +815,7 @@ def create_app(
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
     speedtracker_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
+    bindery_transport: Optional[httpx.AsyncBaseTransport] = None,
     plex_transport: Optional[httpx.AsyncBaseTransport] = None,
     media_transports: Optional[dict[str, httpx.AsyncBaseTransport]] = None,
 ) -> FastAPI:
@@ -2055,6 +2057,19 @@ def create_app(
         env = card_env()
         config = tuple(env.get(k, "") for k in ("SONARR_URL", "SONARR_API_KEY", "RADARR_URL", "RADARR_API_KEY"))
         return reader_for("arr", config, lambda: arr.ArrReader(arr.apps_from_env(env), transport=arr_transport))
+
+    def bindery_now() -> bindery.BinderyReader:
+        env = card_env()
+        config = (env.get("BINDERY_URL", ""), env.get("BINDERY_API_KEY", ""))
+        return reader_for("bindery", config, lambda: bindery.BinderyReader(*config, transport=bindery_transport))
+
+    @app.get("/api/bindery")
+    async def get_bindery():
+        """Read-only. Queued and stuck downloads, missing books and health warnings from Bindery. Old figures are marked stale."""
+        reader = bindery_now()
+        if not reader.configured:
+            return {"configured": False, "row": None}
+        return {"configured": True, "row": await reader.read()}
 
     @app.get("/api/arr")
     async def get_arr():
