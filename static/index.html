@@ -227,6 +227,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
 /* Power off… takes a full row under Reboot and Shutdown; its hold button fills the pop-up width (#20). */
 .btns .btn-wide{flex-basis:100%}
+.btns a.btn-console{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px solid rgba(106,168,245,.45);border-radius:8px;color:var(--accent);text-decoration:none}
 .hold-wrap{margin:8px 0}
 .hold-wrap .hold-btn{width:100%;min-height:44px}
 .hold-btn{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -2348,7 +2349,7 @@ function renderVms() {
     const insideBad = inside.filter(m => m.status !== "up");
     const liveBadge = insideBad.length ? h("span", { class: "badge warn" }, "Needs attention") : badgeFor(vm.status);
     return h("div", { class: `card vm${hasHistory ? " clickable" : ""}${foundClass(vmKey(vm))}`, "data-find": vmKey(vm), tabindex: hasHistory ? "0" : null, "aria-label": hasHistory ? `${vm.name}: open history` : vm.name,
-        onclick: hasHistory ? (e) => { if (!e.target.closest("button")) openHistory("vm", vm, e.currentTarget); } : null,
+        onclick: hasHistory ? (e) => { if (!e.target.closest("button, a")) openHistory("vm", vm, e.currentTarget); } : null,
         onkeydown: hasHistory ? (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openHistory("vm", vm, e.currentTarget); } } : null },
       h("div", { class: "row" }, h("div", {}, h("h3", { style: "font-size:16px;word-break:break-word" }, vm.name), h("div", { class: "sm" }, `${vmKind(vm)} ${vm.vmid}${vmHostLabel(vm)}${isRunning ? ` · up ${fmtUptime(vm.uptime)}` : ""}`)), h("span", { class: "badge-row" }, cardBadge(liveBadge, rowsHere), infoTip(vmEntries(vm, M), vm.name))),
       hourlyBlock(rowsHere),
@@ -2360,6 +2361,7 @@ function renderVms() {
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null,
+        vm.console ? consoleLink(vm) : null,
         isRunning ? powerOffControl(vm) : null));
   }));
 }
@@ -2921,6 +2923,10 @@ function powerOffDialog(vm, opener) {
     if (f.input.value.trim() !== vm.name) throw new Error(`The name does not match. Type ${vm.name} exactly.`);
     await vmAction(vm, "stop", opener);
   }, "Power off VM");
+}
+// Opens the VM's own page in Proxmox in a new tab (#20). Proxmox asks the user to sign in there; the dashboard passes nothing on.
+function consoleLink(vm) {
+  return h("a", { href: vm.console, target: "_blank", rel: "noopener", class: "btn-console btn-wide", title: "Opens this VM in Proxmox, in a new tab. You sign in to Proxmox there." }, "Open console");
 }
 function powerOffControl(vm) {
   return h("button", { type: "button", class: "btn-stop btn-wide", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");

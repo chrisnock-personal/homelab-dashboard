@@ -1697,6 +1697,13 @@ def create_app(
         last_lxc_errors[:] = lxc_errors
         host_check["done"] = True
         order = {name: i for i, name in enumerate([DEFAULT_PVE_HOST] + [h.name for h in settings.extra_pve_hosts])}
+        # Console link (#20): the VM's page in that host's own Proxmox web UI. A plain link the browser opens;
+        # no token or proxy is involved, and the user signs in to Proxmox there.
+        bases = {DEFAULT_PVE_HOST: settings.pve_host, **{h.name: h.host for h in settings.extra_pve_hosts}}
+        for row in rows:
+            base = bases.get(row["host"], "")
+            if row.get("type") == "vm" and base:
+                row["console"] = f"{base}/#v1:0:=qemu%2F{int(row['vmid'])}"
         return sorted(rows, key=lambda r: (order[r["host"]], r["vmid"]))
 
     @app.get("/api/vms/host-errors")
