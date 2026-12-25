@@ -2076,7 +2076,8 @@ def create_app(
 
     def github_now() -> github.GithubReader:
         token = github_token()
-        return reader_for("github", (token,), lambda: github.GithubReader(token, transport=github_transport))
+        zone = card_env().get("MORNING_SUMMARY_TZ", "")
+        return reader_for("github", (token, zone), lambda: github.GithubReader(token, transport=github_transport, zone=zone))
 
     @app.get("/api/github")
     async def get_github():
