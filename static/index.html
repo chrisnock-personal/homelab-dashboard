@@ -153,6 +153,13 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .job .restore.tested{color:var(--good)}
 .job .restore.due{color:var(--warn)}
 .job .restore.failed{color:var(--bad)}
+.job .restore.unread{color:var(--warn)}
+/* Record a restore test by hand (#133 step 3): a pop-up with a short form. */
+#restore-test-dialog{width:min(520px,94vw);max-height:86vh;border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
+#restore-test-dialog::backdrop{background:rgba(0,0,0,.45)}
+#restore-test-dialog .job-log-body{padding:16px 18px;display:grid;gap:10px}
+#restore-test-dialog form{display:grid;gap:10px}
+#restore-test-dialog label{display:grid;gap:4px}
 .job dl .missed dd{color:var(--warn)}
 @media (max-width:720px){.job-counts{grid-template-columns:repeat(2,minmax(0,1fr))}.job dl{grid-template-columns:minmax(0,1fr)}}
 .svc-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
@@ -840,6 +847,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 <dialog id="form-dialog" aria-labelledby="form-title"></dialog>
 <dialog id="signin-dialog" class="signin" aria-labelledby="signin-title"></dialog>
 <dialog id="job-log-dialog" aria-labelledby="job-log-title"></dialog>
+<dialog id="restore-test-dialog" aria-labelledby="restore-test-title"></dialog>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
 
@@ -4615,7 +4623,7 @@ function jobCard(job) {
     : job.age !== null ? ago(job.age) : job.state === "off" || job.state === "waiting" ? "None" : "Not checked";
   const next = !job.source ? "Not read" : job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
   const field = (name, value, state) => h("div", { class: state || "" }, h("dt", {}, name), h("dd", {}, value || "Not listed"));
-  const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.note].filter(Boolean).join(" · ");
+  const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.restore && item.restore.by && `by ${item.restore.by}`, item.note].filter(Boolean).join(" · ");
   // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
   const green = job.state === "ok" && job.items.every(item => item.state === "ok") && !store.jobs.error;
   const card = h("article", { class: `job ${job.state}${green ? " green" : ""}` },
@@ -4625,7 +4633,9 @@ function jobCard(job) {
       ? h("dl", {}, job.items.map(item => field(item.name, itemLine(item), item.state)))
       : h("dl", {}, field("Schedule", job.schedule), field("Last run", last), field("Next run", next), field("Result", job.result || job.words),
           job.source ? field("Retention", job.retention === null ? "Not read" : job.retention) : null, field("Destination", job.destination)),
-    job.restore ? h("p", { class: `restore ${job.restore.state}` }, h("span", {}, job.restore.label), job.restore.detail ? h("span", { class: "sm" }, ` · ${job.restore.detail}`) : null) : null,
+    job.restore ? h("p", { class: `restore ${job.restore.state}` }, h("span", {}, job.restore.label), job.restore.detail ? h("span", { class: "sm" }, ` · ${job.restore.detail}`) : null,
+      job.restore.by ? h("span", { class: "sm" }, ` · by ${job.restore.by}`) : null) : null,
+    job.kind === "backup" && job.restore ? h("button", { type: "button", onclick: () => openRestoreTest(job) }, "Record a test") : null,
     job.note ? h("span", { class: "sm" }, job.note) : null);
   if (job.index !== undefined) makeLogCard(card, job);
   return card;
@@ -4672,6 +4682,46 @@ function openJobLog(index, name) {
   }).catch(err => {
     if (opened === jobLogOpened && dialog.open) clear(dialog, h("div", { class: "job-log-body" }, h("div", { class: "notice err", role: "alert" }, err.message), h("div", { class: "job-log-actions" }, close)));
   });
+}
+/* Record a restore test by hand (#133 step 3). The server checks every field and takes the name from the sign-in. */
+function openRestoreTest(job) {
+  const dialog = $("restore-test-dialog");
+  const pad = n => String(n).padStart(2, "0");
+  const now = new Date();
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const items = job.items.length ? h("label", {}, "Item", h("select", { id: "restore-item" }, job.items.map(item => h("option", { value: item.name }, item.name)))) : null;
+  const date = h("input", { type: "date", id: "restore-date", value: today, max: today });
+  const result = h("select", { id: "restore-result" }, h("option", { value: "passed" }, "Passed"), h("option", { value: "failed" }, "Failed"));
+  const copy = h("select", { id: "restore-copy" }, h("option", { value: "stored" }, "A stored backup was restored"), h("option", { value: "method" }, "Method only, a throwaway copy"));
+  const note = h("textarea", { id: "restore-note", maxlength: "200", rows: "2" });
+  const problem = h("p", { class: "sm", role: "alert", "data-testid": "restore-test-error" });
+  const save = h("button", { type: "submit", class: "primary" }, "Save test");
+  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
+  const submit = async event => {
+    event.preventDefault();
+    problem.textContent = "";
+    save.disabled = true;
+    const body = { job: job.name, date: date.value, result: result.value, copy: copy.value, note: note.value };
+    if (items) body.item = items.querySelector("select").value;
+    try {
+      await getJson("/api/jobs/restore-test", sendJson("POST", body));
+      dialog.close();
+      toast("Restore test recorded");
+      loadJobs();
+    } catch (err) {
+      problem.textContent = err.message;
+      save.disabled = false;
+    }
+  };
+  const form = h("form", { onsubmit: submit, "data-testid": "restore-test-form" },
+    items, h("label", {}, "Date of the test", date), h("label", {}, "Result", result), h("label", {}, "What was restored", copy),
+    h("label", {}, "Note (optional, up to 200 characters)", note), problem, h("div", { class: "job-log-actions" }, cancel, save));
+  clear(dialog, h("div", { class: "job-log-body" },
+    h("h3", { id: "restore-test-title" }, `Record a restore test: ${job.name}`),
+    h("span", { class: "sm" }, "Say what was restored and checked. The dashboard does not run a restore. Your name is saved with the test."),
+    form));
+  dialog.showModal();
+  date.focus();
 }
 function renderJobs() {
   const view = $("backups-view");
