@@ -556,7 +556,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   nav.tabs{order:3;width:100%}
   nav.tabs{flex-wrap:wrap}
   nav.tabs a{flex:1 0 auto;padding:9px 8px;font-size:.92em}
-  .cal-layout{grid-template-columns:1fr}
   .cal-day{min-height:4.5rem}
   .cal-chip{font-size:11px}
   nav.sections{flex-wrap:wrap;white-space:normal;margin:0}
@@ -649,6 +648,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-panel { display: flex; flex-direction: column; gap: .4rem; }
 .cal-times { display: flex; gap: .6rem; flex-wrap: wrap; }
 .cal-times[hidden] { display: none; }
+/* Phone: stack the Today panel under the month grid. Must follow .cal-layout above, or its 16rem column wins. */
+@media (max-width:720px){ .cal-layout{grid-template-columns:minmax(0,1fr)} }
 .fam-title { flex: 1; min-width: 10rem; }
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
 .export { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin: 0 0 .6rem; }
