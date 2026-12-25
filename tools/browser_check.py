@@ -5845,9 +5845,6 @@ def outside_calendar_checks(browser, url):
     check("outside: no Edit or Delete for a Home Assistant event", page.get_by_role("button", name="Edit Parents evening").count() == 0
           and page.get_by_role("button", name="Delete Parents evening").count() == 0)
     check("outside: a fresh copy shows no warning", page.locator("#family-view [role=status]").count() == 0)
-    if os.environ.get("PR265_SHOTS"):
-        pathlib.Path(os.environ["PR265_SHOTS"]).mkdir(parents=True, exist_ok=True)
-        page.locator("#family-view").screenshot(path=os.path.join(os.environ["PR265_SHOTS"], "month-desktop.png"))
     check("outside 1280px: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
@@ -5871,8 +5868,6 @@ def outside_calendar_checks(browser, url):
     install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
     open_day(page)
     check("outside 390px: the calendar with an outside event still fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-    if os.environ.get("PR265_SHOTS"):
-        page.locator("#family-view").screenshot(path=os.path.join(os.environ["PR265_SHOTS"], "month-phone.png"))
     check("outside 390px: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
@@ -5946,6 +5941,54 @@ def calendar_source_checks(browser, url):
         page.locator('[data-card="ha-calendars"]').screenshot(path=str(shots / "setting-phone.png"))
     check("sources 390px: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
+
+
+def calendar_panel_checks(browser, url):
+    """#29 (Bob's review of #265): in the day panel, Edit and Delete never cover the event text, on desktop and phone;
+    the panel heading has the same side padding as the rows. Writes month-desktop.png and month-phone.png when
+    PR265_SHOTS is set. Sample data only (Sam is signed in; Mia's Home Assistant event)."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, base = family_sample()
+    own = {"id": "own-1", "title": "Dentist visit with a long title", "person_id": "p1", "date": "2026-12-22", "end_date": "2026-12-22",
+           "all_day": False, "start": "10:00", "end": "10:30", "start_time": "10:00", "readonly": False, "created_by": "p1", "source": None}
+    outside_event = {"id": "ha-sample1", "title": "Parents evening", "person_id": "p2", "date": "2026-12-22", "end_date": "2026-12-22",
+                     "all_day": False, "start": "18:00", "end": "19:00", "source": "Home Assistant: family", "readonly": True, "created_by": None}
+    days = {k: list(v) for k, v in base["days"].items()}
+    days["2026-12-22"] = sorted(days["2026-12-22"] + [own, outside_event], key=lambda e: (not e["all_day"], e["start"] or ""))
+    cal = {**base, "days": days, "outside": [{"entity": "calendar.family", "label": "Home Assistant: family", "person_id": "p2", "state": "ok", "age_minutes": 0}]}
+
+    def disjoint(a, b):
+        return (a["x"] + a["width"] <= b["x"] + 0.5 or b["x"] + b["width"] <= a["x"] + 0.5
+                or a["y"] + a["height"] <= b["y"] + 0.5 or b["y"] + b["height"] <= a["y"] + 0.5)
+
+    shots = os.environ.get("PR265_SHOTS")
+    for label, width, height, touch in (("desktop", 1280, 900, False), ("phone", 390, 844, True)):
+        ctx, page, errors = new_page(browser, width, height, theme="light", touch=touch)
+        install_routes(page, overrides={"/api/chores": chores, "/api/calendar": cal, "/api/session": member})
+        page.goto(url)
+        page.wait_for_selector("#tab-family")
+        page.click("#tab-family")
+        page.wait_for_selector("#family-view .cal-layout")
+        page.locator("#family-view button.cal-num", has_text="22").first.click()
+        row = page.locator("#family-view .cal-event", has_text="Dentist visit").first
+        title = row.locator(".fam-title").bounding_box()
+        edit = row.get_by_role("button", name="Edit Dentist visit with a long title").bounding_box()
+        delete = row.get_by_role("button", name="Delete Dentist visit with a long title").bounding_box()
+        check(f"calendar panel {label}: Edit and Delete do not cover the event text",
+              title and edit and delete and disjoint(title, edit) and disjoint(title, delete) and disjoint(edit, delete),
+              f"title {title} edit {edit} delete {delete}")
+        pads = page.evaluate("""() => {
+            const panel = document.querySelector('#family-view .cal-panel');
+            const row = panel.querySelector('.srow');
+            const side = el => getComputedStyle(el).paddingLeft;
+            return { heading: side(panel.querySelector('h3')), row: side(row) };
+        }""")
+        check(f"calendar panel {label}: the heading has the same side padding as the rows", pads["heading"] == pads["row"], str(pads))
+        check(f"calendar panel {label}: no console errors", not errors, "; ".join(errors[:2]))
+        if shots:
+            pathlib.Path(shots).mkdir(parents=True, exist_ok=True)
+            page.locator("#family-view").screenshot(path=os.path.join(shots, f"month-{'desktop' if label == 'desktop' else 'phone'}.png"))
+        ctx.close()
 
 
 def main():
@@ -6027,6 +6070,7 @@ def main():
             "chore-nudge": lambda: chore_nudge_checks(browser, url),
             "outside-calendar": lambda: outside_calendar_checks(browser, url),
             "calendar-sources": lambda: calendar_source_checks(browser, url),
+            "calendar-panel": lambda: calendar_panel_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),

@@ -433,6 +433,8 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 .srow{display:grid;grid-template-columns:36px 190px 1fr auto;gap:13px;align-items:center;padding:9px 14px;border-top:1px solid var(--border);overflow-wrap:anywhere}
 .srow:first-child{border-top:0}.srow.plain{grid-template-columns:190px 1fr auto}
 .srow .mark{flex:none;width:36px;height:36px}.srow .mono{color:var(--muted)}
+.srow.cal-event{grid-template-columns:minmax(0,1fr) auto}.srow.cal-event .acts{grid-column:2}
+.srow.cal-event .fam-title{min-width:0}  /* the 10rem minimum is for the chores row; here it pushed the title under the buttons */
 .acts{display:flex;gap:6px;flex-wrap:wrap}.acts button,.acts a{padding:4px 9px;font-size:12px}
 a.button{border:1px solid var(--border);background:var(--surface2);border-radius:8px;font-weight:600;color:inherit}
 a.button:hover{text-decoration:none;border-color:var(--accent)}
@@ -580,6 +582,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
   .family-row .fam-title,.family-row .fam-status{grid-column:2;min-width:0}
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
+  .srow.cal-event{grid-template-columns:minmax(0,1fr)}.srow.cal-event .acts{grid-column:1}
   .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
   .kpis{grid-template-columns:minmax(0,1fr)}
@@ -662,6 +665,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-src { font-style: normal; color: var(--muted); font-size: 11px; }
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr) 16rem; gap: .8rem; align-items: start; }
 .cal-panel { display: flex; flex-direction: column; gap: .4rem; }
+.cal-panel > h3, .cal-panel > .sm { padding-inline: 14px; }
 .cal-times { display: flex; gap: .6rem; flex-wrap: wrap; }
 .cal-times[hidden] { display: none; }
 /* Phone: stack the Today panel under the month grid. Must follow .cal-layout above, or its 16rem column wins. */
