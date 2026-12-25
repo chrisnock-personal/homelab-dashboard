@@ -231,6 +231,12 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 /* Power off… takes a full row under Reboot and Shutdown; its hold button fills the pop-up width (#20). */
 .btns .btn-wide{flex-basis:100%}
 .btns a.btn-console{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px solid rgba(106,168,245,.45);border-radius:8px;color:var(--accent);text-decoration:none}
+/* Touch screens (#32): 44 px targets, and Shutdown sits on its own row, away from Start and Reboot. */
+@media (pointer:coarse){
+  .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a{min-height:44px}
+  .btns{gap:10px}
+  .btns .btn-stop:not(.btn-wide){flex-basis:100%}
+}
 .hold-wrap{margin:8px 0}
 .hold-wrap .hold-btn{width:100%;min-height:44px}
 .hold-btn{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -574,7 +580,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   .srow{grid-template-columns:36px 1fr;row-gap:6px}.srow .mono,.srow .acts{grid-column:2}
   .family-row .fam-title,.family-row .fam-status{grid-column:2;min-width:0}
   .srow.plain{grid-template-columns:1fr}.srow.plain .mono,.srow.plain .acts{grid-column:1}
-  .acts button,.acts a,.btns button,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
+  .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button[data-key^="secret-"],.head-tools .refresh-one,.head-tools .collapse-btn{min-height:44px}
   dialog input:not([type=checkbox]),dialog select{font-size:16px}
   .kpis{grid-template-columns:minmax(0,1fr)}
   .kpi:last-child:nth-child(odd){grid-column:1/-1}
