@@ -369,6 +369,8 @@ section.service-card > .head{align-items:center;flex-wrap:nowrap}
 section.service-card .head-l{min-width:0}
 /* Phone (#185): a service card title stays on one line; its buttons drop to their own row. */
 @media (max-width: 600px){section.service-card > .head{flex-wrap:wrap}}
+/* Phone: when the buttons drop to their own row, that row spans the card so they sit at the right on every card. */
+@media (max-width: 600px){section.service-card > .head > .head-tools{width:100%;justify-content:flex-end}}
 section.service-card .head h2{font-size:16px;overflow-wrap:break-word}
 section.service-card .service-note{margin:0;font-size:12px;color:var(--muted)}
 section.service-card.collapsed .service-note{display:none}

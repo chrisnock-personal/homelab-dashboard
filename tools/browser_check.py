@@ -1559,6 +1559,35 @@ def updates_card_checks(browser, url):
     ctx.close()
 
 
+def phone_card_button_checks(browser, url):
+    """Services cards on a phone (390 px): the Refresh and Hide buttons sit at the right edge of the card,
+    whether the title is short (GitHub) or long (Internet outages, Proxmox updates). Sample data only."""
+    now = int(time.time())
+    up = {"configured": True, "targets": ["example.net"], "error": None, "state": "up", "since": now - 7200,
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 20, "outages": []}
+    gh = {"configured": True, "row": {"ok": True, "error": None, "name": "homelab", "open": 2, "failing": 0, "checked_at": now - 30}}
+    upd = {"configured": True, "row": {"ok": True, "error": None, "total": 3, "security": 1, "names": ["openssl"], "age_known": False}}
+    cases = [("internet", "internet", {"/api/internet-outages": up}),
+             ("updates", "updates", {"/api/updates": upd}),
+             ("github", "github", {"/api/github": gh})]
+    box_js = """(id) => { const s = document.getElementById(id); const b = sel => { const e = s.querySelector(sel); if (!e) return null;
+        const r = e.getBoundingClientRect(); return { x: r.x, right: r.right, top: r.top }; };
+        return { card: s.getBoundingClientRect().right, hide: b('.collapse-btn'), refresh: b('.refresh-one') }; }"""
+    for label, sec_id, overrides in cases:
+        ctx, page, errors = new_page(browser, 390, 900, theme="dark")
+        install_routes(page, overrides=overrides)
+        page.goto(url + "#services")
+        page.wait_for_selector("#services-view", state="attached")
+        page.wait_for_selector(f"#{sec_id}:not([hidden])", timeout=10000)
+        page.wait_for_timeout(500)
+        m = page.evaluate(box_js, sec_id)
+        tag = f"phone card buttons {label} (390px)"
+        check(f"{tag}: Hide sits at the card's right edge", m["hide"] and abs(m["card"] - 14 - m["hide"]["right"]) <= 2, str(m))
+        check(f"{tag}: Refresh sits just left of Hide", m["refresh"] and m["hide"] and 0 < m["hide"]["x"] - m["refresh"]["right"] <= 12, str(m))
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def stop_hold_checks(browser, url):
     """Issue #20: a running VM has one "Power off…" button. It opens a pop-up with a 2-second hold or the VM name typed in.
     Opening, Escape, Cancel, letting go early or leaving the button send nothing; the page refreshing does not cut a hold. Desktop and 390 px.
@@ -6309,6 +6338,7 @@ def main():
             "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
+            "phone-card-buttons": lambda: phone_card_button_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
