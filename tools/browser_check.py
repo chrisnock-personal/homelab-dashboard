@@ -149,11 +149,11 @@ def container_history_sample(range_name="day", empty=False, hourly=False):
 # #19: sample SMART readings for the sample disks (placeholder devices; one over its limit, one refused)
 SMART_SAMPLE = {"checked_at": "2026-12-25T00:00:00+00:00", "items": [
     {"device": "/dev/sda", "kind": "ssd", "limit_c": 70, "temperature_c": 41, "temperature_state": "ok",
-     "state": "ok", "power_on_hours": 18342, "errors": {"reallocated_sector_ct": 0}, "reason": None},
+     "state": "ok", "access": "ok", "power_on_hours": 18342, "errors": {"reallocated_sector_ct": 0}, "reason": None},
     {"device": "/dev/sdb", "kind": "hdd", "limit_c": 50, "temperature_c": 54, "temperature_state": "over",
-     "state": "ok", "power_on_hours": 40210, "errors": {}, "reason": None},
+     "state": "ok", "access": "ok", "power_on_hours": 40210, "errors": {}, "reason": None},
     {"device": "/dev/sdc", "kind": None, "limit_c": None, "temperature_c": None, "temperature_state": "unknown",
-     "state": "not_reported", "power_on_hours": None, "errors": {}, "reason": "Permission refused"},
+     "state": "not_reported", "access": "refused", "power_on_hours": None, "errors": {}, "reason": "Permission refused"},
 ]}
 
 
@@ -181,6 +181,10 @@ def smart_disk_checks(browser, url):
           "54 °C" in drawer and "40210 h" in drawer and "Error counts" in drawer, drawer[:120])
     check("smart: the panel says the reading comes about every 30 minutes",
           "about every 30 minutes" in drawer)
+    page.keyboard.press("Escape")
+    rows.filter(has_text="/dev/sdc").first.click()
+    check("smart: a refused read says the permission is needed",
+          "wider permission" in page.inner_text("#disk-drawer"))
     page.keyboard.press("Escape")
     check("smart: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()

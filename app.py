@@ -2376,17 +2376,21 @@ def create_app(
     smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 
     def smart_of(disk: str) -> dict[str, Any]:
-        """One disk's SMART reading. A refused read is "not_reported" with the reason, never a guess."""
+        """One disk's SMART reading. "access" says why there is no value: refused (403, a permission), failed (any other
+        error, such as a timeout), or no_value (the read worked but had no temperature or hours). Never a guess."""
         try:
             payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(disk, safe='')}", HINT_SYS_AUDIT)
         except HTTPException as exc:
-            return smart_health.not_reported(str(exc.detail))
-        return smart_health.parse(payload)
+            access = "refused" if exc.status_code == 403 else "failed"
+            return {**smart_health.not_reported(str(exc.detail)), "access": access}
+        reading = smart_health.parse(payload)
+        return {**reading, "access": "ok" if reading["state"] == "ok" else "no_value"}
 
     @app.get("/api/disks/smart")
     def disk_smart():
         """Read-only. Temperature, power-on hours and error counts per disk. Kept for 30 minutes, so the disks are
-        not asked on every refresh (sleeping disks stay asleep between reads)."""
+        not asked on every refresh. Each read may wake a spun-down disk; that is not verified on these disks.
+        A result where every read failed is not kept, so the next refresh tries again."""
         target = (settings.pve_host, settings.pve_node)
         cached = smart_cache.get(target)
         if cached and time.monotonic() - cached[0] < 1800:
@@ -2401,14 +2405,16 @@ def create_app(
             kind = smart_health.disk_kind(d.get("type"), d.get("model"))
             limit = smart_health.limit_for(kind)
             if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
-                reading = smart_health.not_reported("Disk name is not usable")
+                reading = {**smart_health.not_reported("Disk name is not usable"), "access": "unusable"}
             else:
                 reading = smart_of(name)
             items.append({"device": device, "kind": kind, "limit_c": limit,
                           "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
                           **reading})
         result = {"items": items, "checked_at": datetime.now(timezone.utc).isoformat()}
-        smart_cache[target] = (time.monotonic(), result)
+        all_failed = bool(items) and all(i["access"] == "failed" for i in items)
+        if not all_failed:
+            smart_cache[target] = (time.monotonic(), result)
         return result
 
     forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}

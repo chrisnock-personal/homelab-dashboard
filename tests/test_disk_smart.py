@@ -109,3 +109,25 @@ def test_smart_is_read_once_per_thirty_minutes_not_on_every_refresh(tmp_path):
     second = len([p for _, p, _ in record if p.endswith("/disks/smart")])
     assert first == 2  # one read per disk on the first call
     assert second == first  # the second call is served from the 30-minute cache
+
+
+def test_refused_and_failed_reads_are_told_apart(tmp_path):
+    refused = client(tmp_path, disk_routes(None), status_overrides={"/disks/smart": 403}).get("/api/disks/smart").json()
+    assert {i["access"] for i in refused["items"]} == {"refused"}
+    failed = client(tmp_path, disk_routes(None), status_overrides={"/disks/smart": 500}).get("/api/disks/smart").json()
+    assert {i["access"] for i in failed["items"]} == {"failed"}
+
+
+def test_a_result_where_every_read_failed_is_not_kept(tmp_path):
+    record = []
+    web = client(tmp_path, disk_routes(None), status_overrides={"/disks/smart": 500}, record=record)
+    web.get("/api/disks/smart")
+    first = len([p for _, p, _ in record if p.endswith("/disks/smart")])
+    web.get("/api/disks/smart")
+    second = len([p for _, p, _ in record if p.endswith("/disks/smart")])
+    assert second == first * 2  # the failed result was not cached, so the second call asked again
+
+
+def test_access_is_ok_for_a_good_read(tmp_path):
+    items = client(tmp_path, disk_routes(SATA)).get("/api/disks/smart").json()["items"]
+    assert {i["access"] for i in items} == {"ok"}
