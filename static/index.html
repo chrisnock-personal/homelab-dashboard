@@ -1135,7 +1135,6 @@ function keep(key, body, error, at) {
 }
 let containersFollowUp = null;
 function refreshAll() {
-  cancelHolds(); // a refresh redraws the list under a press: nothing is sent (#20)
   if (!Object.keys(inFlight).some(key => !CARD_SOURCES.includes(key) && key !== "hostReport")) setStatus("busy", "Refreshing…");
   refresh("backups"); // not waited for
   loadAlertStrip(); // the red strip (#63), only when signed in
@@ -2854,7 +2853,7 @@ function requestVmAction(vm, action, btn) {
 /* Power off (the server action is still stop) is kept apart from Shutdown (#20). It opens a pop-up with a 2-second hold, or the VM name typed in.
    Letting go early, leaving the button, or losing focus cancels. A press while one is in flight is ignored. */
 const HOLD_MS = 2000;
-// Every hold still running. A list refresh, a closed pop-up or Escape cancels them all, so nothing is sent by accident.
+// Every hold still running. Closing the pop-up (Cancel or Escape) cancels them all, so nothing is sent by accident.
 const activeHolds = new Set();
 function cancelHolds() { for (const cancelOne of [...activeHolds]) cancelOne(); }
 function holdButton(label, cls, onDone) {

@@ -1277,7 +1277,7 @@ def csv_export_checks(browser, url):
 
 def stop_hold_checks(browser, url):
     """Issue #20: a running VM has one "Power off…" button. It opens a pop-up with a 2-second hold or the VM name typed in.
-    Opening, Escape, Cancel, a list refresh, letting go early or leaving the button send nothing. Desktop and 390 px.
+    Opening, Escape, Cancel, letting go early or leaving the button send nothing; the page refreshing does not cut a hold. Desktop and 390 px.
     Only the mocked API is called (sample VM vm_example_b, vmid 110); no real VM is touched."""
     stop_path = "/api/vms/110/stop"
 
@@ -1321,13 +1321,16 @@ def stop_hold_checks(browser, url):
     def stops(actions):
         return [a for a in actions if a[0] == "POST" and a[1] == stop_path]
 
-    def hold_full(page, actions):
-        # The page refreshes itself every 10 s, and that refresh cancels a hold by design (#20). A 2-second hold
-        # can be cut by it, so try up to three times; the check still needs exactly one stop.
-        for _ in range(3):
-            press(page, 2600)
-            if stops(actions):
-                return
+    def hold_through_refresh(page):
+        hold_button(page).scroll_into_view_if_needed()
+        box = hold_button(page).bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(800)
+        page.evaluate("refreshAll()")
+        page.wait_for_timeout(1700)
+        page.mouse.up()
+        page.wait_for_timeout(300)
 
     # The card: one wide Power off… button, and none of the old stop controls.
     actions = []
@@ -1353,24 +1356,21 @@ def stop_hold_checks(browser, url):
     page.wait_for_timeout(1700)
     check("power off: leaving the button before 2 s sends nothing", not stops(actions), str(actions))
 
-    # A list refresh during the hold sends nothing and clears the hold.
+    # The page refreshing during a hold does not cut it: the pop-up is not redrawn, so one stop is sent.
     hold_button(page).scroll_into_view_if_needed()
     box = hold_button(page).bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
     page.wait_for_timeout(800)
     check("power off: the hold shows progress while held", "holding" in (hold_button(page).get_attribute("class") or ""))
+    check("power off: nothing is sent before 2 s", not stops(actions), str(actions))
     page.evaluate("refreshAll()")
     page.wait_for_timeout(1700)
     page.mouse.up()
     page.wait_for_timeout(300)
-    check("power off: a list refresh mid-hold sends nothing", not stops(actions), str(actions))
-    check("power off: no console errors so far", not errors, str(errors[:2]))
-
-    # A full 2-second hold sends one stop, and the pop-up closes.
-    hold_full(page, actions)
-    check("power off: a full 2-second hold sends one stop to the VM path", len(stops(actions)) == 1, str(actions))
+    check("power off: a full hold through a list refresh sends one stop", len(stops(actions)) == 1, str(actions))
     check("power off: the pop-up closes after the hold", not page.is_visible("#form-dialog[open]"))
+    check("power off: no console errors", not errors, str(errors[:2]))
     ctx.close()
 
     # Escape and Cancel mid-hold send nothing.
@@ -1434,25 +1434,15 @@ def stop_hold_checks(browser, url):
     check("power off: the exact name sends one stop", len(stops(actions)) == 1, str(actions))
     ctx.close()
 
-    # 390 px: the card button and the pop-up fit, and the hold works with a list refresh mid-hold.
+    # 390 px: the card button and the pop-up fit, and the hold works through a list refresh.
     actions = []
     ctx, page, errors = open_page(actions, width=390)
     check("power off at 390 px: no page overflow on the card", overflow_of(page) <= 0, str(overflow_of(page)))
     open_popup(page)
     fits = page.evaluate("() => { const r = document.querySelector('#form-dialog').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }")
     check("power off at 390 px: the pop-up fits the screen", fits)
-    hold_button(page).scroll_into_view_if_needed()
-    box = hold_button(page).bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-    page.mouse.down()
-    page.wait_for_timeout(800)
-    page.evaluate("refreshAll()")
-    page.wait_for_timeout(1700)
-    page.mouse.up()
-    page.wait_for_timeout(300)
-    check("power off at 390 px: a refresh mid-hold sends nothing", not stops(actions), str(actions))
-    hold_full(page, actions)
-    check("power off at 390 px: a full hold sends one stop", len(stops(actions)) == 1, str(actions))
+    hold_through_refresh(page)
+    check("power off at 390 px: a full hold through a refresh sends one stop", len(stops(actions)) == 1, str(actions))
     check("power off at 390 px: no console errors", not errors, str(errors[:2]))
     ctx.close()
 
