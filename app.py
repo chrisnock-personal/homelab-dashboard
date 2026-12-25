@@ -59,6 +59,7 @@ from alert_history import AlertHistory, KEEP_DAYS as ALERT_KEEP_DAYS, summary as
 from changes import ChangeStore, ChangeWatcher, KEEP_DAYS as CHANGES_KEEP_DAYS, from_alerts as change_lines, summary as changes_summary
 import nzbget
 import speedtracker
+import github
 import arr
 import bindery
 import updates
@@ -825,6 +826,7 @@ def create_app(
     morning_tick_s: float = 60.0,
     nzbget_transport: Optional[httpx.AsyncBaseTransport] = None,
     speedtracker_transport: Optional[httpx.AsyncBaseTransport] = None,
+    github_transport: Optional[httpx.AsyncBaseTransport] = None,
     arr_transport: Optional[httpx.AsyncBaseTransport] = None,
     bindery_transport: Optional[httpx.AsyncBaseTransport] = None,
     plex_transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -1406,6 +1408,7 @@ def create_app(
         env = card_env()
         env_file = read_env()
         in_use.update({key: env.get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
+        in_use["GITHUB_TOKEN"] = github_token()
         catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
         for name, _ in pihole.host_entries(env.get("PIHOLE_HOSTS", "")):
             key = secrets_store.pihole_key(name)
@@ -1428,6 +1431,10 @@ def create_app(
                 "encrypted": bool(secret_store and secret_store.encrypted),
                 "items": items}
 
+    def github_token() -> str:
+        """The saved GitHub token, else the .env one. Not bound to an address: GitHub is a fixed service."""
+        return stored_card_secret("GITHUB_TOKEN")[0] or (read_env().get("GITHUB_TOKEN") or "").strip()
+
     def secret_item(key: str) -> dict[str, Any]:
         return next(item for item in secret_listing()["items"] if item["key"] == key)
 
@@ -1441,6 +1448,8 @@ def create_app(
             settings = dataclasses.replace(settings, extra_pve_hosts=hosts)
         elif key == "PVE_TOKEN_SECRET":
             settings = dataclasses.replace(settings, pve_token_secret=value)
+        elif key == "GITHUB_TOKEN":
+            return  # read on each request by the GitHub card; nothing to rebuild here
         elif key in secrets_store.CARD_SECRET_KEYS or secrets_store.is_pihole_key(key):
             return  # card and Pi-hole secrets are read from the store on each request; nothing to rebuild here
         else:
@@ -2064,6 +2073,19 @@ def create_app(
         env = card_env()
         config = (env.get("SPEEDTEST_TRACKER_URL", ""), env.get("SPEEDTEST_TRACKER_TOKEN", ""))
         return reader_for("speedtracker", config, lambda: speedtracker.SpeedtestTrackerReader(*config, transport=speedtracker_transport))
+
+    def github_now() -> github.GithubReader:
+        token = github_token()
+        zone = card_env().get("MORNING_SUMMARY_TZ", "")
+        return reader_for("github", (token, zone), lambda: github.GithubReader(token, transport=github_transport, zone=zone))
+
+    @app.get("/api/github")
+    async def get_github():
+        """Read-only, signed in only. Merges, pull requests and open issues across the owner's repos."""
+        reader = github_now()
+        if not reader.configured:
+            return {"configured": False, "row": None}
+        return {"configured": True, "row": await reader.read()}
 
     @app.get("/api/speedtest-tracker")
     async def get_speedtest_tracker():

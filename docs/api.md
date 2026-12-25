@@ -99,6 +99,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/calibre` | Signed in | Read-only figures from Calibre, when it is configured. Old figures are marked stale. |
 | GET | `/api/music` | Signed in | Read-only figures from Music Assistant, when it is configured. Old figures are marked stale. |
 | GET | `/api/speedtest-tracker` | Signed in | The newest internet speed test from Speedtest Tracker. |
+| GET | `/api/github` | Signed in | Merges, pull requests and open issues across the owner's GitHub repos, read with the read-only GitHub token from Settings. |
 | GET | `/api/internet-outages` | Signed in | Whether the line is up or down, and the outages of the last 30 days. |
 | GET | `/api/service-history` | Signed in | Kept numbers for the Services trend lines. No secrets, titles or file names. |
 | GET | `/api/alerts/history` | Signed in | Down and recovered alerts for the last 30 days, with failed sends and why. |

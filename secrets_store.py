@@ -37,6 +37,7 @@ SECRET_KEYS = {
     "BINDERY_API_KEY": ("Bindery API key", "Settings > General in Bindery. It can control Bindery; the card only reads"),
     "NTFY_TOKEN": ("ntfy access token", "Only for a protected ntfy topic. Leave unset for a public one"),
     "SPEEDTEST_TRACKER_TOKEN": ("Speedtest Tracker API token", "Create it under your user in Speedtest Tracker (Admin > API tokens). It only needs to read results"),
+    "GITHUB_TOKEN": ("GitHub read-only token", "A fine-grained token with read-only access: Pull requests and Metadata, nothing else. Write-only: never shown again"),
 }
 # Card secrets: set on the Settings tab. Changing the address beside one needs the secret entered again.
 CARD_SECRET_KEYS = ("PLEX_TOKEN", "NZBGET_PASSWORD", "SONARR_API_KEY", "RADARR_API_KEY", "BINDERY_API_KEY", "NTFY_TOKEN",

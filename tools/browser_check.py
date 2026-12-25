@@ -213,6 +213,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/speedtest-tracker": {"configured": False, "url": "", "row": None},
         "/api/arr": {"configured": False, "rows": []},
         "/api/bindery": {"configured": False, "row": None},
+        "/api/github": {"configured": False, "row": None},
         "/api/updates": {"configured": False, "row": None},
         "/api/plex": {"configured": False, "row": None},
         "/api/jellyfin": {"configured": False, "row": None},
@@ -1377,6 +1378,96 @@ def bindery_card_checks(browser, url):
     ctx.close()
 
 
+def github_card_checks(browser, url):
+    """Issue #269: the GitHub card on the Services tab and its token row in Settings. Sample data only; no GitHub is contacted.
+    The token is write-only: it never reaches the page. States: figures (with the repo fold), not set up, could not reach
+    GitHub, and old figures marked old."""
+    token = "ghp_sample-token-9876-0000"
+    now = int(time.time())
+    repos = [{"repo": "sample/example-app", "merged_today": 2, "merged_7d": 5, "open_prs": 1, "open_issues": 3},
+             {"repo": "sample/demo-lab", "merged_today": 0, "merged_7d": 1, "open_prs": 2, "open_issues": 2}]
+
+    def row(**kw):
+        base = {"ok": True, "stale": False, "state": "ok", "error": None, "merged_today": 2, "merged_7d": 6,
+                "open_prs": 3, "open_issues": 5, "repos": repos, "repo_count": 2, "truncated": False, "at": now}
+        base.update(kw)
+        return {"configured": True, "row": base}
+
+    cases = [
+        ("figures", row(), "2 repos", ["2 merged today", "6 merged in 7 days", "3 open pull requests, 5 open issues"], True),
+        ("not set up", {"configured": False, "row": None}, "Not set up", ["Add a read-only GitHub token under Settings"], False),
+        ("could not reach", row(ok=False, state="error", error="could not reach GitHub", merged_today=None,
+                                merged_7d=None, open_prs=None, open_issues=None, repos=[], repo_count=None, at=None),
+         "Can't reach GitHub", ["Could not be read: could not reach GitHub."], False),
+        ("old figures", row(ok=False, stale=True, state="stale", error="GitHub replied HTTP 500", at=now - 3 * 3600),
+         "Can't reach GitHub", ["Old data", "2 merged today (old)", "GitHub did not answer in time."], False),
+    ]
+    for width in (1100, 390):
+        for label, reply, word, wants, fold in cases:
+            ctx, page, errors = new_page(browser, width, 900, theme="dark")
+            install_routes(page, overrides={"/api/github": reply})
+            page.goto(url + "#services")
+            page.wait_for_selector("#github:visible", timeout=10000)
+            tag = f"github {label} ({width}px)"
+            card = page.locator("#github-body .pihole-card")
+            text = card.inner_text()
+            check(f"{tag}: the card and its jump link show", page.is_visible("#jump-github"))
+            check(f"{tag}: the state word is {word}", word in text, text[:160])
+            for want in wants:
+                check(f"{tag}: '{want}' shows", want in text, text[:200])
+            if fold:
+                check(f"{tag}: the repo table is folded until asked", not page.locator("#github details").evaluate("d => d.open"))
+                page.locator("#github summary", has_text="Show repos").click()
+                table = page.locator("#github table").inner_text()
+                check(f"{tag}: the fold lists each repo", "example-app" in table and "demo-lab" in table and "sample/" not in table, table[:200])
+                check(f"{tag}: the fold has the Repo, Today, 7 days, PRs and Issues columns",
+                      all(c in table for c in ["Repo", "Today", "7 days", "PRs", "Issues"]), table[:200])
+            check(f"{tag}: the token never reaches the page", token not in page.content())
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            if width == 390:
+                box = card.bounding_box()
+                check(f"{tag}: the card fits the phone width", box is not None and box["width"] <= 390, str(box))
+                if fold:
+                    check(f"{tag}: the page does not scroll sideways", overflow_of(page) <= 0, str(overflow_of(page)))
+            ctx.close()
+
+    # The token row in Settings, Services: write-only, never shown back.
+    sent = []
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": [
+            {"key": "GITHUB_TOKEN", "label": "GitHub read-only token", "help": "Write-only.", "set": False,
+             "source": "not set", "updated_by": "", "updated_at": ""}]},
+        "/api/people": {"items": []},
+    })
+
+    def handle(route, request):
+        body = request.post_data_json if request.post_data else None
+        sent.append((request.method, urlparse(request.url).path, body))
+        return route.fulfill(json={"ok": True, "item": {"key": "GITHUB_TOKEN", "label": "GitHub read-only token",
+                                                       "help": "Write-only.", "set": True, "source": "set here",
+                                                       "updated_by": "Owner", "updated_at": "2026-12-25T10:00:00+00:00"}})
+
+    page.route("**/api/config/secrets/**", handle)
+    page.goto(url + "#settings")
+    settings_page(page, "services")
+    page.get_by_role("button", name="Set GitHub read-only token").click()
+    field = page.get_by_label("New GitHub read-only token")
+    field.wait_for()
+    check("github settings: the token field is a password box and starts empty",
+          field.get_attribute("type") == "password" and field.input_value() == "")
+    field.fill(token)
+    page.get_by_role("button", name="Save GitHub read-only token").click()
+    page.wait_for_function("document.querySelector('[role=status]:not(#alert-strip)')?.textContent.includes('not shown again')", timeout=10000)
+    check("github settings: saving sends the value once, to the GitHub token key",
+          any(m == "PUT" and p == "/api/config/secrets/GITHUB_TOKEN" and b == {"value": token} for m, p, b in sent))
+    check("github settings: the value is never shown back", token not in page.content())
+    check("github settings: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
 def chart_png_checks(browser, url):
     """Issue #31 (PNG part): "Save PNG" in the over-time pop-up writes the charts as a PNG, in the current theme,
     with a title, the range and the time of the save. The file is made in the page: the save makes no request to
@@ -2145,7 +2236,7 @@ def services_chart_checks(browser, url):
         page.wait_for_selector("#sonarr:visible")
         shown = page.eval_on_selector_all("#services-view > section.service-card:not([hidden])", "els => els.map(e => e.id)")
         check(f"{name}: Sonarr and Radarr have their own cards, and cards are grouped by size",
-              shown == ["nzbget", "speedtracker", "sonarr", "radarr", "calibre", "internet"], str(shown))
+              shown == ["nzbget", "speedtracker", "github", "sonarr", "radarr", "calibre", "internet"], str(shown))
         body = page.inner_text("#services-view")
         check(f"{name}: NZBGet shows speed, queue and a queue bar with its words",
               page.locator("#nzbget .svc-pill", has_text="Downloading").count() == 1 and "12.5 MB/s" in page.inner_text("#nzbget")
@@ -2261,11 +2352,13 @@ def services_grid_checks(browser, url):
         page.goto(url + "#services")
         page.wait_for_selector("#plex:visible")
         page.wait_for_selector("#jellyfin:visible")
-        boxes = page.evaluate("(['internet','plex'].map(id => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.bottom]; }))")
-        (p_left, p_top, p_bottom), (j_left, j_top, j_bottom) = boxes  # neighbours in the size order
+        # The visible cards in grid order. Other optional cards (GitHub, #269) can sit in between, so any pair is checked.
+        boxes = page.evaluate("Array.from(document.querySelectorAll('#services-view > section.service-card:not([hidden])')).map(e => { const r = e.getBoundingClientRect(); return [e.id, r.left, r.top, r.bottom]; })")
         if width >= 900:
-            check(f"{name}: two cards sit side by side", abs(p_top - j_top) < 2 and abs(p_left - j_left) > 100, str(boxes))
+            pairs = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:]]
+            check(f"{name}: two cards sit side by side", any(abs(a[2] - b[2]) < 2 and abs(a[1] - b[1]) > 100 for a, b in pairs), str(boxes))
         else:
+            (_, p_left, _, p_bottom), (_, j_left, j_top, _) = boxes[0], boxes[1]  # neighbours in the size order
             check(f"{name}: cards stack on a phone", j_top >= p_bottom - 1 and abs(p_left - j_left) < 2, str(boxes))
         check(f"{name}: hide and refresh are named icon buttons", page.get_by_role("button", name="Hide Plex").is_visible()
               and page.get_by_role("button", name="Refresh Plex").is_visible() and page.get_by_role("button", name="Hide Jellyfin").count() == 1)
@@ -6175,6 +6268,7 @@ def main():
             "activity-log": lambda: activity_log_checks(browser, url),
             "console-link": lambda: console_link_checks(browser, url),
             "bindery-card": lambda: bindery_card_checks(browser, url),
+            "github-card": lambda: github_card_checks(browser, url),
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "button-size": lambda: button_size_checks(browser, url),
             "install": lambda: install_checks(browser, url),
