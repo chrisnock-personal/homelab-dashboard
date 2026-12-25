@@ -48,7 +48,8 @@ def test_the_cards_are_on_the_services_tab():
     services = body('<main id="services-view"', "</main>")
     infrastructure = body('<main id="top"', "</main>")
     # "arr" is one data source with a card each for Sonarr and Radarr.
-    cards = [c for key in names("CARD_SOURCES") for c in (["sonarr", "radarr"] if key == "arr" else [key])]
+    # "imageUpdates" draws its container card inside the Updates section ("updates").
+    cards = [c for key in names("CARD_SOURCES") for c in {"arr": ["sonarr", "radarr"], "imageUpdates": ["updates"]}.get(key, [key])]
     for card in cards:
         assert f'id="{card}"' in services and f'id="{card}"' not in infrastructure
         assert f'href="#{card}"' in body('aria-label="Service cards"', "</nav>")
