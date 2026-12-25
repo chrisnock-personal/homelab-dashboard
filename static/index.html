@@ -1025,6 +1025,7 @@ const SOURCES = {
   disks: { url: "/api/disks", draw: () => renderDisks() },
   storage: { url: "/api/storage", draw: () => renderStorage() },
   forecast: { url: "/api/disks/forecast", wait: 120000, draw: () => { renderDisks(); renderStorage(); } },
+  smart: { url: "/api/disks/smart", wait: 120000, draw: () => renderDisks() },
   certs: { url: "/api/certificates", draw: () => renderCerts() },
   pihole: { url: "/api/pihole", draw: () => { renderPihole(); renderServicesEmpty(); paintServiceStates(); } },
   linux: { url: "/api/linux-machines", draw: () => { renderLinux(); renderServicesEmpty(); paintServiceStates(); } },
@@ -1120,7 +1121,7 @@ function refreshAll() {
   refresh("history"); // the dashed trend lines, not waited for
   refresh("internet"); // the internet outage card, not waited for
   refresh("linuxHistory"); // the Linux trend lines, not waited for
-  return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "jobs"].map(refresh));
+  return Promise.all([...MAIN_SOURCES, "certs", "thresholds", "forecast", "smart", "jobs"].map(refresh));
 }
 
 /* ---------- how old each section is ---------- */
@@ -2132,7 +2133,7 @@ function renderDisks() {
       h("td", { "data-label": "Used for" }, orNR(d.used)),
       h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, health || "not reported")),
       h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`),
-      h("td", { "data-label": "Temperature" }, h("span", { class: "sm" }, "Not reported")));
+      h("td", { "data-label": "Temperature" }, smartCell(d)));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
     h("table", { class: "tbl" },
@@ -2143,6 +2144,20 @@ function renderDisks() {
     const again = items.findIndex(d => d.device === drawerDisk.device);
     if (again >= 0) openDisk(again, true); else closeDisk();
   }
+}
+/* SMART (#19): read every 30 minutes by the server; "Not reported" whenever Proxmox refuses or leaves a value out */
+function smartFor(d) { const s = store.smart && store.smart.data; return s && s.items ? s.items.find(x => x.device === d.device) || null : null; }
+function hasTemp(sm) { return !!sm && sm.temperature_c !== null && sm.temperature_c !== undefined; }
+function smartCell(d) {
+  const sm = smartFor(d);
+  if (!hasTemp(sm)) return h("span", { class: "sm" }, "Not reported");
+  const over = sm.temperature_state === "over";
+  return h("span", { class: `badge ${over ? "bad" : ""}` }, `${sm.temperature_c} °C${over ? ", over limit" : ""}`);
+}
+function smartHours(sm) { return sm && sm.power_on_hours !== null && sm.power_on_hours !== undefined ? `${sm.power_on_hours} h` : "Not reported"; }
+function smartErrors(sm) {
+  const names = sm && sm.errors ? Object.keys(sm.errors) : [];
+  return names.length ? names.map(k => `${k.replace(/_/g, " ")}: ${sm.errors[k]}`).join("; ") : "Not reported";
 }
 function openDisk(i, silent) {
   const d = diskRows[i];
@@ -2156,8 +2171,10 @@ function openDisk(i, silent) {
     kv("Device", orNR(d.device)), kv("Model", orNR(d.model)), kv("Serial", orNR(d.serial)),
     kv("Connection", orNR(d.type)), kv("Size", d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
     kv("Used for", orNR(d.used)), kv("Health", orNR(d.health)), kv("Wear", orNR(d.wear)),
-    kv("Temperature", "Not reported"),
-    h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")), "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given."));
+    kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
+    kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
+    h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
+      smartFor(d) && smartFor(d).state === "ok" ? "Read from Proxmox about every 30 minutes." : "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given."));
   drawer.hidden = false;
   if (!silent) drawer.querySelector("button").focus();
 }
