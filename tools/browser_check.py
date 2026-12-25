@@ -1333,6 +1333,30 @@ def stop_hold_checks(browser, url):
     check("stop: no console errors", not errors, str(errors[:2]))
     ctx.close()
 
+    # Letting go away from the button cancels; a card redrawn mid-hold sends nothing.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    stop_button(page).scroll_into_view_if_needed()
+    box = stop_button(page).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(500)
+    page.mouse.move(box["x"] + box["width"] / 2, 5)
+    page.mouse.up()
+    page.wait_for_timeout(2300)
+    check("stop: letting go outside the button cancels", not stops(actions), str(actions))
+    stop_button(page).scroll_into_view_if_needed()
+    box = stop_button(page).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(800)
+    page.evaluate("refreshAll()")
+    page.wait_for_timeout(1700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    check("stop: a card redraw mid-hold sends nothing", not stops(actions), str(actions))
+    ctx.close()
+
     # The keyboard holds too: Space or Enter held for 2 seconds; a short tap does nothing.
     actions = []
     ctx, page, errors = open_page(actions)

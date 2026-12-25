@@ -2856,11 +2856,21 @@ function holdButton(label, cls, onDone) {
   let timer = null, busy = false;
   const fill = h("span", { class: "fill", "aria-hidden": "true" });
   const btn = h("button", { type: "button", class: `${cls} hold-btn`, "aria-label": `${label}. Hold for 2 seconds to confirm; let go to cancel.` }, fill, h("span", { class: "hold-label" }, label));
+  // The release is listened for on the window while holding, so letting go cancels even when the card
+  // was redrawn under the pointer (the old button is gone, and its own events would never fire).
+  const release = (e) => {
+    if (e && e.type === "keyup" && e.key !== " " && e.key !== "Enter") return;
+    cancel();
+  };
   const cancel = () => {
     if (!timer) return;
     clearTimeout(timer);
     timer = null;
     btn.classList.remove("holding");
+    window.removeEventListener("pointerup", release);
+    window.removeEventListener("pointercancel", release);
+    window.removeEventListener("keyup", release);
+    window.removeEventListener("blur", release);
   };
   const begin = (e) => {
     if (e.type === "keydown") {
@@ -2869,19 +2879,26 @@ function holdButton(label, cls, onDone) {
     } else if (e.button !== 0) return;
     if (busy || btn.disabled || timer) return;
     btn.classList.add("holding");
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", release);
     timer = setTimeout(() => {
       timer = null;
       btn.classList.remove("holding");
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", release);
+      // A card redrawn during the hold means the screen changed under the press: do nothing, hold again.
+      if (!btn.isConnected) return;
       busy = true;
       Promise.resolve(onDone()).finally(() => { busy = false; });
     }, HOLD_MS);
   };
   btn.addEventListener("pointerdown", begin);
-  btn.addEventListener("pointerup", cancel);
   btn.addEventListener("pointerleave", cancel);
-  btn.addEventListener("pointercancel", cancel);
   btn.addEventListener("keydown", begin);
-  btn.addEventListener("keyup", cancel);
   btn.addEventListener("blur", cancel);
   return btn;
 }
