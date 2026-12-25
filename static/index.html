@@ -951,6 +951,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
         </div>
         <button type="button" id="history-pause">Pause</button>
         <button type="button" id="history-csv">Download CSV</button>
+        <button type="button" id="history-png">Save PNG</button>
         <button type="button" id="history-close">Close</button>
       </div>
     </div>
@@ -2670,6 +2671,80 @@ function historyCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(`Saved ${fileName}`);
 }
+
+/* PNG of the over-time charts in the pop-up (#31): the charts as they are drawn now, in the current theme,
+   with a title, the range and the time of the save. Colours are copied from the page into each chart, and
+   nothing is fetched: the chart is drawn to a canvas from its own SVG. */
+const PNG_SCALE = 2;
+function pngCopyStyles(live, copy) {
+  const cs = getComputedStyle(live);
+  for (const p of ["stroke", "stroke-width", "stroke-dasharray", "fill", "font-family", "font-size", "text-anchor", "opacity"]) {
+    copy.style.setProperty(p, cs.getPropertyValue(p));
+  }
+}
+function pngSvgImage(svg) {
+  const copy = svg.cloneNode(true);
+  const liveEls = [svg, ...svg.querySelectorAll("*")], copyEls = [copy, ...copy.querySelectorAll("*")];
+  liveEls.forEach((el, i) => pngCopyStyles(el, copyEls[i]));
+  copy.setAttribute("xmlns", SVG_NS);
+  copy.setAttribute("width", 600 * PNG_SCALE);
+  copy.setAttribute("height", 180 * PNG_SCALE);
+  const markup = new XMLSerializer().serializeToString(copy);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("chart did not draw"));
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(markup);
+  });
+}
+/* Saved time for the picture: "2026-12-25 12:30 UTC" (no seconds, milliseconds or T/Z). */
+function pngSavedAt(iso) { return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`; }
+/* The stats line for one chart, with a separator between figures so they do not run together. */
+function pngStats(fig) { return [...fig.querySelectorAll(".hstats > span")].map(sp => sp.textContent.trim()).join("   ·   "); }
+async function historyPng() {
+  const figs = [...document.querySelectorAll("#history-body .hchart")];
+  if (!figs.length || !historyData) return;
+  const s = PNG_SCALE, W = 600 * s, pad = 24 * s, head = 96 * s, capH = 56 * s, chartH = 180 * s, gap = 24 * s;
+  const canvas = document.createElement("canvas");
+  canvas.width = W + pad * 2;
+  canvas.height = head + figs.length * (capH + chartH + gap) + pad;
+  const ctx = canvas.getContext("2d");
+  const root = getComputedStyle(document.documentElement);
+  const colour = (name, fallback) => root.getPropertyValue(name).trim() || fallback;
+  ctx.fillStyle = colour("--surface", "#131E33");
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const font = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = colour("--text", "#EAF1FB");
+  ctx.font = `600 ${28 * s}px ${font}`;
+  ctx.fillText(`${$("history-title").textContent} · ${historyData.name}`, pad, pad + 28 * s);
+  ctx.fillStyle = colour("--muted", "#8597B2");
+  ctx.font = `${16 * s}px ${font}`;
+  const made = new Date().toISOString();
+  ctx.fillText(`Range: ${RANGE_WORDS[historyWindow]} · Saved ${pngSavedAt(made)}`, pad, pad + 56 * s);
+  let y = head;
+  for (const fig of figs) {
+    ctx.fillStyle = colour("--text", "#EAF1FB");
+    ctx.font = `600 ${20 * s}px ${font}`;
+    ctx.fillText(fig.querySelector("figcaption").textContent, pad, y + 22 * s);
+    ctx.fillStyle = colour("--muted", "#8597B2");
+    ctx.font = `${15 * s}px ${font}`;
+    ctx.fillText(pngStats(fig), pad, y + 44 * s);
+    const svg = fig.querySelector("svg");
+    if (svg) ctx.drawImage(await pngSvgImage(svg), pad, y + capH);
+    else { ctx.fillText("no data", pad, y + capH + 30 * s); }
+    y += capH + chartH + gap;
+  }
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  const stamp = made.slice(0, 16).replace(/[-:T]/g, "");
+  const fileName = `history-${safeFilePart(historyData.name)}-${historyWindow}-${stamp}.png`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Saved ${fileName}`);
+}
+$("history-png").addEventListener("click", () => historyPng().catch(() => toast("Could not make the PNG. Try the CSV.")));
 
 for (const b of document.querySelectorAll("#history-range button")) b.addEventListener("click", () => setHistoryRange(b.dataset.range));
 $("history-pause").addEventListener("click", toggleHistoryPause);
