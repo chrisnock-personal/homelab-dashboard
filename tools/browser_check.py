@@ -1275,6 +1275,141 @@ def csv_export_checks(browser, url):
     ctx.close()
 
 
+def stop_hold_checks(browser, url):
+    """Issue #20: Stop (pull the plug) is a separate control on a running VM. It needs a 2-second hold or the VM
+    name typed in. Letting go early cancels, a double press sends one stop, and a refused stop says so.
+    Only the mocked API is called (sample VM vm_example_b, vmid 110); no real VM is touched."""
+    stop_path = "/api/vms/110/stop"
+
+    def open_page(actions, refuse=False):
+        ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+        install_routes(page, actions=actions)
+        if refuse:
+            def fail(route):
+                actions.append((route.request.method, urlparse(route.request.url).path, None))
+                route.fulfill(status=403, json={"detail": "Proxmox accepted the token, but it lacks a permission"})
+            page.route("**/api/vms/110/stop", fail)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
+        return ctx, page, errors
+
+    def card(page):
+        return page.locator("#vms-body .card", has_text="vm_example_b")
+
+    def stop_button(page):
+        return card(page).get_by_role("button", name=re.compile(r"^Stop \(pull the plug\)"))
+
+    def stops(actions):
+        return [a for a in actions if a[0] == "POST" and a[1] == stop_path]
+
+    def press_centre(page, hold_ms):
+        stop_button(page).scroll_into_view_if_needed()
+        box = stop_button(page).bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+        page.wait_for_timeout(hold_ms)
+        page.mouse.up()
+
+    # Stop sits apart from Shut down, with its warning, on a running VM only.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    check("stop: a running VM has the Stop control", stop_button(page).count() == 1)
+    check("stop: Shut down is still a separate control", card(page).get_by_role("button", name="Shutdown").count() == 1)
+    check("stop: the card says when Stop is for", "Use only if shut down does not work. Unsaved data is lost." in card(page).inner_text())
+
+    # Letting go after 0.7 s sends nothing.
+    press_centre(page, 700)
+    page.wait_for_timeout(2300)
+    check("stop: letting go early sends nothing", not stops(actions), str(actions))
+
+    # A full hold shows progress, then sends one stop.
+    stop_button(page).scroll_into_view_if_needed()
+    box = stop_button(page).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(1000)
+    check("stop: the button shows progress while held", "holding" in (stop_button(page).get_attribute("class") or ""))
+    page.wait_for_timeout(1600)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    check("stop: a full 2-second hold sends one stop to the VM path", len(stops(actions)) == 1, str(actions))
+
+    # Pressing again while the stop is in flight does nothing: the button is disabled until the list refreshes.
+    press_centre(page, 2600)  # the list refresh (1.5 s) replaces the card partway through; the old button takes no press
+    page.wait_for_timeout(200)
+    check("stop: a second press during the stop sends nothing more", len(stops(actions)) == 1, str(actions))
+    check("stop: no console errors", not errors, str(errors[:2]))
+    ctx.close()
+
+    # Letting go away from the button cancels; a card redrawn mid-hold sends nothing.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    stop_button(page).scroll_into_view_if_needed()
+    box = stop_button(page).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(500)
+    page.mouse.move(box["x"] + box["width"] / 2, 5)
+    page.mouse.up()
+    page.wait_for_timeout(2300)
+    check("stop: letting go outside the button cancels", not stops(actions), str(actions))
+    stop_button(page).scroll_into_view_if_needed()
+    box = stop_button(page).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(800)
+    page.evaluate("refreshAll()")
+    page.wait_for_timeout(1700)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    check("stop: a card redraw mid-hold sends nothing", not stops(actions), str(actions))
+    ctx.close()
+
+    # The keyboard holds too: Space or Enter held for 2 seconds; a short tap does nothing.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    stop_button(page).focus()
+    page.keyboard.down("Space")
+    page.wait_for_timeout(500)
+    page.keyboard.up("Space")
+    page.wait_for_timeout(2000)
+    check("stop: a short Space tap sends nothing", not stops(actions), str(actions))
+    stop_button(page).focus()
+    page.keyboard.down("Enter")
+    page.wait_for_timeout(2300)
+    page.keyboard.up("Enter")
+    page.wait_for_timeout(300)
+    check("stop: Enter held for 2 seconds sends one stop", len(stops(actions)) == 1, str(actions))
+    ctx.close()
+
+    # A refused stop says so, and the button is usable again.
+    actions = []
+    ctx, page, errors = open_page(actions, refuse=True)
+    press_centre(page, 2300)
+    page.wait_for_selector("text=Failed stop on vm_example_b", timeout=5000)
+    check("stop: a refused stop says it failed, with the reason", "lacks a permission" in page.inner_text("#toast"), page.inner_text("#toast")[:200])
+    page.wait_for_timeout(300)
+    check("stop: after a refusal the Stop button works again", stop_button(page).is_enabled())
+    ctx.close()
+
+    # The typed-name route needs the exact VM name before anything is sent.
+    actions = []
+    ctx, page, errors = open_page(actions)
+    card(page).get_by_role("button", name="Type name to stop").click()
+    page.wait_for_selector("#form-dialog[open]")
+    check("stop: the typed-name form names the VM", "vm_example_b" in page.inner_text("#form-dialog"))
+    page.fill("#form-dialog input", "vm_example_x")
+    page.click("#form-dialog button.primary")
+    page.wait_for_selector("#form-dialog .notice.err")
+    check("stop: a wrong name is refused and nothing is sent", "does not match" in page.inner_text("#form-dialog") and not stops(actions), str(actions))
+    page.fill("#form-dialog input", "vm_example_b")
+    page.click("#form-dialog button.primary")
+    page.wait_for_timeout(400)
+    check("stop: the exact name sends one stop", len(stops(actions)) == 1, str(actions))
+    ctx.close()
+
+
 def activity_log_checks(browser, url):
     """Issue #22: the action log is an admin-only Settings page. Admins see the table, the filters narrow it, the
     period asks the server for the matching days, and a failed or unfinished action says so. Members do not see it.
@@ -5261,6 +5396,7 @@ def main():
             "container-history": lambda: container_history_checks(browser, url),
             "csv-export": lambda: csv_export_checks(browser, url),
             "activity-log": lambda: activity_log_checks(browser, url),
+            "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "restore-record": lambda: restore_record_checks(browser, url),

@@ -225,6 +225,13 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btn-restart{color:var(--warn)!important;border-color:rgba(242,154,84,.45)!important}
 .btn-stop{color:var(--bad)!important;border-color:rgba(240,113,120,.45)!important}
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
+/* Stop (pull the plug) sits on its own row, under Shut down (#20). */
+.stop-row{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stop-row .sm{flex-basis:100%}
+.hold-btn{position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+.hold-btn .fill{position:absolute;top:0;bottom:0;left:0;width:0;background:currentColor;opacity:.2;pointer-events:none}
+.hold-btn.holding .fill{width:100%;transition:width 2s linear}
+.hold-btn .hold-label{position:relative}
 
 .badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--surface2);color:var(--text2);white-space:nowrap;display:inline-block}
 .backup{font-weight:600}.backup.ok{color:var(--good)}.backup.warn{color:var(--warn)}.backup.bad{color:var(--bad)}.backup.u{color:var(--text2)}.cert,.cert-day,.cert-addr{white-space:nowrap}
@@ -2351,7 +2358,8 @@ function renderVms() {
       isLxc ? null : h("div", { class: "btns" },
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
-        isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null));
+        isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null,
+        isRunning ? stopControls(vm) : null));
   }));
 }
 
@@ -2840,6 +2848,73 @@ function requestVmAction(vm, action, btn) {
     const label = action === "reboot" ? "Reboot" : "Shut down";
     openConfirm(`${label} VM "${vm.name}"?`, `This sends a ${action} to VM ${vm.vmid} (${vm.name}) through Proxmox.`, label, action === "reboot" ? "btn-restart" : "btn-stop", go);
   } else go();
+}
+/* Stop (pull the plug) is kept apart from Shut down (#20). It needs a 2-second hold, or the VM name typed in.
+   Letting go early, leaving the button, or losing focus cancels. A press while one is in flight is ignored. */
+const HOLD_MS = 2000;
+function holdButton(label, cls, onDone) {
+  let timer = null, busy = false;
+  const fill = h("span", { class: "fill", "aria-hidden": "true" });
+  const btn = h("button", { type: "button", class: `${cls} hold-btn`, "aria-label": `${label}. Hold for 2 seconds to confirm; let go to cancel.` }, fill, h("span", { class: "hold-label" }, label));
+  // The release is listened for on the window while holding, so letting go cancels even when the card
+  // was redrawn under the pointer (the old button is gone, and its own events would never fire).
+  const release = (e) => {
+    if (e && e.type === "keyup" && e.key !== " " && e.key !== "Enter") return;
+    cancel();
+  };
+  const cancel = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    btn.classList.remove("holding");
+    window.removeEventListener("pointerup", release);
+    window.removeEventListener("pointercancel", release);
+    window.removeEventListener("keyup", release);
+    window.removeEventListener("blur", release);
+  };
+  const begin = (e) => {
+    if (e.type === "keydown") {
+      if (e.repeat || (e.key !== " " && e.key !== "Enter")) return;
+      e.preventDefault();
+    } else if (e.button !== 0) return;
+    if (busy || btn.disabled || timer) return;
+    btn.classList.add("holding");
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", release);
+    timer = setTimeout(() => {
+      timer = null;
+      btn.classList.remove("holding");
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", release);
+      // A card redrawn during the hold means the screen changed under the press: do nothing, hold again.
+      if (!btn.isConnected) return;
+      busy = true;
+      Promise.resolve(onDone()).finally(() => { busy = false; });
+    }, HOLD_MS);
+  };
+  btn.addEventListener("pointerdown", begin);
+  btn.addEventListener("pointerleave", cancel);
+  btn.addEventListener("keydown", begin);
+  btn.addEventListener("blur", cancel);
+  return btn;
+}
+function typeToStop(vm, btn) {
+  const f = field("Type the VM name to stop it", "", { placeholder: vm.name }, h("span", { class: "sm" }, `Type ${vm.name} exactly. Unsaved data is lost.`));
+  openForm(`Stop VM "${vm.name}" now?`, [f.row], async () => {
+    if (f.input.value.trim() !== vm.name) throw new Error(`The name does not match. Type ${vm.name} exactly.`);
+    await vmAction(vm, "stop", btn);
+  });
+}
+function stopControls(vm) {
+  const hold = holdButton("Stop (pull the plug)", "btn-stop", () => vmAction(vm, "stop", hold));
+  const typed = h("button", { type: "button", class: "btn-stop", onclick: (e) => typeToStop(vm, e.currentTarget) }, "Type name to stop");
+  return h("div", { class: "stop-row" },
+    h("div", { class: "sm" }, "Use only if shut down does not work. Unsaved data is lost. Hold for 2 seconds, or type the name."),
+    hold, typed);
 }
 async function vmAction(vm, action, btn) {
   btn.disabled = true;
