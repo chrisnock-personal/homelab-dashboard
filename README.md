@@ -156,7 +156,7 @@ People sign in with a 4-digit PIN on this device. The choice stays until **Switc
 
 The dashboard can be installed like an app: it opens without the browser bar, and when the home network is out of reach it shows "You're not on the home network" instead of an error. Saved figures are never shown as live.
 
-- **Needs https.** Installing does not work over plain `http`; on `http` a phone may only add a shortcut. Use the https address set up for the dashboard (`https://dashboard.home` in the owner's plan), with the lab certificate trusted on the phone.
+- **Needs https.** Installing does not work over plain `http`; on `http` a phone may only add a shortcut. Use the https address set up for the dashboard, with the lab certificate trusted on the phone.
 - **iPhone (Safari):** open the dashboard, tap Share, then Add to Home Screen. Trust the lab root certificate under Settings > General > About > Certificate Trust Settings first.
 - **Android (Chrome):** open the dashboard, tap the menu (three dots), then Install app (or Add to Home screen). The lab root certificate must be installed under Settings > Security.
 - The service worker is only for https (or localhost) pages. It keeps the offline screen and its icon, never the `/api/` answers.
