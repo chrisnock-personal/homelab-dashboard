@@ -685,7 +685,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
   </nav>
   <nav class="sections" aria-label="Service cards" data-view="services" hidden>
-    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
+    <span class="jump">Jump to</span><a href="#nzbget" id="jump-nzbget" hidden>NZBGet</a><a href="#qbittorrent" id="jump-qbittorrent" hidden>qBittorrent</a><a href="#speedtracker" id="jump-speedtracker" hidden>Speedtest Tracker</a><a href="#speed" id="jump-speed" hidden>Internet speed</a><a href="#sonarr" id="jump-sonarr" hidden>Sonarr</a><a href="#radarr" id="jump-radarr" hidden>Radarr</a><a href="#bindery" id="jump-bindery" hidden>Bindery</a><a href="#music" id="jump-music" hidden>Music Assistant</a><a href="#calibre" id="jump-calibre" hidden>Calibre</a><a href="#internet" id="jump-internet" hidden>Internet outages</a><a href="#pihole" id="jump-pihole" hidden>Pi-hole</a><a href="#plex" id="jump-plex" hidden>Plex</a><a href="#jellyfin" id="jump-jellyfin" hidden>Jellyfin</a>
   </nav>
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
@@ -812,6 +812,12 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <div class="head"><div class="head-l"><h2>Radarr</h2></div></div>
     <div id="radarr-notice"></div>
     <div id="radarr-body"></div>
+  </section>
+
+  <section class="block service-card" id="bindery" hidden title="Read-only. Bindery downloads, missing books and health warnings.">
+    <div class="head"><div class="head-l"><h2>Bindery</h2></div></div>
+    <div id="bindery-notice"></div>
+    <div id="bindery-body"></div>
   </section>
 
   <section class="block service-card" id="music" hidden title="Read-only. What is playing and connected players.">
@@ -1056,6 +1062,7 @@ const SOURCES = {
   nzbget: { url: "/api/nzbget", draw: () => { renderNzbget(); renderServicesEmpty(); paintServiceStates(); } },
   speedtracker: { url: "/api/speedtest-tracker", draw: () => { renderSpeedtracker(); renderSpeed(); renderServicesEmpty(); paintServiceStates(); } },
   arr: { url: "/api/arr", draw: () => { renderArr(); renderServicesEmpty(); paintServiceStates(); } },
+  bindery: { url: "/api/bindery", draw: () => { renderBindery(); renderServicesEmpty(); paintServiceStates(); } },
   plex: { url: "/api/plex", draw: () => { renderPlex(); renderServicesEmpty(); paintServiceStates(); } },
   jellyfin: { url: "/api/jellyfin", draw: () => { renderMedia("jellyfin"); renderServicesEmpty(); paintServiceStates(); } },
   qbittorrent: { url: "/api/qbittorrent", draw: () => { renderMedia("qbittorrent"); renderServicesEmpty(); paintServiceStates(); } },
@@ -1085,7 +1092,7 @@ const SOURCES = {
 };
 const MAIN_SOURCES = ["host", "vms", "disks", "storage", "containers", "linux"];
 /* Optional cards. Read with every refresh, but nothing waits for them and they do not count in the page status. */
-const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
+const CARD_SOURCES = ["pihole", "nzbget", "speedtracker", "arr", "bindery", "plex", "jellyfin", "qbittorrent", "calibre", "music"];
 const inFlight = {};
 /* Sources the server only gives to a signed-in person (see PROTECTED_PATHS in app.py). Signed out, they are not asked for. */
 const PROTECTED_KEYS = new Set(["host", "vms", "lxcNotes", "linux", "hostReport", "disks", "storage", "containers", "certs", "thresholds", "forecast", "backups", "jobs", "speedtracker"]);
@@ -1149,7 +1156,7 @@ function refreshAll() {
 }
 
 /* ---------- how old each section is ---------- */
-const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
+const SECTION_SOURCE = { overview: "host", disks: "disks", storage: "storage", certificates: "certs", pihole: "pihole", linux: "linux", nzbget: "nzbget", speedtracker: "speedtracker", internet: "internet", sonarr: "arr", radarr: "arr", bindery: "bindery", plex: "plex", jellyfin: "jellyfin", qbittorrent: "qbittorrent", calibre: "calibre", music: "music", vms: "vms", containers: "containers" };
 function shortAge(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 3) return "just now";
@@ -1441,7 +1448,7 @@ function renderServicesEmpty() {
   box.hidden = shown;
   if (shown) return;
   if (waiting) { clear(box, "Loading…"); return; }
-  clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant get a card here once they are set up. An admin does that in ",
+  clear(box, h("h2", {}, "No services are set up"), h("span", {}, "Pi-hole, NZBGet, Sonarr, Radarr, Bindery, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant get a card here once they are set up. An admin does that in ",
     h("a", { href: "#settings", onclick: () => { settingsPage = "services"; if (settings) renderSettings(); } }, "Settings"), "."));
 }
 /* The speed-test readings come with the smart home, so the card is drawn from that read. */
@@ -1980,6 +1987,35 @@ function renderArr() {
     clear($(`${id}-notice`), errorNotice(entry, name));
     clear($(`${id}-body`), r ? h("div", { class: "pihole-grid" }, card(r)) : null);
   }
+}
+
+/* Bindery (#66, replaces Readarr): queue, stuck downloads and missing books in one card. Read-only.
+   Working, Needs a look (stuck or health warnings), Could not check (no figures, or the last read failed: old figures are marked old). */
+function renderBindery() {
+  const entry = store.bindery, data = entry && entry.data;
+  const r = data && data.configured ? data.row : null;
+  const show = !!r || (!!(entry && entry.error) && !(data && data.configured));
+  $("bindery").hidden = $("jump-bindery").hidden = !show;
+  if (!show) return;
+  clear($("bindery-notice"), errorNotice(entry, "Bindery"));
+  if (!r) { clear($("bindery-body"), null); return; }
+  let level, word, figures;
+  if (!r.ok && r.queued === null) {
+    level = "bad"; word = "Could not check";
+    figures = h("span", { class: "sm" }, r.error || "No figures yet.");
+  } else {
+    const needs = r.stuck > 0 || r.warnings > 0;
+    level = needs ? "warn" : "good";
+    word = needs ? "Needs a look" : "Working";
+    figures = h("div", {},
+      h("div", {}, "Queued ", h("b", {}, `${r.queued}`)),
+      h("div", {}, "Stuck ", h("b", {}, `${r.stuck}`)),
+      h("div", {}, "Missing ", h("b", {}, `${r.missing}`)),
+      h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"));
+  }
+  if (r.stale) { level = "bad"; word = "Could not check"; }
+  clear($("bindery-body"), h("div", { class: "pihole-grid" }, svcCard("Bindery", level, word, r.stale ? "Old data" : "", figures,
+    [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}. Not current.`) : null])));
 }
 
 /* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */
@@ -3421,6 +3457,7 @@ const PAGE_KEYS = {
 };
 const SERVICES = [
   { id: "plex", name: "Plex", drives: "the Plex card on the Services tab (who is watching, library sizes)", keys: ["PLEX_URL"], secret: "PLEX_TOKEN" },
+  { id: "bindery", name: "Bindery", drives: "the Bindery card on the Services tab (downloads, missing books, health warnings)", keys: ["BINDERY_URL"], secret: "BINDERY_API_KEY" },
   { id: "sonarr", name: "Sonarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["SONARR_URL"], secret: "SONARR_API_KEY" },
   { id: "radarr", name: "Radarr", drives: "the Sonarr and Radarr card on the Services tab (downloads, imports, missing items)", keys: ["RADARR_URL"], secret: "RADARR_API_KEY" },
   { id: "speedtracker", name: "Speedtest Tracker", drives: "the Speedtest Tracker card on the Services tab (latest download, upload and ping)", keys: ["SPEEDTEST_TRACKER_URL", "SPEED_PLAN_DOWN_MBPS", "SPEED_PLAN_UP_MBPS"], secret: "SPEEDTEST_TRACKER_TOKEN" },
