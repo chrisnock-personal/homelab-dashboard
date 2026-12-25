@@ -2024,7 +2024,7 @@ function renderGithub() {
     h("details", { class: "svc-detail" },
       h("summary", {}, "Show repos ›"),
       h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Repo"), h("th", {}, "Today"), h("th", {}, "7 days"), h("th", {}, "PRs"), h("th", {}, "Issues"))),
-        h("tbody", {}, (r.repos || []).map(x => h("tr", {}, h("td", {}, x.repo), h("td", {}, `${x.merged_today}`), h("td", {}, `${x.merged_7d}`),
+        h("tbody", {}, (r.repos || []).map(x => h("tr", {}, h("td", { title: x.repo }, x.repo.split("/").pop()), h("td", {}, `${x.merged_today}`), h("td", {}, `${x.merged_7d}`),
           h("td", {}, `${x.open_prs}`), h("td", {}, x.open_issues === null ? "not known" : `${x.open_issues}`)))))));
   const notes = [
     stale ? h("div", { class: "sm pihole-note" }, `GitHub did not answer in time. Figures are from ${fmtTime(r.at * 1000)}.`) : null,

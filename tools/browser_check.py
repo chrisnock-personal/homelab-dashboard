@@ -1419,7 +1419,7 @@ def github_card_checks(browser, url):
                 check(f"{tag}: the repo table is folded until asked", not page.locator("#github details").evaluate("d => d.open"))
                 page.locator("#github summary", has_text="Show repos").click()
                 table = page.locator("#github table").inner_text()
-                check(f"{tag}: the fold lists each repo", "sample/example-app" in table and "sample/demo-lab" in table, table[:200])
+                check(f"{tag}: the fold lists each repo", "example-app" in table and "demo-lab" in table and "sample/" not in table, table[:200])
                 check(f"{tag}: the fold has the Repo, Today, 7 days, PRs and Issues columns",
                       all(c in table for c in ["Repo", "Today", "7 days", "PRs", "Issues"]), table[:200])
             check(f"{tag}: the token never reaches the page", token not in page.content())
