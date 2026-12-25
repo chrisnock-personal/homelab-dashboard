@@ -1,7 +1,9 @@
 """Disk SMART (#19): parsing SATA, NVMe and SAS replies, limits by disk type, refused reads and the 30-minute cache.
 Sample figures only (placeholder devices, example values)."""
+import httpx
 from fastapi.testclient import TestClient
 
+import app as app_module
 import smart_health
 from app import create_app
 from conftest import NODE, SITE, sign_in_admin, healthy_routes, make_pve_transport, pve_settings
@@ -131,3 +133,46 @@ def test_a_result_where_every_read_failed_is_not_kept(tmp_path):
 def test_access_is_ok_for_a_good_read(tmp_path):
     items = client(tmp_path, disk_routes(SATA)).get("/api/disks/smart").json()["items"]
     assert {i["access"] for i in items} == {"ok"}
+
+
+def test_a_partly_failed_read_is_tried_again_within_a_minute(tmp_path, monkeypatch):
+    """One disk's read fails, the other works: the result is kept one minute, so the failed disk is asked again soon."""
+    record = []
+    inner = make_pve_transport(disk_routes(SATA))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        record.append((request.method, request.url.path, None))
+        if request.url.path.endswith("/disks/smart") and request.url.params.get("disk") == "sda":
+            return httpx.Response(500, text="timeout")
+        return inner.handle_request(request)
+
+    class Clock:
+        now = 1000.0
+
+    class FakeTime:
+        def __getattr__(self, name):
+            return getattr(__import__("time"), name)
+
+        def monotonic(self):
+            return Clock.now
+
+    monkeypatch.setattr(app_module, "time", FakeTime())
+    app = create_app(pve_settings(), pve_transport=httpx.MockTransport(handler),
+                     bookmarks_file=tmp_path / "b.json", people_file=tmp_path / "p.json",
+                     chores_file=tmp_path / "c.json", events_file=tmp_path / "e.json",
+                     smarthome_file=tmp_path / "s.json", secrets_file=str(tmp_path / "secrets.db"))
+    web = sign_in_admin(TestClient(app, base_url=SITE))
+
+    def smart_reads():
+        return len([p for _, p, _ in record if p.endswith("/disks/smart")])
+
+    first = web.get("/api/disks/smart").json()["items"]
+    assert {i["device"]: i["access"] for i in first} == {"/dev/sda": "failed", "/dev/nvme0n1": "ok"}
+    assert smart_reads() == 2
+    Clock.now += 30
+    web.get("/api/disks/smart")
+    assert smart_reads() == 2  # still within the one minute
+    Clock.now += 31
+    again = web.get("/api/disks/smart").json()["items"]
+    assert smart_reads() == 4  # tried again after a minute
+    assert {i["device"]: i["access"] for i in again} == {"/dev/sda": "failed", "/dev/nvme0n1": "ok"}
