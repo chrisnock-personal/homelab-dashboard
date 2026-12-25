@@ -111,7 +111,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .job-count b{font-size:28px}
 /* Filter chips wrap (c3fe4cd review): on a phone the last chip was cut off with no sign of a scroll. */
 .job-chips{display:flex;flex-wrap:wrap;gap:8px}
-.job-chips button{min-height:44px;white-space:nowrap}
+
 /* Job run log pop-up (#219): centred by the browser's modal dialog, a monospace log box that scrolls. */
 #job-log-dialog{width:min(760px,94vw);max-height:86vh;border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
 #job-log-dialog::backdrop{background:rgba(0,0,0,.45)}
@@ -121,10 +121,10 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .job.openable{cursor:pointer}
 .job.openable:hover{border-color:var(--accent)}
 .job.openable:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.job-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--surface2)}
+/* One filter style (#154 finding 18): rounded pills with a bold outline when pressed, on Backups and Alert history alike. */
 .alert-filters{display:flex;flex-wrap:wrap;gap:8px}
-.alert-filters button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit}
-.alert-filters button[aria-pressed=true]{border:2px solid var(--text);font-weight:700}
+.alert-filters button,.job-chips button{min-height:44px;padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--text);font:inherit;white-space:nowrap}
+.alert-filters button[aria-pressed=true],.job-chips button[aria-pressed=true]{border:2px solid var(--text);font-weight:700}
 .alert-history td.note{white-space:normal}
 .alert-history td.bad{color:var(--bad);font-weight:600}
 .alert-strip{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--badbg);color:var(--text);border:1px solid var(--bad);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:14px}
@@ -5721,7 +5721,7 @@ async function loadChanges() {
     h("div", { class: "changes-actions" },
       data.items.length > CHANGES_TOP ? h("button", { type: "button", onclick: () => { changesAll = !changesAll; loadChanges(); } },
         changesAll ? "Show fewer" : `Show all (${data.items.length})`) : null,
-      h("button", { type: "button", onclick: gotIt }, "Got it")));
+      h("button", { type: "button", class: "primary", onclick: gotIt }, "Got it")));
   box.hidden = false;
 }
 function refreshStatus() {
