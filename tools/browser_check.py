@@ -5991,6 +5991,58 @@ def calendar_panel_checks(browser, url):
         ctx.close()
 
 
+def install_checks(browser, url):
+    """#27 (home screen install): the page links the manifest and icons, the manifest lists the icons, the service worker
+    registers on a secure page, and with the server gone a page opens the offline screen (no saved figures). /api/ is never
+    answered from a cache. Sample data only. The network is cut by stopping a private server, since Playwright's offline switch
+    does not stop requests to 127.0.0.1."""
+    own_srv, own_url = serve_static()
+    own_url = own_url.replace("/index.html", "/")
+    ctx, page, errors = new_page(browser, 390, 844, theme="light", touch=True)
+    page.goto(own_url + "index.html")
+    head = page.evaluate("""() => ({
+        manifest: document.querySelector('link[rel=manifest]')?.getAttribute('href'),
+        icon: document.querySelector('link[rel=apple-touch-icon]')?.getAttribute('href'),
+        viewportFit: /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]').content),
+        secure: window.isSecureContext })""")
+    check("install: the page links the manifest and the Apple touch icon", head["manifest"] == "manifest.webmanifest" and head["icon"] == "icons/apple-touch-icon.png", str(head))
+    check("install: the viewport lets content reach the notch edges", head["viewportFit"])
+    man = page.evaluate("""async () => {
+        const m = await (await fetch('manifest.webmanifest')).json();
+        const icons = await Promise.all(m.icons.map(async i => [i.purpose, (await fetch(i.src)).status]));
+        return { display: m.display, start: m.start_url, icons };
+    }""")
+    check("install: the manifest opens standalone from ./", man["display"] == "standalone" and man["start"] == "./", str(man))
+    check("install: every manifest icon loads", all(s == 200 for _, s in man["icons"]), str(man["icons"]))
+    check("install: the page is a secure context here, so the service worker can register", head["secure"])
+    page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
+    own_srv.shutdown(); own_srv.server_close()  # the network is gone
+    page.goto(own_url + "?offline-check")
+    page.wait_for_selector("text=You're not on the home network", timeout=10000)
+    shown = page.locator("h1").inner_text()
+    check("install: with no network the offline screen opens", "not on the home network" in shown, shown)
+    btn = page.get_by_role("button", name="Try again").bounding_box()
+    check("install: the Try again button is at least 44 px high on touch", btn is not None and btn["height"] >= 44, str(btn))
+    check("install: the offline screen fits a phone", overflow_of(page) <= 0, str(overflow_of(page)))
+    api = page.evaluate("""async () => { try { await fetch('api/state'); return 'answered'; } catch (e) { return 'refused'; } }""")
+    stored = page.evaluate("""async () => { const out = []; for (const n of await caches.keys()) { for (const r of await (await caches.open(n)).keys()) out.push(new URL(r.url).pathname); } return out; }""")
+    check("install: the worker stores only the offline screen and its icon, never /api/",
+          api == "refused" and stored and not any(x.startswith("/api/") for x in stored) and all(x.endswith(("/offline.html", "/icons/icon-192.png")) for x in stored), str(stored))
+    ctx.close()
+    # desktop: the same screen on a wide window, with a fresh worker
+    srv2, url2 = serve_static()
+    base2 = url2.replace("/index.html", "/")
+    ctx, page, errors = new_page(browser, 1280, 900)
+    page.goto(base2 + "index.html")
+    page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
+    srv2.shutdown(); srv2.server_close()
+    page.goto(base2 + "?offline-desktop")
+    page.wait_for_selector("text=You're not on the home network", timeout=10000)
+    check("install: the offline screen fits a desktop window", overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+    own_srv.server_close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6031,6 +6083,7 @@ def main():
             "bindery-card": lambda: bindery_card_checks(browser, url),
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "button-size": lambda: button_size_checks(browser, url),
+            "install": lambda: install_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
