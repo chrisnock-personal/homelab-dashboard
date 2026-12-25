@@ -1893,7 +1893,8 @@ def create_app(
     def backup_targets() -> dict[str, Path]:
         """The data file for each name in a backup. Names in an archive are only ever matched against this list."""
         return {"people.json": Path(people_file), "bookmarks.json": Path(bookmarks_file), "chores.json": Path(chores_file),
-                "events.json": Path(events_file), "smarthome.json": Path(smarthome_file)}
+                "events.json": Path(events_file), "smarthome.json": Path(smarthome_file),
+                "restore_tests.json": Path(restore_tests_file)}
 
     def backup_counts() -> dict[str, Optional[int]]:
         counts: dict[str, Optional[int]] = {}

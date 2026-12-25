@@ -224,3 +224,24 @@ def test_certificate_memory_is_not_in_the_backup_and_is_refused_if_offered(tmp_p
         archive_out.writestr("certificates.json", b"[]")
     with pytest.raises(backup_archive.RestoreError):
         backup_archive.inspect(offered.getvalue())
+
+
+RESTORE_RECORDS = json.dumps({"version": 1, "records": {"Proxy": {"at": 1.0, "date": "2026-01-01", "ok": True,
+                                                                  "scope": "stored", "words": "", "who": "Owner"}}}).encode()
+
+
+def test_restore_test_records_are_in_the_archive_checked_and_restored(tmp_path):
+    archive = backup_archive.build({"restore_tests.json": RESTORE_RECORDS}, {})
+    preview = backup_archive.inspect(archive)
+    assert preview["contents"]["restore_tests.json"] == RESTORE_RECORDS
+    assert backup_archive.count_of("restore_tests.json", RESTORE_RECORDS) == 1
+    target = tmp_path / "restore_tests.json"
+    backup_archive.restore(preview, {"restore_tests.json": target})
+    assert target.read_bytes() == RESTORE_RECORDS
+
+
+def test_a_damaged_restore_test_file_is_refused_before_anything_is_written():
+    with pytest.raises(backup_archive.RestoreError):
+        backup_archive.count_of("restore_tests.json", b'{"version": 1, "records": {"Proxy": {"at": "soon"}}}')
+    with pytest.raises(backup_archive.RestoreError):
+        backup_archive.count_of("restore_tests.json", b"not json")

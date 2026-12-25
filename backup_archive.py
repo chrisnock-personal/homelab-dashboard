@@ -28,11 +28,11 @@ MAX_BYTES = 20 * 1024 * 1024  # a whole archive, in bytes
 MAX_MEMBER_BYTES = 10 * 1024 * 1024
 # certificates.json is left out on purpose: it is the certificate checker's memory, held in the running process,
 # so a restored copy would be ignored or overwritten at the next save.
-RESTORED = ("people.json", "bookmarks.json", "chores.json", "events.json", "smarthome.json")
+RESTORED = ("people.json", "bookmarks.json", "chores.json", "events.json", "smarthome.json", "restore_tests.json")
 REFERENCE_ONLY = ("settings.json",)
 LABELS = {
     "people.json": "People and PIN hashes", "bookmarks.json": "Bookmarks", "chores.json": "Chores",
-    "events.json": "Calendar events", "smarthome.json": "Smart home",
+    "events.json": "Calendar events", "smarthome.json": "Smart home", "restore_tests.json": "Restore test records",
     "settings.json": "Settings (shown only, not restored)",
 }
 
@@ -77,6 +77,9 @@ def count_of(name: str, raw: bytes) -> int:
             import smarthome
             home = smarthome.parse_home(json.loads(raw.decode("utf-8")))
             return len(home.items) + len(home.people)
+        if name == "restore_tests.json":
+            import restore_tests
+            return restore_tests.count_bytes(raw)
         data = json.loads(raw.decode("utf-8-sig"))
         key = {"people.json": "people", "chores.json": "chores", "events.json": "events"}[name]
         items = data.get(key) if isinstance(data, dict) else None
