@@ -344,6 +344,24 @@ class HomeAssistant:
             raise HomeAssistantError("reply", unexpected_reply(HOME_ASSISTANT).text)
         return {entry["entity_id"]: entry for entry in data if isinstance(entry, dict) and isinstance(entry.get("entity_id"), str)}
 
+    async def calendar_list(self) -> list[dict[str, str]]:
+        """The calendars Home Assistant has: entity id and the name it shows. Used by Settings (#29)."""
+        reply = await self._send("GET", "/api/calendars", TIMEOUT)
+        if reply.status_code >= 400:
+            raise HomeAssistantError("reply", f"Home Assistant could not list its calendars (HTTP {reply.status_code}). Check HA_URL")
+        try:
+            data = reply.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, list):
+            raise HomeAssistantError("reply", unexpected_reply(HOME_ASSISTANT).text)
+        out = []
+        for item in data:
+            if isinstance(item, dict) and isinstance(item.get("entity_id"), str) and item["entity_id"].startswith("calendar."):
+                name = item.get("name") if isinstance(item.get("name"), str) else item["entity_id"]
+                out.append({"entity": item["entity_id"], "name": name[:80]})
+        return out
+
     async def calendar_events(self, entity_id: str, start: str, end: str) -> list[dict[str, Any]]:
         """Events of one calendar between two ISO times, as Home Assistant reports them (repeats already expanded)."""
         reply = await self._send("GET", f"/api/calendars/{entity_id}", TIMEOUT, params={"start": start, "end": end})

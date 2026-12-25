@@ -1650,6 +1650,7 @@ def activity_log_checks(browser, url):
         {"id": "a3", "time": now - 60, "who": "Sam", "target": "lab-vm-b on pve-02", "action": "reboot", "ok": None, "result": "Unknown: the dashboard stopped before the result was written"},
     ]
     admin = {"/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}, "/api/activity": {"items": entries},
+             "/api/calendar/sources": {"calendars": [], "available": [], "available_error": "", "people": [], "saved": True},
              "/api/people": {"items": []}, "/api/config/settings": {"store_ok": True, "error": "", "items": []},
              "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
              "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}}
@@ -5844,6 +5845,9 @@ def outside_calendar_checks(browser, url):
     check("outside: no Edit or Delete for a Home Assistant event", page.get_by_role("button", name="Edit Parents evening").count() == 0
           and page.get_by_role("button", name="Delete Parents evening").count() == 0)
     check("outside: a fresh copy shows no warning", page.locator("#family-view [role=status]").count() == 0)
+    if os.environ.get("PR265_SHOTS"):
+        pathlib.Path(os.environ["PR265_SHOTS"]).mkdir(parents=True, exist_ok=True)
+        page.locator("#family-view").screenshot(path=os.path.join(os.environ["PR265_SHOTS"], "month-desktop.png"))
     check("outside 1280px: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
@@ -5867,7 +5871,80 @@ def outside_calendar_checks(browser, url):
     install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar_with("ok"), "/api/session": member})
     open_day(page)
     check("outside 390px: the calendar with an outside event still fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    if os.environ.get("PR265_SHOTS"):
+        page.locator("#family-view").screenshot(path=os.path.join(os.environ["PR265_SHOTS"], "month-phone.png"))
     check("outside 390px: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+
+def calendar_source_checks(browser, url):
+    """#29 (Bob's review of #265): an admin picks the Home Assistant calendar and the person by name in Settings;
+    Save sends the ids, the list shows names, and the block fits a phone. Sample data only (Ann, Sam, Family).
+    Set PR265_SHOTS to a folder to save the screenshots for the owner's review."""
+    shots = pathlib.Path(os.environ["PR265_SHOTS"]) if os.environ.get("PR265_SHOTS") else None
+    admin = {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}
+    people = {"items": [{"id": "p1", "name": "Ann", "colour": "#cc6633", "admin": True}, {"id": "p2", "name": "Sam", "colour": "#3366cc", "admin": False}]}
+    state = {"calendars": []}
+    sent = []
+    family = [{"entity": "calendar.family", "name": "Family"}, {"entity": "calendar.school_term", "name": "School term"}]
+
+    def sources_reply():
+        names = {p["id"]: p["name"] for p in people["items"]}
+        return {"calendars": [{"entity": c["entity"], "person_id": c["person_id"], "person_name": names.get(c["person_id"], "Former member")}
+                              for c in state["calendars"]],
+                "available": family, "available_error": "", "people": [{"id": p["id"], "name": p["name"]} for p in people["items"]], "saved": True}
+
+    def handle(route, request):
+        body = request.post_data_json if request.post_data else None
+        sent.append((request.method, urlparse(request.url).path, body))
+        if request.method == "PUT":
+            state["calendars"] = body["calendars"]
+            return route.fulfill(json={"ok": True, "calendars": len(body["calendars"])})
+        return route.fulfill(json=sources_reply())
+
+    def open_services(page):
+        page.goto(url + "#settings")
+        page.click('.set-nav button[data-page="services"]')
+        page.wait_for_selector('[data-card="ha-calendars"]')
+
+    overrides = {"/api/session": admin, "/api/people": people, "/api/activity": {"items": []}, "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+                 "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+                 "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}}
+
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    install_routes(page, overrides=overrides)
+    page.route("**/api/calendar/sources", handle)
+    missing = []
+    page.on("response", lambda r: missing.append(urlparse(r.url).path) if r.status >= 400 else None)
+    open_services(page)
+    card = page.locator('[data-card="ha-calendars"]')
+    check("sources: an admin sees the Home Assistant calendars block in Services", card.count() == 1)
+    page.locator('[data-card="ha-calendars"] select[aria-label="Calendar from Home Assistant"]').select_option(label="Family")
+    page.locator('[data-card="ha-calendars"] select[aria-label="Person"]').select_option(label="Sam")
+    card.get_by_role("button", name="Add calendar").click()
+    card.get_by_role("button", name="Save calendars").click()
+    page.wait_for_function("() => document.querySelector('[data-card=\"ha-calendars\"] .card')")
+    put = [b for m, p, b in sent if m == "PUT"]
+    check("sources: Save sends the calendar id and the person id", put == [{"calendars": [{"entity": "calendar.family", "person_id": "p2"}]}], str(put))
+    shown = card.inner_text()
+    check("sources: the list shows the calendar and person by name, not id", "Family" in shown and "for Sam" in shown and "calendar.family" not in shown and "p2" not in shown, shown[:200])
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+        page.wait_for_timeout(500)  # Save re-draws Settings; let it settle before the picture
+        page.locator('[data-card="ha-calendars"]').screenshot(path=str(shots / "setting-desktop.png"))
+    check("sources 1280px: no console errors", not errors, "; ".join(errors[:2]) + " " + str(sorted(set(missing))))
+    ctx.close()
+
+    ctx, page, errors = new_page(browser, 390, 844, theme="light", touch=True)
+    install_routes(page, overrides=overrides)
+    page.route("**/api/calendar/sources", handle)
+    open_services(page)
+    page.locator('[data-card="ha-calendars"]').scroll_into_view_if_needed()
+    check("sources 390px: the calendar block fits the width", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    if shots:
+        page.wait_for_timeout(300)
+        page.locator('[data-card="ha-calendars"]').screenshot(path=str(shots / "setting-phone.png"))
+    check("sources 390px: no console errors", not errors, "; ".join(errors[:2]))
     ctx.close()
 
 
@@ -5949,6 +6026,7 @@ def main():
             "family": lambda: family_checks(browser, url),
             "chore-nudge": lambda: chore_nudge_checks(browser, url),
             "outside-calendar": lambda: outside_calendar_checks(browser, url),
+            "calendar-sources": lambda: calendar_source_checks(browser, url),
             "shots": lambda: overview_shots(browser, url),
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),

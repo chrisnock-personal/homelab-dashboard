@@ -135,6 +135,8 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | PATCH | `/api/calendar/events/{event_id}` | Owner or admin | Changes an event. |
 | DELETE | `/api/calendar/events/{event_id}` | Owner or admin | Removes an event. |
 | GET | `/api/calendar/backup` | Admin | Downloads the calendar events file. |
+| GET | `/api/calendar/sources` | Admin | Lists the Home Assistant calendars that can be picked, and the ones in use. |
+| PUT | `/api/calendar/sources` | Admin | Replaces the Home Assistant calendars shown on the family calendar (calendar and person). Applies at once. |
 
 ## Smart home
 

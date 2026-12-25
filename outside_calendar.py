@@ -1,17 +1,19 @@
 """Read-only events from Home Assistant calendars, shown next to the family's own events (#29).
 
-HA_CALENDARS in .env lists calendar entities and the person each belongs to, for example
-"calendar.family=ann, calendar.school=sam". Events are read on the server with the existing HA token, kept for
-15 minutes, and shown only to signed-in people. When HA cannot be reached, the last copy is shown with its age.
-Times are the wall-clock times Home Assistant reports; all-day ends are exclusive in HA and are stored inclusive here."""
+Each calendar is paired with the person it belongs to. The pairs are chosen in Settings > Services > Home Assistant
+and saved in the settings database; HA_CALENDARS in .env is the first-start value. Events are read on the server with
+the existing HA token, kept for 15 minutes, and shown only to signed-in people. When HA cannot be reached, the last
+copy is shown with its age. Times are the wall-clock times Home Assistant reports; all-day ends are exclusive in HA
+and are stored inclusive here."""
 from __future__ import annotations
 
 import hashlib
 import logging
 import re
 import time
+from collections import OrderedDict
 from datetime import date, datetime, time as clock_time, timedelta
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypeVar
 
 from smarthome import HomeAssistant, HomeAssistantError
 
@@ -21,10 +23,14 @@ CALENDAR_RE = re.compile(r"^calendar\.[a-z0-9_]{1,80}$")
 PERSON_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 CACHE_SECONDS = 15 * 60   # a fresh copy is kept this long
 RETRY_SECONDS = 60        # after a failure, wait this long before asking Home Assistant again
+MAX_CACHE_ENTRIES = 64    # one entry per calendar per month viewed; the oldest is dropped first
+MAX_HA_CALENDARS = 8      # the most calendars the family calendar reads
 MAX_TITLE = 80
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 Pairs = tuple[tuple[str, str], ...]
+K = TypeVar("K")
+V = TypeVar("V")
 
 
 def parse_calendars(text: str) -> Pairs:
@@ -39,7 +45,12 @@ def parse_calendars(text: str) -> Pairs:
             log.warning("HA_CALENDARS entry skipped (it must look like calendar.family=person-id): %r", part[:60])
             continue
         pairs.append((entity, person))
-    return tuple(pairs)
+    return tuple(pairs[:MAX_HA_CALENDARS])
+
+
+def format_calendars(pairs: Pairs) -> str:
+    """The stored text form of the pairs: calendar.entity=person-id, comma separated."""
+    return ",".join(f"{entity}={person}" for entity, person in pairs)
 
 
 def calendar_label(entity: str) -> str:
@@ -99,15 +110,24 @@ def to_event(raw: dict[str, Any], entity: str, person_id: str) -> Optional[dict[
     }
 
 
+def remember(store: "OrderedDict[K, V]", key: K, value: V) -> None:
+    """Stores a value and drops the oldest entries beyond MAX_CACHE_ENTRIES, so the caches cannot grow without limit."""
+    store[key] = value
+    store.move_to_end(key)
+    while len(store) > MAX_CACHE_ENTRIES:
+        store.popitem(last=False)
+
+
 class OutsideCalendars:
-    """Reads the configured calendars for one month grid. `source()` gives the current HA client and the pairs,
-    so a token change in the settings page is picked up at once."""
+    """Reads the configured calendars for one month grid. `source()` returns the current Home Assistant client and the
+    pairs on each call. Settings saves rebuild the pairs at once. A new HA token is used at once (the token change
+    rebuilds the client). A new HA address needs a restart, like the other Smart home settings."""
 
     def __init__(self, source: Callable[[], tuple[Optional[HomeAssistant], Pairs]], clock: Callable[[], float] = time.monotonic):
         self._source = source
         self._clock = clock
-        self._copies: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]]]] = {}
-        self._failed: dict[tuple[str, str, str], tuple[float, str]] = {}
+        self._copies: OrderedDict[tuple[str, str, str], tuple[float, list[dict[str, Any]]]] = OrderedDict()
+        self._failed: OrderedDict[tuple[str, str, str], tuple[float, str]] = OrderedDict()
 
     async def grid(self, first: date, last: date) -> dict[str, Any]:
         """{"events": [...], "calendars": [...]}. Events are plain dicts for the grid; calendars give each one's state."""
@@ -137,11 +157,11 @@ class OutsideCalendars:
                 try:
                     raw = await client.calendar_events(entity, start, end)
                     items = [e for e in (to_event(r, entity, person_id) for r in raw) if e is not None]
-                    self._copies[key] = (now, items)
+                    remember(self._copies, key, (now, items))
                     self._failed.pop(key, None)
                     age, state = 0.0, "ok"
                 except HomeAssistantError as exc:
-                    self._failed[key] = (now, str(exc))
+                    remember(self._failed, key, (now, str(exc)))
                     log.warning("Outside calendar %s could not be read: %s", entity, exc.kind)
                     if copy:
                         items, age, state = copy[1], now - copy[0], "stale"

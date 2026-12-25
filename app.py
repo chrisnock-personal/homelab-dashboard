@@ -91,7 +91,13 @@ from events import EventStore, expand, month_grid, parse_month
 from people import (
     PeopleError, PeopleStore, SetupCode, SignInGuard, Sessions, PIN_RE, SESSION_DAYS,
 )
-from outside_calendar import OutsideCalendars, parse_calendars
+from outside_calendar import (
+    CALENDAR_RE,
+    MAX_HA_CALENDARS,
+    OutsideCalendars,
+    format_calendars,
+    parse_calendars,
+)
 from smarthome import (
     POWER_WAIT_SECONDS,
     SETTLE_SECONDS,
@@ -3009,6 +3015,58 @@ def create_app(
         name = f"homelab-calendar-{datetime.now():%Y-%m-%d}.json"
         headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
         return JSONResponse({"version": 1, "events": events.raw()}, headers=headers)
+
+    def calendar_sources_view(available: list[dict[str, str]], available_error: str) -> dict[str, Any]:
+        names = {p["id"]: p["name"] for p in people.list()}
+        return {
+            "calendars": [{"entity": entity, "person_id": person_id, "person_name": names.get(person_id, "Former member")}
+                          for entity, person_id in settings.ha_calendars],
+            "available": available, "available_error": available_error,
+            "people": [{"id": p["id"], "name": p["name"]} for p in people.list()],
+            "saved": settings_db is not None,
+        }
+
+    @app.get("/api/calendar/sources")
+    async def get_calendar_sources(request: Request) -> dict[str, Any]:
+        """Settings (#29): which Home Assistant calendars the family calendar reads, and whom each belongs to. Admins only."""
+        require_admin(request)
+        if ha_client is None:
+            return calendar_sources_view([], "Home Assistant is not set up. Add HA_URL and HA_TOKEN first.")
+        try:
+            available = await ha_client.calendar_list()
+        except HomeAssistantError as exc:
+            return calendar_sources_view([], str(exc))
+        return calendar_sources_view(available, "")
+
+    @app.put("/api/calendar/sources")
+    async def save_calendar_sources(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Replaces the list. Applies at once, no restart. Each calendar appears once; a person must be a current person."""
+        person = require_admin(request)
+        rows = body.get("calendars")
+        if not isinstance(rows, list) or len(rows) > MAX_HA_CALENDARS:
+            raise HTTPException(status_code=400, detail=f"Send a list of up to {MAX_HA_CALENDARS} calendars")
+        known = {p["id"] for p in people.list()}
+        pairs: list[tuple[str, str]] = []
+        for row in rows:
+            entity = row.get("entity") if isinstance(row, dict) else None
+            person_id = row.get("person_id") if isinstance(row, dict) else None
+            if not isinstance(entity, str) or not CALENDAR_RE.match(entity) or not isinstance(person_id, str) or person_id not in known:
+                raise HTTPException(status_code=400, detail="Each calendar needs a calendar from Home Assistant and a person from the list")
+            if entity in {e for e, _ in pairs}:
+                raise HTTPException(status_code=400, detail="A calendar can be chosen only once")
+            pairs.append((entity, person_id))
+        if settings_db is None:
+            raise HTTPException(status_code=503, detail="The settings database is not available, so nothing can be saved. Settings come from .env.")
+        entry = action_started(request, "Setting HA_CALENDARS", "change")
+        try:
+            settings_db.set("HA_CALENDARS", format_calendars(tuple(pairs)), source="settings", changed_by=person["name"])
+        except config_store.ConfigStoreError:
+            failure = HTTPException(status_code=503, detail="The settings database could not be written. Nothing was saved.")
+            action_finished(entry, failure)
+            raise failure
+        action_finished(entry)
+        reload_settings()
+        return {"ok": True, "calendars": len(pairs)}
 
     @app.get("/api/smarthome")
     async def get_smarthome():
