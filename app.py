@@ -960,7 +960,20 @@ def create_app(
                            for b in list_backups()["items"]]
         except HTTPException:
             backup_rows = None  # the backup list could not be read this time: keep the last known
-        return {"vms": vm_rows, "containers": containers, "backups": backup_rows, "sources": sources}
+        # Finished VM power tasks (start, stop, reboot) from each Proxmox host that answered for VMs (#21). Read only.
+        # A host that cannot answer adds nothing this time; if none answers, the task list is treated as unread.
+        task_rows: list[dict[str, Any]] = []
+        tasks_read = False
+        for name in pve_names:
+            if name in qemu_bad:
+                continue
+            try:
+                task_rows.extend(pve_call("GET", "/nodes/{node}/tasks?source=all&limit=200", HINT_SYS_AUDIT, host=name) or [])
+                tasks_read = True
+            except HTTPException:
+                log.info("task list not read from one Proxmox host this time")
+        return {"vms": vm_rows, "containers": containers, "backups": backup_rows, "sources": sources,
+                "tasks": task_rows if tasks_read else None}
 
     change_watcher = ChangeWatcher(change_store, collect_changes, interval=CHANGES_INTERVAL, gap_seconds=3 * CHANGES_INTERVAL)
 

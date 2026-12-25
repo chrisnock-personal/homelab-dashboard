@@ -156,6 +156,38 @@ def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, 
     return out
 
 
+# ---- Proxmox task history (#21) ------------------------------------------------------------
+# Only finished VM power tasks that ended OK. A failed start, or one still running, is not a change.
+TASK_KINDS = {"qmstart": "started", "qmstop": "stopped", "qmshutdown": "stopped", "qmreboot": "restarted"}
+TASKS_SEEN_KEPT = 500        # task IDs remembered, so a task is written once
+
+
+def task_events(rows: Optional[Iterable[dict[str, Any]]], names: dict[str, str], t: float,
+                seen: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Change lines for finished Proxmox tasks not seen before. `rows` is None when the task list could not be read:
+    then nothing is written and the seen list stays as it was. `names` maps a VM ID to its name; unknown IDs show as "VM <id>"."""
+    if rows is None:
+        return [], list(seen)
+    known = set(seen)
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        upid = str(row.get("upid") or "")
+        if not upid or upid in known:
+            continue
+        known.add(upid)
+        seen = seen + [upid]
+        kind = TASK_KINDS.get(str(row.get("type") or ""))
+        if kind is None or row.get("status") != "OK":
+            continue
+        vmid = str(row.get("id") or "")
+        if not vmid:
+            continue
+        when = row.get("endtime") or row.get("starttime") or t
+        out.append({"time": float(when), "kind": kind, "target": TARGETS["vm"],
+                    "subject": _clip(names.get(vmid, f"VM {vmid}")), "detail": ""})
+    return out, seen[-TASKS_SEEN_KEPT:]
+
+
 # ---- store ---------------------------------------------------------------------------------
 
 class ChangeStore:
@@ -246,7 +278,17 @@ class ChangeWatcher:
         # Items of an unreadable source are carried over from the last snapshot even across a gap.
         snapshot = build_snapshot(last_snapshot, data.get("vms", []), data.get("containers", []), data.get("backups"), data["sources"])
         if prev is not None:
-            events = diff(prev, snapshot, t)
+            events = events + diff(prev, snapshot, t)
+        # Proxmox task history (#21): a start or stop between two checks shows even if the state looks the same at both ends.
+        # The first snapshot only records which tasks exist, like it records the starting state.
+        names = {str(row["vmid"]): row["name"] for row in data.get("vms", []) if "vmid" in row and "name" in row}
+        seen_before = list(last_snapshot.get("tasks_seen", [])) if last_snapshot else []
+        task_lines, seen_now = task_events(data.get("tasks"), names, t, seen_before)
+        if last_snapshot is None:
+            task_lines = []
+        have = {(e["kind"], e["subject"]) for e in events}
+        events = events + [e for e in task_lines if (e["kind"], e["subject"]) not in have]  # the state diff already said it
+        snapshot["tasks_seen"] = seen_now
         self.store.save(snapshot, t, events)
         return events
 
