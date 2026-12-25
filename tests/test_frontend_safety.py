@@ -16,7 +16,7 @@ def test_only_http_links_are_built():
 
 
 def test_page_has_mobile_viewport_and_phone_layout():
-    assert 'name="viewport" content="width=device-width, initial-scale=1"' in PAGE
+    assert 'name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"' in PAGE
     assert re.search(r"@media \(max-width:720px\)", PAGE)
 
 

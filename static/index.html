@@ -2,8 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0C1424" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F5F8FC" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Homelab</title>
 <style>
 :root{--bg:#0C1424;--surface:#131E33;--surface2:#1A2742;--border:rgba(234,241,251,.10);--text:#EAF1FB;--text2:#AFC0D8;--muted:#8597B2;--accent:#6AA8F5;--on:#0C1424;--warn:#F29A54;--warnbg:rgba(242,154,84,.15);--good:#4FC38D;--goodbg:rgba(79,195,141,.15);--bad:#F07178;--badbg:rgba(240,113,120,.15);--bar:#2E4A75}
@@ -12,6 +17,8 @@
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none !important}
 body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+/* Notch and rounded corners on an installed phone app (#27). Zero in a normal browser, so nothing moves there. */
+html{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 h1,h2,h3{font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 button,input,select{font:inherit;color:inherit}
@@ -5088,11 +5095,15 @@ function linkedSection() {
   const el = $(location.hash.slice(1));
   return el && ($("top").contains(el) || $("services-view").contains(el)) ? el : null;
 }
+/* The installed app (#27) reopens on the tab used last. A normal browser visit does not use or change this. */
+const TAB_HASH_RE = /^#(bookmarks|infrastructure|metrics|services|backups|home|family|settings)$/;
+function isInstalledApp() { return matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }
 function showView() {
   const linked = linkedSection();
   const next = linked ? linked.closest("main").dataset.view : location.hash === "#services" ? "services" : location.hash === "#backups" ? "backups" : location.hash === "#metrics" || location.hash === "#infrastructure" ? "metrics" : location.hash === "#settings" ? "settings" : location.hash === "#home" ? "home" : location.hash === "#family" ? "family" : "bookmarks";
   if (next === currentView) return;
   currentView = next;
+  if (isInstalledApp() && TAB_HASH_RE.test(location.hash)) { try { localStorage.setItem("homelab_last_tab", location.hash); } catch (_) {} }
   closeConfirm(); closeLogs(); closeDisk(); closeForm();
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== next; });
   paintGate();
@@ -5580,6 +5591,11 @@ document.addEventListener("keydown", (e) => {
 initTheme();
 $("person-button").addEventListener("click", personButton);
 initSections();
+if (isInstalledApp() && !location.hash) {
+  let last = null;
+  try { last = localStorage.getItem("homelab_last_tab"); } catch (_) {}
+  if (last && TAB_HASH_RE.test(last)) history.replaceState(null, "", last);
+}
 setDefaultOpen("cleanup", false); // folded until the viewer opens it
 checkConfigStore();
 const firstLoad = loadSession().then(() => { refreshAll(); loadCurrentView(); }); // protected sources wait for the session (#108)
@@ -5683,6 +5699,10 @@ document.addEventListener("visibilitychange", refreshStatus);
   if (window.ResizeObserver) new ResizeObserver(apply).observe(header);
   else window.addEventListener("resize", apply);
 })();
+</script>
+<script>
+// Install support (#27): the offline screen needs a secure page (https or localhost). On plain http nothing is registered.
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("./sw.js");
 </script>
 </body>
 </html>
