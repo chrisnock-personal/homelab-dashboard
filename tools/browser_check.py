@@ -1158,6 +1158,114 @@ def container_history_checks(browser, url):
     ctx.close()
 
 
+def csv_export_checks(browser, url):
+    """Issue #31: Export CSV for the VM, container, disk and storage lists. The file holds what is on screen (the
+    filter applies), units in the headings, the read time, an empty cell for a missing value (never 0), names with
+    commas, quotes and line breaks, a formula-like name guarded, and the old-data column. The notice sits next to
+    the VM and container buttons only. Sample data only (vm_example, lab-vm-b, 192.0.2.x)."""
+    import csv
+    import io
+
+    def rows_of(path):
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+        return list(csv.reader(io.StringIO(text))), text
+
+    def table_from(rows):
+        start = next(i for i, r in enumerate(rows) if r and r[0] == "Name" or (r and r[0] == "Device") or (r and r[0] == "Storage"))
+        return rows[start], [r for r in rows[start + 1:] if r]
+
+    vms = [
+        {"vmid": 201, "name": 'vm_example "quoted", a', "status": "running", "cpu": 2.5, "mem": 1.2, "maxmem": 4, "uptime": 900, "mem_source": "proxmox", "mem_stale": False, "mem_age": None, "type": "vm"},
+        {"vmid": 202, "name": '=HYPERLINK("http://192.0.2.1")', "status": "stopped", "cpu": 0, "mem": None, "maxmem": 2, "uptime": 0, "mem_source": "proxmox", "mem_stale": False, "mem_age": None, "type": "vm"},
+        {"vmid": 203, "name": "lab-vm-b\nline two", "status": "running", "cpu": 1, "mem": 0.5, "maxmem": 1, "uptime": 50, "mem_source": "guest", "mem_stale": True, "mem_age": 900, "type": "lxc"},
+    ]
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/vms": vms})
+    page.goto(url + "#vms")
+    page.wait_for_selector("#vms-body .vm")
+    check("csv export: the VM export button shows once the list has rows", page.is_visible("#export-vms"))
+    check("csv export: the notice about real names and addresses sits next to the VM button", "real names and addresses" in page.inner_text("#vms .export"))
+
+    # Filter: only the matching row is exported, in the on-screen order.
+    page.fill("#filter", "lab-vm")
+    page.wait_for_function("document.querySelectorAll('#vms-body .vm').length === 1")
+    with page.expect_download() as info:
+        page.click("#export-vms")
+    rows, text = rows_of(info.value.path())
+    check("csv export: the file is named for the list", info.value.suggested_filename.startswith("vms-") and info.value.suggested_filename.endswith(".csv"), info.value.suggested_filename)
+    check("csv export: the read time is an ISO time", any(r[:1] == ["Read"] and re.match(r"\d{4}-\d{2}-\d{2}T", r[1]) for r in rows), str(rows[:2]))
+    header, data = table_from(rows)
+    check("csv export: units are in the headings", "CPU (%)" in header and "Memory used (GB)" in header and "Memory total (GB)" in header, str(header))
+    check("csv export: the filter applies (one row)", len(data) == 1, str(data))
+    check("csv export: a name with a line break and a comma stays one cell", data and data[0][header.index("Name")] == "lab-vm-b\nline two", str(data[:1]))
+    check("csv export: old memory is marked as old", data and data[0][header.index("Old data")] == "yes", str(data[:1]))
+
+    # No filter: a quoted name and a formula-like name; a missing memory value is an empty cell, not 0.
+    page.fill("#filter", "")
+    page.wait_for_function("document.querySelectorAll('#vms-body .vm').length === 3")
+    with page.expect_download() as info:
+        page.click("#export-vms")
+    rows, text = rows_of(info.value.path())
+    header, data = table_from(rows)
+    by_id = {r[header.index("VM ID")]: r for r in data}
+    check("csv export: all three rows without a filter", len(data) == 3, str(len(data)))
+    check("csv export: quotes and commas survive", by_id["201"][header.index("Name")] == 'vm_example "quoted", a', str(by_id.get("201")))
+    check("csv export: a formula-like name is guarded", by_id["202"][header.index("Name")] == "'=HYPERLINK(\"http://192.0.2.1\")", str(by_id.get("202")))
+    check("csv export: a missing value is an empty cell, never 0", by_id["202"][header.index("Memory used (GB)")] == "", str(by_id.get("202")))
+    check("csv export: an old row is marked and a fresh row is not", by_id["203"][header.index("Old data")] == "yes" and by_id["201"][header.index("Old data")] == "", str(by_id))
+    check("csv export: the on-screen order is kept", [r[header.index("VM ID")] for r in data] == ["201", "202", "203"], str([r[header.index("VM ID")] for r in data]))
+    check("csv export: no console errors on the VM path", not errors, "; ".join(errors)[:200])
+
+    # The other lists: disks and storage have no notice, their buttons show with rows.
+    check("csv export: the disk button shows", page.is_visible("#export-disks"))
+    check("csv export: no real-names notice next to the disk button", "real names" not in page.inner_text("#disks"))
+    # Storage is folded when all is well, so its button is inside the folded part until the section is opened.
+    page.click("#storage .collapse-btn")
+    page.wait_for_selector("#export-storage", state="visible")
+    check("csv export: the storage button shows once the section is open", page.is_visible("#export-storage"))
+    with page.expect_download() as info:
+        page.click("#export-disks")
+    rows, _ = rows_of(info.value.path())
+    header, data = table_from(rows)
+    check("csv export: disks has every disk and an empty cell for a missing model", len(data) == 3 and data[2][header.index("Model")] == "", str(data))
+    with page.expect_download() as info:
+        page.click("#export-storage")
+    rows, _ = rows_of(info.value.path())
+    header, data = table_from(rows)
+    check("csv export: storage has both pools with the used percentage", len(data) == 2 and "Used (%)" in header, str(data))
+    ctx.close()
+
+    # Containers: the rows match what is on screen.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page)
+    page.goto(url + "#containers")
+    wait_containers(page)
+    shown = page.locator("#ct-body tbody tr.clickable").count()
+    with page.expect_download() as info:
+        page.click("#export-containers")
+    rows, text = rows_of(info.value.path())
+    header, data = table_from(rows)
+    check("csv export: containers match the rows on screen", len(data) == shown and shown > 0, f"{len(data)} vs {shown}")
+    check("csv export: the containers notice sits next to its button", "real names and addresses" in page.inner_text("#containers .export"))
+    ctx.close()
+
+    # Empty list: no button.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/vms": []})
+    page.goto(url + "#vms")
+    page.wait_for_selector("#vms-body .empty")
+    check("csv export: no button when the list is empty", page.is_hidden("#export-vms"))
+    ctx.close()
+
+    # Phone width: the button and notice fit.
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page, overrides={"/api/vms": vms})
+    page.goto(url + "#vms")
+    page.wait_for_selector("#vms-body .vm")
+    check("csv export: phone width shows the button and notice without sideways scrolling", page.is_visible("#export-vms") and overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+
+
 def container_refresh_loop_checks(browser, url):
     """Issue #139 review: a page that opens with a refresh running must stop asking for containers once the refresh
     ends. A stateful stand-in for the server: the first read says refreshing, every later read says it is done.
@@ -5069,6 +5177,7 @@ def main():
             "container-cache": lambda: container_cache_checks(browser, url),
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "container-history": lambda: container_history_checks(browser, url),
+            "csv-export": lambda: csv_export_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "restore-record": lambda: restore_record_checks(browser, url),

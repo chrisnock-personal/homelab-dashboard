@@ -641,6 +641,8 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .cal-times[hidden] { display: none; }
 .fam-title { flex: 1; min-width: 10rem; }
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
+.export { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin: 0 0 .6rem; }
+.export[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -714,12 +716,14 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <section class="block" id="disks">
     <div class="head"><div class="head-l"><h2>Physical disks</h2></div><span class="sm" id="disks-sub">Read-only, from Proxmox</span></div>
     <div id="disks-notice"></div>
+    <div class="export"><button type="button" data-export="disks" id="export-disks">Export CSV</button></div>
     <div id="disks-body"></div>
   </section>
 
   <section class="block" id="storage">
     <div class="head"><div class="head-l"><h2>Storage space</h2></div><span class="sm" id="storage-sub">How full each Proxmox storage is</span></div>
     <div id="storage-notice"></div>
+    <div class="export"><button type="button" data-export="storage" id="export-storage">Export CSV</button></div>
     <div id="storage-body" class="grid"></div>
   </section>
 
@@ -732,6 +736,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <section class="block" id="vms">
     <div class="head"><div class="head-l"><h2>Virtual machines</h2><div class="seg" id="vm-kind" role="group" aria-label="Show" hidden><button type="button" data-kind="all" aria-pressed="true">All</button><button type="button" data-kind="vm" aria-pressed="false">VMs</button><button type="button" data-kind="lxc" aria-pressed="false">LXC</button><button type="button" data-kind="stopped" aria-pressed="false">Stopped</button></div></div><span class="sm" id="vm-sub"></span></div>
     <div id="vms-notice"></div>
+    <div class="export"><button type="button" data-export="vms" id="export-vms">Export CSV</button><span class="sm">Exports contain real names and addresses.</span></div>
     <div id="vms-body" class="grid"></div>
   </section>
 
@@ -747,6 +752,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <section class="block" id="containers">
     <div class="head"><div class="head-l"><h2>Containers</h2></div><span class="sm" id="ct-sub"></span></div>
     <div id="ct-notice"></div>
+    <div class="export"><button type="button" data-export="containers" id="export-containers">Export CSV</button><span class="sm">Exports contain real names and addresses.</span></div>
     <div id="ct-body"></div>
   </section>
 
@@ -2120,6 +2126,7 @@ function forecastText(f) {
 function forecastData() { return store.forecast && store.forecast.data || null; }
 function renderDisks() {
   const entry = store.disks;
+  rememberList("disks");
   clear($("disks-notice"), errorNotice(entry, "Disk list"));
   const items = entry && entry.data ? entry.data.items : null;
   const ahead = forecastData();
@@ -2127,6 +2134,7 @@ function renderDisks() {
     + (ahead ? `. System disk: ${forecastText(ahead.system)}` : "");
   if (!items) { clear($("disks-body"), entry && entry.error ? null : h("div", { class: "empty" }, "Loading disks…")); return; }
   if (!items.length) { clear($("disks-body"), h("div", { class: "empty" }, "Proxmox reported no disks for this node.")); return; }
+  rememberList("disks", "Physical disks (Proxmox)", DISK_EXPORT, items, entry.at);
   diskRows = items;
   const rows = items.map((d, i) => {
     const health = d.health ? String(d.health) : null;
@@ -2197,11 +2205,13 @@ function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
 /* Storage */
 function renderStorage() {
   const entry = store.storage;
+  rememberList("storage");
   setDefaultOpen("storage", !!(entry && entry.error)); // folded while loading or when all is well
   clear($("storage-notice"), errorNotice(entry, "Storage list"));
   if (!entry || (!entry.data && !entry.error)) { setFoldState("storage", "", "", ""); clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
   if (!entry.data) { setFoldState("storage", "bad", "Could not be read", ""); clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
   const items = entry.data.items || [];
+  rememberList("storage", "Storage (Proxmox)", STORAGE_EXPORT, items, entry.at);
   const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
   setDefaultOpen("storage", nearlyFull > 0 || !items.length || !!entry.error); // a pool at 85% or more needs a look
   const state = entry.error ? ["bad", "Could not be read"] : !items.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", "Nearly full"] : ["good", "All good"];
@@ -2287,6 +2297,7 @@ function vmRank(vm, M) {
 }
 function renderVms() {
   const entry = store.vms;
+  rememberList("vms");
   const notes = store.lxcNotes && store.lxcNotes.data && store.lxcNotes.data.lxc_errors || [];
   setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
   clear($("vms-notice"), errorNotice(entry, "VM list"), oldHostNote(), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
@@ -2297,6 +2308,7 @@ function renderVms() {
   $("vm-kind").hidden = !anyLxc;
   if (!anyLxc) vmShow = "all";
   const list = all.filter(v => matchesFilter(v.name, v.vmid, v.status, vmKind(v)) && (vmShow === "all" || (vmShow === "stopped" ? v.status !== "running" : (v.type || "vm") === vmShow)));
+  rememberList("vms", "Virtual machines", VM_EXPORT, list, entry.at, v => !!v.mem_stale);
   const M = hourlyMatch();
   // A VM that is fine on its own still needs attention when its hourly verdict or a linked machine says so (#217 review).
   const vmRanks = all.map(v => vmRank(v, M));
@@ -2570,6 +2582,61 @@ $("history-pause").addEventListener("click", toggleHistoryPause);
 $("history-csv").addEventListener("click", historyCsv);
 $("history-close").addEventListener("click", closeHistory);
 
+/* CSV of a list as it is on screen (#31): same filter and order, units in the headings, empty cells for
+   missing values (never 0), and the read time in the file. Names are guarded by csvCell (#15). */
+const listExports = {};
+function rememberList(key, title, columns, rows, readAt, isOld) {
+  const btn = $(`export-${key}`);
+  const wrap = btn && btn.parentElement;
+  const shown = rows || [];
+  if (wrap) wrap.hidden = !shown.length;
+  listExports[key] = shown.length ? { title, columns: isOld ? [...columns, { label: "Old data", get: r => (isOld(r) ? "yes" : "") }] : columns, rows: shown, readAt: readAt || null, old: !!isOld && shown.some(isOld) } : null;
+}
+function listCsv(key) {
+  const e = listExports[key];
+  if (!e) return;
+  const lines = [
+    ["List", e.title],
+    ["Read", e.readAt ? new Date(e.readAt).toISOString() : "not reported"],
+    ["Time zone", "UTC (times are ISO 8601)"],
+    ["Old data in this file", e.old ? "yes" : "no"],
+    [],
+    e.columns.map(c => c.label),
+    ...e.rows.map(r => e.columns.map(c => { const v = c.get(r); return v === null || v === undefined ? "" : v; })),
+  ];
+  const text = lines.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const fileName = `${key}-${stamp}.csv`;
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Saved ${fileName}`);
+}
+const DISK_EXPORT = [
+  { label: "Device", get: d => d.device }, { label: "Model", get: d => d.model }, { label: "Connection", get: d => d.type },
+  { label: "Size (GB)", get: d => d.size_gb }, { label: "Used for", get: d => d.used }, { label: "Health", get: d => d.health },
+  { label: "Wear", get: d => d.wear },
+];
+const STORAGE_EXPORT = [
+  { label: "Storage", get: s => s.storage }, { label: "Type", get: s => s.type }, { label: "Content", get: s => s.content },
+  { label: "Active", get: s => (s.active ? "yes" : "no") }, { label: "Used (%)", get: s => s.used_pct },
+  { label: "Used (GB)", get: s => s.used_gb }, { label: "Total (GB)", get: s => s.total_gb },
+];
+const VM_EXPORT = [
+  { label: "Name", get: v => v.name }, { label: "VM ID", get: v => v.vmid }, { label: "Type", get: v => v.type || "vm" },
+  { label: "Status", get: v => v.status }, { label: "CPU (%)", get: v => v.cpu }, { label: "Memory used (GB)", get: v => v.mem },
+  { label: "Memory total (GB)", get: v => v.maxmem },
+];
+const CT_EXPORT = [
+  { label: "Name", get: c => c.name }, { label: "Image", get: c => c.image }, { label: "Runs on", get: c => c.host },
+  { label: "Host address", get: c => c.host_ip }, { label: "State", get: c => c.status }, { label: "CPU (%)", get: c => c.cpu },
+  { label: "Memory", get: c => c.mem_usage }, { label: "Memory (%)", get: c => c.mem_pct },
+  { label: "Open ports", get: c => (c.ports || []).map(p => `${p.host_port}/${p.protocol}`).join(" ") },
+];
+for (const b of document.querySelectorAll("button[data-export]")) b.addEventListener("click", () => listCsv(b.dataset.export));
+
 /* Clean-up candidates: read only, read when Check is pressed (see cleanup.py) */
 function fmtBytesCU(n) {
   if (n === null || n === undefined) return "not reported";
@@ -2672,6 +2739,7 @@ function groupedByHost(rows, sort) {
 }
 function renderContainers() {
   const entry = store.containers;
+  rememberList("containers");
   const hostNames = Object.keys(store.hosts);
   const lastRead = hostNames.filter(n => store.hosts[n].ok && store.hosts[n].at).map(n => store.hosts[n].at);
   const checking = store.containersRefreshing && lastRead.length
@@ -2703,6 +2771,7 @@ function renderContainers() {
   const healthyShown = list.filter(c => c.status === "running").length;
   const sort = sortState("containers", CT_COLS);
   const shown = full ? list : list.filter(c => c.status !== "running");
+  rememberList("containers", "Containers", CT_EXPORT, sortedBy(shown, CT_COLS, sort), lastRead.length ? Math.min(...lastRead) : null, c => !!c._old);
   const body = [];
   if (!list.length) body.push(h("div", { class: "empty" }, all.length ? "No matching containers." : (hostNames.length ? "No containers found." : "No container hosts configured.")));
   else if (!shown.length) body.push(h("div", { class: "empty" }, "Nothing needs attention. Every container is running."));
