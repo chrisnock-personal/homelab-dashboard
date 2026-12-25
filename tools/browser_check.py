@@ -6314,7 +6314,7 @@ def main():
             "stored-data": lambda: stored_data_checks(browser, url),
             "touch-buttons": lambda: touch_button_checks(browser, url),
             "filter-style": lambda: filter_style_checks(browser, url),
-            "touch-buttons": lambda: touch_buttons_checks(browser, url),
+            "touch-targets": lambda: touch_buttons_checks(browser, url),
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
