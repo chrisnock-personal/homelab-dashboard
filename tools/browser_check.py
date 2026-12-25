@@ -3023,6 +3023,21 @@ def header_one_checks(browser, url):
                   theme.is_visible() and theme.locator("svg").count() == 1 and "Theme" in theme.inner_text(),
                   theme.inner_text()[:40])
             tab_sets.append(tuple(page.locator("nav.tabs a:visible").all_inner_texts()))
+            # #154 step 2: one search control with the same Ctrl K hint on every tab; it opens the search
+            search = page.locator("header.top #search-btn")
+            check(f"search {width}px {name}: one search control, visible", search.count() == 1 and search.is_visible())
+            if width == 1280:
+                check(f"search 1280px {name}: same Ctrl K hint", search.locator("kbd").inner_text() == "Ctrl K",
+                      search.inner_text()[:40])
+            search.click()
+            opened = page.wait_for_selector("#search-dialog[open]", timeout=3000) is not None
+            check(f"search {width}px {name}: the control opens search", opened)
+            page.keyboard.press("Escape")
+            if name == "bookmarks":
+                placeholders = [page.get_attribute("#link-search", "placeholder"),
+                                page.get_attribute("#smarthome-search", "placeholder")]
+                check("search: filter boxes have no second keyboard hint",
+                      all("/" not in (p or "") for p in placeholders), str(placeholders))
         check(f"header {width}px: the same tabs on every page", len(set(tab_sets)) == 1, str(set(tab_sets))[:200])
         real = [e for e in errors if "status of 503" not in e and "status of 400" not in e and "status of 401" not in e]
         check(f"header {width}px: no console errors", not real, "; ".join(real[:2]))

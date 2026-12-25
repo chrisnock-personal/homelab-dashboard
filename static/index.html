@@ -671,9 +671,9 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   <div class="tools">
     <button type="button" id="search-btn" class="search-btn" aria-label="Search everything" aria-haspopup="dialog">Search <kbd>Ctrl K</kbd></button>
     <button type="button" id="person-button" class="person-button">Sign in</button>
-    <input type="search" id="link-search" data-view="bookmarks" placeholder="Search links  ( / )" aria-label="Search links">
+    <input type="search" id="link-search" data-view="bookmarks" placeholder="Filter links" aria-label="Filter links">
     <label class="fb-toggle" data-view="bookmarks"><input type="checkbox" id="use-fallback"> Use fallback addresses</label>
-    <input type="search" id="smarthome-search" data-view="home" placeholder="Search rooms and devices  ( / )" aria-label="Search rooms and devices" hidden>
+    <input type="search" id="smarthome-search" data-view="home" placeholder="Filter rooms and devices" aria-label="Filter rooms and devices" hidden>
     <span class="pill" id="status" data-view="metrics" hidden><span class="dot busy" id="status-dot"></span><span id="status-text">Loading…</span></span>
     <button type="button" id="theme-btn" aria-label="Switch light or dark colours">Theme</button>
     <button type="button" id="refresh-btn" data-view="metrics" hidden>Refresh</button>
@@ -3025,7 +3025,7 @@ function renderBookmarks() {
     if (!body.length && !groups.length) body.push(h("div", { class: "blank" }, h("h2", {}, "All groups are hidden"), h("span", {}, "Show one again in ", bookmarkSettings("Manage groups"), ".")));
     else if (!body.length) body.push(h("div", { class: "blank" }, h("h2", {}, "No links match"), h("span", {}, "Try a name, a purpose or part of an address. ", h("kbd", {}, "Esc"), " clears the search.")));
     body.push(h("p", { class: "manage" }, bookmarkSettings("Manage groups")));
-    body.push(h("div", { class: "hint" }, "Status is checked about once a minute; Online means that something answers at the address. Links open in a new tab. ", h("kbd", {}, "/"), " search · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
+    body.push(h("div", { class: "hint" }, "Status is checked about once a minute; Online means that something answers at the address. Links open in a new tab. ", h("kbd", {}, "Ctrl K"), " searches everything · ", h("kbd", {}, "Enter"), " opens the first match · ", h("kbd", {}, "Tab"), " moves between links"));
   }
   clear(view, problem, body);
   if (focused) [...view.querySelectorAll("a")].find(a => a.href === focused)?.focus();
