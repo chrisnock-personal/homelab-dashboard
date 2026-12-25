@@ -273,3 +273,18 @@ def test_changing_the_cap_applies_at_the_next_prune(tmp_path):
     log.set_max_bytes(size // 2)
     assert log.prune() > 0
     assert path.stat().st_size <= size // 2
+
+
+def test_the_admin_view_keeps_more_than_200_entries_and_says_when_it_is_cut(tmp_path, monkeypatch):
+    import app as app_module
+    path = tmp_path / "activity.jsonl"
+    log = ActionLog(path, clock=Clock())
+    for i in range(250):
+        log.finish(log.begin("Owner", f"VM {i} on default", "start"), True, "Done")
+    app = make_app(tmp_path, activity_file=path)
+    admin = admin_client(tmp_path / "people.json", app)
+    body = admin.get("/api/activity").json()
+    assert len(body["items"]) == 250 and body["truncated"] is False and body["limit"] == app_module.ACTIVITY_VIEW_LIMIT
+    monkeypatch.setattr(app_module, "ACTIVITY_VIEW_LIMIT", 5)
+    cut = admin.get("/api/activity").json()
+    assert len(cut["items"]) == 5 and cut["truncated"] is True

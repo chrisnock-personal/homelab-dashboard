@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 RETENTION_DAYS = 90
+VIEW_LIMIT = 2000  # the most entries the admin page gets at once; the page says so when there are more
 MAX_TEXT = 200
 UNKNOWN = "Unknown: the dashboard stopped before the result was written"
 ANONYMOUS = "Someone on the network"
