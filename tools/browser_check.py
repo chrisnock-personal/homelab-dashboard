@@ -5991,6 +5991,39 @@ def calendar_panel_checks(browser, url):
         ctx.close()
 
 
+def session_retry_checks(browser, url):
+    """A failed first /api/session request (network not ready, server restarting) is retried, not taken as signed out:
+    a valid sign-in then ends signed in with no keypad. A real reply with no person still shows the sign-in. Sample data."""
+    ann = {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "role": "admin"}}
+    ctx, page, errors = new_page(browser, 1280, 900)
+    install_routes(page)
+    calls = {"n": 0}
+
+    def flaky(route, request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            route.abort()
+        else:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(ann))
+
+    page.route("**/api/session", flaky)
+    page.goto(url + "#metrics")
+    page.wait_for_function("sessionKnown === true", timeout=15000)
+    check("session retry: the first request failed and a second one was made", calls["n"] >= 2, str(calls["n"]))
+    check("session retry: the page ends signed in without the keypad",
+          page.evaluate("document.body.classList.contains('signed-out')") is False
+          and page.evaluate("document.getElementById('signin-dialog').open") is False
+          and "Ann" in (page.inner_text("#person-button") or ""), page.inner_text("#person-button"))
+    ctx.close()
+    ctx, page, errors = new_page(browser, 1280, 900)
+    install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": None}})
+    page.goto(url + "#metrics")
+    page.wait_for_function("sessionKnown === true", timeout=15000)
+    page.wait_for_function("document.getElementById('signin-dialog').open === true", timeout=10000)
+    check("session retry: a real reply with no person still shows the sign-in", page.evaluate("document.body.classList.contains('signed-out')") is True)
+    ctx.close()
+
+
 def install_checks(browser, url):
     """#27 (home screen install): the page links the manifest and icons, the manifest lists the icons, the service worker
     registers on a secure page, and with the server gone a page opens the offline screen (no saved figures). /api/ is never
@@ -6170,6 +6203,7 @@ def main():
             "fallback": lambda: fallback_checks(browser, url),
             "185-review": lambda: issue185_review_checks(browser, url),
             "header-row": lambda: header_one_row_checks(browser, url),
+            "session-retry": lambda: session_retry_checks(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:
