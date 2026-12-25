@@ -1266,6 +1266,68 @@ def csv_export_checks(browser, url):
     ctx.close()
 
 
+def activity_log_checks(browser, url):
+    """Issue #22: the action log is an admin-only Settings page. Admins see the table, the filters narrow it, the
+    period asks the server for the matching days, and a failed or unfinished action says so. Members do not see it.
+    Sample data only (Ann, Sam, vm_example_a, lab-vm-b, 192.0.2.x)."""
+    now = time.time()
+    entries = [
+        {"id": "a1", "time": now - 600, "who": "Ann", "target": "VM 201 on pve-01", "action": "start", "ok": True, "result": ""},
+        {"id": "a2", "time": now - 300, "who": "Sam", "target": "VM 202 on pve-01", "action": "stop", "ok": False, "result": "Proxmox returned HTTP 500"},
+        {"id": "a3", "time": now - 60, "who": "Sam", "target": "lab-vm-b on pve-02", "action": "reboot", "ok": None, "result": "Unknown: the dashboard stopped before the result was written"},
+    ]
+    admin = {"/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}, "/api/activity": {"items": entries},
+             "/api/people": {"items": []}, "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+             "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+             "/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides=admin)
+    bad = []
+    page.on("response", lambda r: bad.append(f"{r.status} {urlparse(r.url).path}") if r.status >= 400 else None)
+    page.goto(url + "#settings")
+    page.click('.set-nav button[data-page="activity"]')
+    page.wait_for_selector('[data-settings-page="activity"]:not([hidden])')
+    rows =page.locator("#activity .activity-log tbody tr").count()
+    check("activity log: admin sees all three entries", rows == 3, str(rows))
+    text = page.inner_text("#activity")
+    check("activity log: the footer says what is kept and for how long", "Kept 90 days." in text and "No PINs, tokens or request text are stored." in text)
+    check("activity log: a failed action is marked failed with its result", "Failed" in text and "Proxmox returned HTTP 500" in text)
+    check("activity log: an unfinished action says so", "Not finished" in text)
+    page.select_option('#activity select[aria-label="Person"]', "Sam")
+    page.wait_for_function("document.querySelectorAll('#activity .activity-log tbody tr').length === 2")
+    check("activity log: the Person filter narrows the rows", page.locator("#activity .activity-log tbody tr").count() == 2)
+    page.select_option('#activity select[aria-label="Target"]', "VM 202 on pve-01")
+    page.wait_for_function("document.querySelectorAll('#activity .activity-log tbody tr').length === 1")
+    check("activity log: both filters together leave one row", page.locator("#activity .activity-log tbody tr").count() == 1)
+    page.select_option('#activity select[aria-label="Person"]', "")
+    page.select_option('#activity select[aria-label="Target"]', "")
+    with page.expect_request(lambda r: "/api/activity?day_from=" in r.url and "day_to=" in r.url) as req:
+        page.select_option('#activity select[aria-label="Period"]', "30")
+    check("activity log: the period asks the server for the matching days", "day_from=" in req.value.url, req.value.url)
+    table_text = page.inner_text("#activity .activity-log")
+    check("activity log: the table shows no PIN or token", not re.search(r"\bpin\b|token", table_text, re.IGNORECASE), table_text[:200])
+    check("activity log: no console errors", not errors, f"{errors[:2]} failed responses: {sorted(set(bad))}")
+    ctx.close()
+
+    # Members do not see the page or the request.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/session": {"setup_needed": False, "person": {"id": "p2", "name": "Mia", "admin": False}}, "/api/activity": (403, "Admins only")})
+    page.goto(url + "#settings")
+    page.wait_for_selector("#settings-view")
+    page.wait_for_timeout(500)
+    check("activity log: a member does not see the Action log page", page.locator("#activity").count() == 0 and page.locator('text=Action log').count() == 0)
+    ctx.close()
+
+    # Phone width: the filters and table fit without sideways scrolling.
+    ctx, page, errors = new_page(browser, 390, 844, theme="dark", touch=True)
+    install_routes(page, overrides=admin)
+    page.goto(url + "#settings")
+    page.click('.set-nav button[data-page="activity"]')
+    page.wait_for_selector('[data-settings-page="activity"]:not([hidden])')
+    check("activity log: phone width without sideways scrolling", overflow_of(page) <= 0, str(overflow_of(page)))
+    ctx.close()
+
+
 def container_refresh_loop_checks(browser, url):
     """Issue #139 review: a page that opens with a refresh running must stop asking for containers once the refresh
     ends. A stateful stand-in for the server: the first read says refreshing, every later read says it is done.
@@ -5178,6 +5240,7 @@ def main():
             "container-refresh-loop": lambda: container_refresh_loop_checks(browser, url),
             "container-history": lambda: container_history_checks(browser, url),
             "csv-export": lambda: csv_export_checks(browser, url),
+            "activity-log": lambda: activity_log_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
             "restore-record": lambda: restore_record_checks(browser, url),

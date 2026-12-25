@@ -643,6 +643,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .tag { font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; opacity: .8; }
 .export { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin: 0 0 .6rem; }
 .export[hidden] { display: none; }
+.log-filters { display: flex; flex-wrap: wrap; gap: .4rem .8rem; align-items: center; margin: .4rem 0; }
 </style>
 </head>
 <body>
@@ -3319,7 +3320,7 @@ const SETTINGS_PAGES = [
   ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"]]],
   ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
   ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
-  ["People", [["people", "People and family"]]],
+  ["People", [["people", "People and family"], ["activity", "Action log"]]],
   ["Advanced", [["advanced", "Clean-up and backups"]]],
 ];
 const PAGE_KEYS = {
@@ -3518,6 +3519,7 @@ async function loadSettings() {
   }
   await loadPeopleIfAdmin();
   await loadAlertHistory();
+  await loadActivity();
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
@@ -3603,13 +3605,60 @@ function alertHistoryBlock() {
   return h("div", { class: "alert-history-block" }, head, line, chips, table);
 }
 
+/* #22: the action log, admins only. The server answers only for admins; the filters here narrow what it sent. */
+let activityLog = null, activityFilter = { who: "", target: "", days: 7 };
+function localDay(d) { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+async function loadActivity() {
+  if (!isAdmin()) { activityLog = null; return; }
+  const from = new Date();
+  from.setDate(from.getDate() - (activityFilter.days - 1));
+  try { activityLog = await getJson(`/api/activity?day_from=${localDay(from)}&day_to=${localDay(new Date())}`); }
+  catch (err) { activityLog = { error: err.message }; }
+}
+function activityBlock() {
+  const head = settingsHead("Action log (admins only)", []);
+  const note = h("span", { class: "sm" }, "Entries are written before the action is sent, then updated with the result. No PINs, tokens or request text are stored. Kept 90 days.");
+  if (!activityLog) return h("section", { class: "block", id: "activity" }, head, note, h("div", { class: "sm" }, "Loading the log…"));
+  if (activityLog.error) return h("section", { class: "block", id: "activity" }, head, note, h("div", { class: "notice err", role: "alert" }, h("b", {}, "The log could not be read. "), activityLog.error));
+  const items = activityLog.items;
+  const people = [...new Set(items.map(e => e.who))].sort();
+  const targets = [...new Set(items.map(e => e.target))].sort();
+  if (!people.includes(activityFilter.who)) activityFilter.who = "";
+  if (!targets.includes(activityFilter.target)) activityFilter.target = "";
+  const select = (label, key, values) => {
+    const sel = h("select", { "aria-label": label, onchange: (e) => { activityFilter[key] = e.target.value; renderSettings(); } },
+      h("option", { value: "" }, "All"), values.map(v => h("option", { value: v }, v)));
+    sel.value = activityFilter[key];
+    return h("label", {}, `${label}: `, sel);
+  };
+  const periods = [[1, "Today"], [7, "Last 7 days"], [30, "Last 30 days"], [90, "Last 90 days"]];
+  const period = h("select", { "aria-label": "Period", onchange: async (e) => { activityFilter.days = Number(e.target.value); await loadActivity(); renderSettings(); } },
+    periods.map(([days, label]) => h("option", { value: String(days) }, label)));
+  period.value = String(activityFilter.days);
+  const filters = h("div", { class: "log-filters", role: "group", "aria-label": "Filter the action log" },
+    select("Person", "who", people), select("Target", "target", targets), h("label", {}, "Period: ", period));
+  const rows = items.filter(e => (!activityFilter.who || e.who === activityFilter.who) && (!activityFilter.target || e.target === activityFilter.target));
+  const status = (e) => e.ok === true ? "Done" : e.ok === false ? "Failed" : "Not finished";
+  const table = rows.length
+    ? h("div", { class: "table-wrap" }, h("table", { class: "tbl activity-log" },
+        h("thead", {}, h("tr", {}, ["Time", "Who", "Target", "Action", "Result"].map(t => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, rows.map(e => h("tr", {},
+          h("td", { "data-label": "Time" }, new Date(e.time * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })),
+          h("td", { "data-label": "Who" }, e.who),
+          h("td", { "data-label": "Target" }, e.target),
+          h("td", { "data-label": "Action" }, e.action),
+          h("td", { "data-label": "Result", class: e.ok === false ? "bad" : null }, status(e), e.result ? h("div", { class: "sm" }, e.result) : null))))))
+    : h("div", { class: "empty" }, items.length ? "No actions match this filter." : "No actions in this period.");
+  return h("section", { class: "block", id: "activity" }, head, note, filters, table);
+}
+
 function renderSettings() {
   const view = $("settings-view"), pages = configPages(), notes = [];
   const put = (id, ...blocks) => (pages[id] = pages[id] || []).push(...blocks);
   if (configSettings && !configSettings.store_ok) notes.push(h("div", { class: "notice err", role: "alert" }, configSettings.error || "Settings database could not be read. Changes are not possible until it is fixed."));
   if (configNote) notes.push(h("div", { class: configNote.ok ? "notice" : "notice err", role: "status" }, configNote.text));
   if (settingsError) notes.push(conflictOrError(settingsError));
-  if (isAdmin()) put("people", peopleBlock());
+  if (isAdmin()) { put("people", peopleBlock()); put("activity", activityBlock()); }
   if (!settings) { drawSettings(view, notes.length ? notes : h("div", { class: "empty" }, "Loading settings…"), pages); return; }
   const restore = button("Restore", null, () => pickFile("application/json,.json", restoreBackup));
   if (!settings.data) {
