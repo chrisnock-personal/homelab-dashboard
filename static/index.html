@@ -5158,8 +5158,10 @@ const CHANGES_TOP = 5;
 const CHANGE_TARGETS = { "#vms": "VMs", "#containers": "containers", "#services": "services" };
 const CHANGE_VIEWS = { "#vms": "#infrastructure", "#containers": "#infrastructure", "#services": "#services" };
 let changesAll = false;
-function lastVisit() { const v = Number(localStorage.getItem(VISIT_KEY)); return v > 0 ? v : null; }
-function setVisit(ms) { try { localStorage.setItem(VISIT_KEY, String(ms)); } catch (_) { /* private mode: the list simply starts again */ } }
+/* Per person when signed in (#21): each person's last visit is their own, even on a shared browser. */
+function visitKey() { return session.person && session.person.id ? `${VISIT_KEY}:${session.person.id}` : VISIT_KEY; }
+function lastVisit() { const v = Number(localStorage.getItem(visitKey())); return v > 0 ? v : null; }
+function setVisit(ms) { try { localStorage.setItem(visitKey(), String(ms)); } catch (_) { /* private mode: the list simply starts again */ } }
 function clockTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 /* Goes to a change line's place: its tab, then its section opened quietly (not saved as the viewer's choice). */
 function jumpToSection(target) {
