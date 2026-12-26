@@ -2072,7 +2072,7 @@ function renderArr() {
         r.queued ? svcLegend([{ name: "running", value: running, cls: "svc-run" }, { name: "stuck", value: r.stuck, cls: "svc-stuck" }]) : null,
         h("div", {}, `${r.imported_recent} imported in the last 7 days`),
         h("div", {}, `${r.missing} missing`),
-        h("div", {}, r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"),
+        h("div", {}, r.ok === false ? "Health warnings could not be read" : r.warnings ? `${r.warnings} health warning(s)` : "No health warnings"),
         svcTrend(`arr_imports_${String(r.name).toLowerCase()}`, `${r.name} imports in the last 7 days, over time`));
     }
     if (r.stale) { level = "bad"; word = "Not answering"; }
@@ -2098,18 +2098,21 @@ const ARR_LEVEL = { error: ["Error", "bad"], warning: ["Warning", "warn"], notic
 function openArrWarnings(r) {
   const dialog = $("job-log-dialog");
   const close = h("button", { type: "button", onclick: () => dialog.close() }, "Close");
-  const list = r.warning_list || [];
+  // ok === false: the app has not been read (or the last read failed), so the count is not known and is never shown as zero.
+  const unread = r.ok === false;
+  const list = unread ? [] : (r.warning_list || []);
   const rows = list.map(w => {
     const [word, cls] = ARR_LEVEL[w.level] || ARR_LEVEL.notice;
     const tone = w.level === "error" ? "failed" : w.level === "warning" ? "old" : "";
     return h("div", { class: `job ${tone}`, style: "padding:10px 12px;gap:6px" },
-      h("span", { class: `svc-state ${cls}` }, word),
+      h("span", { class: `svc-state ${cls}`, style: "justify-self:start" }, word),
       h("span", { style: "overflow-wrap:anywhere;font-size:14px" }, w.message),
       w.help ? h("a", { href: w.help, target: "_blank", rel: "noopener noreferrer" }, "Help for this warning") : h("span", { class: "sm" }, "No help link given by " + r.name + "."));
   });
-  const count = r.warnings || 0;
-  const empty = h("p", { class: "empty" }, count ? "The warnings could not be read." : "No health warnings.");
-  clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, `${r.name}: ${count} health warning${count === 1 ? "" : "s"}`),
+  const count = unread ? 0 : (r.warnings || 0);
+  const heading = unread ? `${r.name}: could not be read` : `${r.name}: ${count} health warning${count === 1 ? "" : "s"}`;
+  const empty = h("p", { class: "empty" }, unread ? "The health warnings could not be read." : count ? "The warnings could not be read." : "No health warnings.");
+  clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, heading),
     h("span", { class: "sm" }, "Read only. The messages come from " + r.name + " and are shown as plain text. Nothing is changed from here."),
     rows.length ? rows : empty,
     h("div", { class: "job-log-actions" }, close)));
