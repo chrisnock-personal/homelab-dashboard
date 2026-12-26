@@ -6564,6 +6564,82 @@ def chore_done_checks(browser, url):
     ctx.close()
 
 
+def trend_png_checks(browser, url):
+    """#31 (PNG for the trend charts): each of the five trend charts has Save PNG; it writes a PNG file with the
+    chart's name in the current theme. The Sonarr card (named exactly "Sonarr", as the app requires) carries the
+    longest chart label; desktop and phone. Sample data only."""
+    import struct
+    now = int(time.time())
+    arr_rows = [
+        {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
+        {"name": "Radarr", "ok": True, "stale": False, "error": None, "queued": 0, "stuck": 0, "imported_recent": 5, "missing": 62, "warnings": 2, "at": now},
+    ]
+    nzb = {"ok": True, "stale": False, "error": None, "download_mbps": 12.5, "queue_items": 3, "remaining_mb": 1200,
+           "total_mb": 2000, "time_left_s": 96, "paused": False, "at": now}
+    calibre = {"ok": True, "stale": False, "error": None, "books": 515, "at": now, "recent": []}
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": 100, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    normal = {"/api/nzbget": {"configured": True, "row": nzb}, "/api/arr": {"configured": True, "rows": arr_rows},
+              "/api/calibre": {"configured": True, "row": calibre}, "/api/speedtest-tracker": speed}
+    pts = [[now - 7200, 4.0], [now - 3600, 9.5], [now - 300, 12.5]]
+    kept = {"keep_days": 30, "sample_minutes": 5, "series": {
+        "nzbget_mbps": {"label": "NZBGet download speed", "points": pts},
+        "speed_down_mbps": {"label": "Download speed tests", "points": pts},
+        "arr_imports_sonarr": {"label": "Sonarr imports", "points": [[now - 3600, 12], [now - 300, 18]]},
+        "arr_imports_radarr": {"label": "Radarr imports", "points": pts},
+        "calibre_books": {"label": "Books in the library", "points": pts},
+    }}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={**normal, "/api/service-history": kept})
+        page.goto(url + "#services")
+        page.wait_for_selector("#nzbget polyline")
+        buttons = page.locator(".svc-trend-png")
+        check(f"trend PNG {label}: each trend chart has a Save PNG button", buttons.count() == 5,
+              f"{buttons.count()} buttons")
+        if width == 390:
+            heights = [b.bounding_box()["height"] for b in buttons.all() if b.bounding_box()]
+            check("trend PNG phone: Save PNG is at least 44 px high", heights and min(heights) >= 44, str(heights))
+        check(f"trend PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        with page.expect_download() as info:
+            page.locator("[aria-label^='Save PNG of Sonarr imports']").first.click()
+        download = info.value
+        path = download.path()
+        data = pathlib.Path(path).read_bytes()
+        width_px, height_px = struct.unpack(">II", data[16:24]) if data[:8] == b"\x89PNG\r\n\x1a\n" else (0, 0)
+        check(f"trend PNG {label}: the file is a PNG named after the chart", data[:8] == b"\x89PNG\r\n\x1a\n" and download.suggested_filename.startswith("trend-") and download.suggested_filename.endswith(".png"), download.suggested_filename)
+        check(f"trend PNG {label}: the picture is the full size (1296 x 576 px)", width_px == 1296 and height_px == 576, f"{width_px}x{height_px}")
+        check(f"trend PNG {label}: the long chart name is in the file name", "sonarr-imports-in-the-last-7-days" in download.suggested_filename, download.suggested_filename)
+        check(f"trend PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
+def pihole_frame_checks(browser, url):
+    """#154 finding 9: a Pi-hole card has the same frame as the media cards (name, status pill, figures), with a
+    long host name at desktop and phone width, and a blocking-paused card. Sample data only (192.0.2.x)."""
+    long_name = "Sample Pi-hole Resolver Behind The Front Door Rack"
+    def fig(name, blocked, total, up=True):
+        return {"name": name, "ok": True, "stale": False, "error": None, "blocked_today": blocked, "total_queries": total,
+                "dns_up": up, "at": 1798000000}
+    rows = {"hosts": [fig(long_name, 310, 1200), fig("backup", 280, 1100, up=False)]}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/pihole": rows})
+        page.goto(url + "#services")
+        page.wait_for_selector("#pihole .pihole-card")
+        cards = page.locator("#pihole .pihole-card.svc")
+        check(f"pihole frame {label}: both Pi-hole cards use the media card frame", cards.count() == 2, f"{cards.count()} cards")
+        check(f"pihole frame {label}: the status pill says Blocking on, and Blocking paused when paused",
+              cards.nth(0).locator(".svc-pill.good", has_text="Blocking on").count() == 1
+              and cards.nth(1).locator(".svc-pill.warn", has_text="Blocking paused").count() == 1)
+        check(f"pihole frame {label}: the long host name is shown in full",
+              long_name in cards.nth(0).locator(".pihole-head b").inner_text())
+        check(f"pihole frame {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"pihole frame {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6588,6 +6664,7 @@ def main():
             "home-layout": lambda: home_layout_checks(browser, url),
             "backup-restore": lambda: backup_restore_checks(browser, url),
             "pihole-pair": lambda: pihole_pair_checks(browser, url),
+            "pihole-frame": lambda: pihole_frame_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),
@@ -6640,6 +6717,7 @@ def main():
             "services": lambda: (services_checks(browser, url), services_grid_checks(browser, url)),
             "service-charts": lambda: services_chart_checks(browser, url),
             "service-trends": lambda: service_trend_checks(browser, url),
+            "trend-png": lambda: trend_png_checks(browser, url),
             "trend-switch": lambda: trend_switch_checks(browser, url),
             "signin": lambda: (signin_checks(browser, url), gate_checks(browser, url)),
             "signin-fixes": lambda: signin_fixes_checks(browser, url),
