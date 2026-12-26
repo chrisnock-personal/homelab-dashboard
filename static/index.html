@@ -359,6 +359,7 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
 .badge-row{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .attn-list{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px;font-size:14px;overflow-wrap:anywhere}
 .attn-list li{padding:10px 12px;border:1px solid var(--border);border-radius:10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.attn-item{display:grid;gap:6px;padding:12px 14px;margin:0 0 8px;background:var(--surface2)}.attn-text{overflow-wrap:anywhere}.attn-link{justify-self:start}
 .fold-pill.fold-good{background:var(--goodbg);color:var(--good)}
 .fold-pill.fold-warn{background:var(--warnbg);color:var(--warn)}
 .fold-pill.fold-bad{background:var(--badbg);color:var(--bad)}
@@ -1276,46 +1277,49 @@ function updateStatus() {
 }
 
 /* ---------- rendering ---------- */
+/* Each item says its level (bad: Failing, warn: Needs attention), its text and the section that holds it (#286). */
+const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines", "#backups": "Backups" };
 function attentionItems() {
   const items = [];
+  const add = (level, text, hash) => items.push({ level, word: level === "bad" ? "Failing" : "Needs attention", text, hash, tab: ATTN_TABS[hash] || "Overview" });
   const host = store.host && store.host.data;
   if (host && host.mem_total > 0) {
     const p = pct(host.mem_used, host.mem_total);
-    if (p >= WARN_PCT) items.push(`${host.node} memory ${p}%`);
+    if (p >= WARN_PCT) add("warn", `${host.node} memory ${p}%`, "#overview");
   }
   for (const vm of store.vms && store.vms.data || []) {
     // Only a reading from inside the VM can warn. A Proxmox figure includes file cache, so it never does.
     if (vm.status !== "running" || !vm.maxmem || vm.mem_source !== "guest") continue;
     const p = pct(vm.mem, vm.maxmem);
-    if (p >= WARN_PCT) items.push(`${vm.name} memory ${p}%`);
+    if (p >= WARN_PCT) add("warn", `${vm.name} memory ${p}%`, "#vms");
   }
   const M = hourlyMatch();
   for (const vm of store.vms && store.vms.data || []) {
-    const why = vmEntries(vm, M);
-    if (why.length) items.push(`${vm.name}: ${why.map(e => `${e.who}: ${e.why}`).join("; ")}`); // a linked machine or hourly check says so (#226)
+    // A linked machine or hourly check says so (#226). The VM name is not repeated when the machine has the same name (#286).
+    for (const e of vmEntries(vm, M)) add(e.level, e.who === vm.name ? `${e.who}: ${e.why}` : `${vm.name}: ${e.who}: ${e.why}`, "#vms");
   }
   for (const vm of store.vms && store.vms.data || []) {
     const b = backupOf(vm);
     if (!b || !store.backups || store.backups.error) continue;
-    if (b.state === "warn" || b.state === "bad") items.push(`${vm.name} last backed up ${agoWords(b.age)}`);
-    else if (b.state === "none") items.push(`${vm.name} has no backup`);
-    else if (b.state === "unknown") items.push(`${vm.name} backup state unknown`);
-    if (b.failed_age !== null && b.state !== "none") items.push(`${vm.name} last backup try failed`);
+    if (b.state === "warn" || b.state === "bad") add(b.state, `${vm.name} last backed up ${agoWords(b.age)}`, "#vms");
+    else if (b.state === "none") add("bad", `${vm.name} has no backup`, "#vms");
+    else if (b.state === "unknown") add("warn", `${vm.name} backup state unknown`, "#vms");
+    if (b.failed_age !== null && b.state !== "none") add("bad", `${vm.name} last backup try failed`, "#vms");
   }
   for (const s of store.storage && store.storage.data && store.storage.data.items || []) {
     if (s.used_pct === null || THRESH.storage_silent.includes(s.storage) || s.used_pct < THRESH.storage_warn_pct) continue;
     const critical = s.used_pct >= THRESH.storage_bad_pct ? " (critical)" : "";
-    items.push(`${s.storage} ${Math.round(s.used_pct)}% full${critical}`);
+    add(critical ? "bad" : "warn", `${s.storage} ${Math.round(s.used_pct)}% full${critical}`, "#storage");
   }
   for (const d of store.disks && store.disks.data && store.disks.data.items || []) {
-    if (d.health && /fail|bad|critical/i.test(d.health)) items.push(`disk ${d.device || "unknown"} health ${d.health}`);
+    if (d.health && /fail|bad|critical/i.test(d.health)) add("bad", `disk ${d.device || "unknown"} health ${d.health}`, "#disks");
   }
   for (const c of store.certs && !store.certs.error && store.certs.data.items || []) {
     if (c.names.some(n => THRESH.cert_silent.includes(n))) continue;
-    if (c.state === "warn" || c.state === "bad") items.push(`${c.names[0]} certificate: ${certDays(c).toLowerCase()}`);
+    if (c.state === "warn" || c.state === "bad") add(c.state, `${c.names[0]} certificate: ${certDays(c).toLowerCase()}`, "#certificates");
     const notice = THRESH.cert_changed_notice;
     if (c.changed_at !== null && (notice === "all" || (notice === "unexpected" && c.changed_unexpected))) {
-      items.push(`${c.names[0]} certificate changed`);
+      add("warn", `${c.names[0]} certificate changed`, "#certificates");
     }
   }
   const jobsData = store.jobs && store.jobs.data;
@@ -1323,13 +1327,13 @@ function attentionItems() {
     if (job.source) continue; // the VM backups are counted VM by VM above
     for (const one of job.items.length ? job.items : [job]) {
       const name = one === job ? job.name : `${job.name} / ${one.name}`;
-      if (one.state === "failed") items.push(`${name} failed`);
-      else if (one.state === "missed") items.push(`${name} missed its run`);
+      if (one.state === "failed") add("bad", `${name} failed`, "#backups");
+      else if (one.state === "missed") add("warn", `${name} missed its run`, "#backups");
     }
   }
-  if (jobsData && jobsData.status_problem) items.push("Backup job results not updated");
+  if (jobsData && jobsData.status_problem) add("warn", "Backup job results not updated", "#backups");
   for (const [name, r] of Object.entries(store.hosts)) {
-    if (!r.ok) items.push(`container host ${name} could not be read`);
+    if (!r.ok) add("bad", `container host ${name} could not be read`, "#containers");
   }
   // Sections that failed for the same reason are named once, with that reason (#185).
   const failedBy = new Map();
@@ -1338,8 +1342,9 @@ function attentionItems() {
   }
   const groups = new Map();
   for (const [label, reason] of failedBy) groups.set(reason, [...(groups.get(reason) || []), label]);
-  for (const [reason, labels] of groups) items.push(labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason.split(". ")[0]}`);
-  return items;
+  for (const [reason, labels] of groups) add("bad", labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason.split(". ")[0]}`, labels.every(l => l.startsWith("Backup")) ? "#backups" : "#overview");
+  // Failing first, then Needs attention; the order inside each level is kept, so the box names the most urgent two (#299 review).
+  return [...items.filter(i => i.level === "bad"), ...items.filter(i => i.level !== "bad")];
 }
 /* ---------- backups ---------- */
 function agoWords(sec) {
@@ -2368,7 +2373,11 @@ function renderAttention() {
   if (!items.length) {
     clear(box, h("div", { class: "attn ok" }, h("b", {}, "All clear. "), h("span", { class: "items" }, store.backups ? "Nothing needs attention right now." : "Backups are still being checked.")));
   } else {
-    clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, items.join(" · ")), infoTip(items.map(s => ({ who: s })), "all items")));
+    // A short summary in the box; the i button lists every item, most urgent first (#286).
+    const n = items.length, first = items.slice(0, 2).map(i => i.text).join(" · ");
+    const summary = `${n === 1 ? "1 item" : `${n} items`}: ${first}${n > 2 ? ` · and ${n - 2} more` : ""}`;
+    const tip = h("button", { type: "button", class: "info-tip", "aria-label": "Show all items that need attention", "aria-haspopup": "dialog", onclick: (e) => { e.stopPropagation(); e.preventDefault(); openItems(items, e.currentTarget); } }, "i");
+    clear(box, h("div", { class: "attn" }, h("b", {}, "Needs attention"), h("span", { class: "items" }, summary), tip));
   }
 }
 
@@ -2546,11 +2555,11 @@ function vmEntries(vm, M) {
   for (const m of M.insideOf.get(vm.name) || []) {
     if (m.status === "up") continue;
     const why = m.reasons && m.reasons.length ? m.reasons.join(", ") : (m.error || "not answering");
-    out.push({ who: m.name, why, where: vm.name, jump: vmKey(vm) });
+    out.push({ level: "bad", who: m.name, why, where: vm.name, jump: vmKey(vm) });
   }
   for (const r of M.verdicts.get(`vm:${vm.name}`) || []) {
     if (r.status === "good" || !(r.reasons || []).length) continue;
-    out.push({ who: `hourly check ${r.name}`, why: r.reasons.join(", "), where: vm.name, jump: vmKey(vm) });
+    out.push({ level: "warn", who: `hourly check ${r.name}`, why: r.reasons.join(", "), where: vm.name, jump: vmKey(vm) });
   }
   return out;
 }
@@ -2567,10 +2576,26 @@ function infoTip(entries, title) {
   return h("button", { type: "button", class: "info-tip", "aria-label": `Show why: ${title}`, "aria-haspopup": "dialog",
     onclick: (e) => { e.stopPropagation(); e.preventDefault(); openAttention(entries, title, e.currentTarget); } }, "i");
 }
+/* The pop-up for the Overview box (#286): one line per item, most urgent first, each with a link to its section. Read only. */
+function openItems(items, opener) {
+  attentionOpener = opener || null;
+  const n = items.length;
+  $("attention-title").textContent = `Needs attention: ${n} ${n === 1 ? "item" : "items"}`;
+  const sub = document.querySelector("#attention-modal .sm");
+  if (sub) sub.textContent = "Most urgent first. Each line opens its page. Read only.";
+  clear($("attention-list"), items.map(i => h("li", { class: "attn-item" },
+    h("span", { class: `svc-state ${i.level}`, style: `justify-self:start;color:var(--${i.level === "bad" ? "bad" : "warn"});border-color:var(--${i.level === "bad" ? "bad" : "warn"})` }, i.word),
+    h("span", { class: "attn-text" }, i.text),
+    h("a", { href: i.hash, class: "attn-link", onclick: () => closeAttention() }, `Open ${i.tab} ›`))));
+  $("attention-modal").hidden = false;
+  $("attention-close").focus();
+}
 let attentionOpener = null;
 function openAttention(entries, title, opener) {
   attentionOpener = opener || null;
   $("attention-title").textContent = `Needs attention: ${title}`;
+  const sub = document.querySelector("#attention-modal .sm");
+  if (sub) sub.textContent = "Each item below needs a look. Close or Esc returns you to the page.";
   clear($("attention-list"), entries.map(e => h("li", {}, h("span", {}, e.who ? h("b", {}, e.who) : null, e.who && e.why ? ": " : "", e.why || ""),
     e.where ? h("span", { class: "sm" }, ` on ${e.where}`) : null,
     e.jump ? h("button", { type: "button", class: "btn-jump", onclick: () => { closeAttention(); jumpTo(e.jump); } }, "Go to card") : null)));
