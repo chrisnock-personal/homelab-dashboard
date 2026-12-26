@@ -264,11 +264,12 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
     page.route("**/api/**", handle)
 
 
-def new_page(browser, width, height, theme=None, touch=False):
+def new_page(browser, width, height, theme=None, touch=False, text=None, buttons=None):
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1, has_touch=touch)
-    if theme:
-        # try: the sandboxed host report frame (#181) has no storage; the theme is only for the dashboard page
-        ctx.add_init_script(f"try {{ localStorage.setItem('homelab_theme', '{theme}') }} catch (e) {{}}")
+    # try: the sandboxed host report frame (#181) has no storage; these choices are only for the dashboard page
+    for key, value in (("homelab_theme", theme), ("homelab_text", text), ("homelab_buttons", buttons)):
+        if value:
+            ctx.add_init_script(f"try {{ localStorage.setItem('{key}', '{value}') }} catch (e) {{}}")
     page = ctx.new_page()
     errors = []
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
@@ -7268,6 +7269,105 @@ def arr_warnings_checks(browser, url):
               "No health warnings" not in text and "0 health warning" not in text, text[:160])
         check(f"arr unread {label}: no console errors", not errors, "; ".join(errors[:2]))
         ctx.close()
+def display_checks(browser, url):
+    """#32 (display): Bigger buttons follow the device by default (on for touch), and On / Off override it. Text size
+    (Normal, Large, Extra large) scales the page and nothing overflows at 390 px or at 200 % zoom (640 px). Settings, Display
+    saves the choices in this browser. Windows forced colours keep button borders. Sample data."""
+    def buttons_info(page):
+        return page.evaluate("""() => {
+            const b = document.querySelector('.btns button');
+            return { big: document.documentElement.dataset.big || "auto", h: b ? b.getBoundingClientRect().height : null,
+                     zoom: document.documentElement.style.zoom || '1' };
+        }""")
+
+    # D1. Auto (the default): a touch screen gets 44 px buttons, a mouse gets the compact ones
+    for width, touch, want in ((390, True, "1"), (1100, False, "auto")):
+        ctx, page, errors = new_page(browser, width, 900, theme="light", touch=touch)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        info = buttons_info(page)
+        label = "touch" if touch else "mouse"
+        check(f"display {width}px {label}: bigger buttons follow the device", info["big"] == want, str(info))
+        if want == "1":
+            check(f"display {width}px touch: buttons are at least 44 px high", info["h"] is not None and info["h"] >= 44, str(info))
+        check(f"display {width}px {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+    # D2. A chosen On or Off wins over the device
+    for width, touch, mode, want in ((1100, False, "on", "1"), (390, True, "off", "0")):
+        ctx, page, errors = new_page(browser, width, 900, theme="light", touch=touch, buttons=mode)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        info = buttons_info(page)
+        check(f"display {width}px: bigger buttons '{mode}' is applied", info["big"] == want, str(info))
+        if want == "1":
+            check(f"display {width}px: 'on' gives buttons at least 44 px high", info["h"] is not None and info["h"] >= 44, str(info))
+        else:
+            check(f"display {width}px: 'off' keeps the compact buttons on touch", info["h"] is not None and info["h"] < 44, str(info))
+        ctx.close()
+
+    # D3. Text size: each step scales the buttons by its factor, and no sideways scroll at phone width or at 200 % zoom
+    heights = {}
+    for size, factor in (("normal", 1.0), ("large", 1.2), ("xlarge", 1.4)):
+        ctx, page, errors = new_page(browser, 390, 900, theme="light", touch=True, text=size)
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("text=vm_example_a", state="attached")
+        info = buttons_info(page)
+        heights[size] = info["h"]
+        want_zoom = "1" if factor == 1.0 else str(factor)
+        check(f"display text {size}: the page zoom is {want_zoom}", info["zoom"] == want_zoom, str(info))
+        check(f"display text {size} 390px: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"display text {size} 390px: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+    grows = heights["xlarge"] / heights["normal"] if heights["normal"] else 0
+    check("display text: Extra large makes the buttons about 1.4 times taller", 1.3 <= grows <= 1.5, f"{grows:.2f}x {heights}")
+
+    ctx, page, errors = new_page(browser, 640, 900, theme="dark", text="xlarge")
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    check("display 200% zoom (640 px wide) with Extra large text: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+    check("display 200% zoom: no console errors", not errors, "; ".join(errors[:2]))
+    ctx.close()
+
+    # D4. Windows forced colours: buttons keep a solid border that the colours cannot remove
+    ctx, page, errors = new_page(browser, 1100, 900, theme="light")
+    page.emulate_media(forced_colors="active")
+    install_routes(page)
+    page.goto(url + "#metrics")
+    page.wait_for_selector("text=vm_example_a", state="attached")
+    style = page.evaluate("() => { const s = getComputedStyle(document.querySelector('.btns button')); return [s.borderTopStyle, s.borderTopWidth]; }")
+    check("display forced colours: buttons keep a solid 1 px border", style == ["solid", "1px"], str(style))
+    ctx.close()
+
+    # D5. Settings, Display: the choices apply at once, are kept after a reload, and the Colours choice works too
+    ctx, page, errors = new_page(browser, 1100, 900, theme="light")
+    install_routes(page, overrides={"/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}})
+    missing = []
+    page.on("response", lambda r: missing.append(r.url) if r.status == 404 else None)
+    page.goto(url + "#settings")
+    page.wait_for_selector("[data-key=display-text]")
+    page.select_option("[data-key=display-text]", "xlarge")
+    page.select_option("[data-key=display-buttons]", "on")
+    check("display settings: Extra large text applies at once", buttons_info(page)["zoom"] == "1.4", str(buttons_info(page)))
+    check("display settings: Bigger buttons 'on' applies at once", buttons_info(page)["big"] == "1", str(buttons_info(page)))
+    saved = page.evaluate("() => [localStorage.getItem('homelab_text'), localStorage.getItem('homelab_buttons')]")
+    check("display settings: the choices are saved in this browser", saved == ["xlarge", "on"], str(saved))
+    page.reload()
+    page.wait_for_selector("[data-key=display-text]")
+    check("display settings: the text size is kept after a reload", buttons_info(page)["zoom"] == "1.4", str(buttons_info(page)))
+    page.select_option("[data-key=display-theme]", "contrast")
+    check("display settings: the Colours choice switches to high contrast", page.evaluate("document.documentElement.dataset.theme") == "contrast")
+    page.select_option("[data-key=display-theme]", "")
+    check("display settings: Match device clears the saved colours", page.evaluate("localStorage.getItem('homelab_theme')") is None)
+    # install_routes does not serve the admin-only /api/config/* endpoints, so those 404s are expected; nothing else may fail
+    odd = [u for u in missing if "/api/config/" not in u]
+    other = [e for e in errors if "404 (Not Found)" not in e]
+    check("display settings: no console errors (the only 404s are the admin config endpoints the mock leaves out)", not other and not odd, "; ".join(other[:2] + odd[:3]))
+    ctx.close()
 
 
 def main():
@@ -7315,6 +7415,7 @@ def main():
             "github-card": lambda: github_card_checks(browser, url),
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "button-size": lambda: button_size_checks(browser, url),
+            "display": lambda: display_checks(browser, url),
             "install": lambda: install_checks(browser, url),
             "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
