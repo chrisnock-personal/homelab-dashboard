@@ -6485,6 +6485,56 @@ def stopped_by_checks(browser, url):
             ctx.close()
 
 
+def chore_done_checks(browser, url):
+    """Issue #30: once a chore is done its line goes away by itself, the Family count drops, and no reminder
+    outside the page is offered or allowed by default. Sample data only; the mock flips the chore on its POST."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, calendar = family_sample()
+    chores = {**chores,
+              "items": chores["items"] + [{"chore_id": "c3", "title": "Dishes", "person_id": "p1", "points": 2, "due": None,
+                                           "repeat": "daily", "date": chores["week"], "done": None, "editable_today": True}],
+              "totals": {"p1": {"due": 2, "done": 1, "points": 3, "points_due": 5}, "p2": chores["totals"]["p2"]}}
+    key = "homelab.chore-nudge"
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    hour = datetime.datetime.now().hour
+    quiet = {"on": True, "quietStart": (hour + 12) % 24, "quietEnd": (hour + 13) % 24, "seen": ""}
+    ctx.add_init_script(f"if (!localStorage.getItem('{key}')) localStorage.setItem('{key}', JSON.stringify({{ p1: {json.dumps(quiet)}, p2: {json.dumps(quiet)} }}))")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    done_ids = set()
+
+    def chores_now(route, request):
+        if request.method == "POST" and "/done" in request.url:
+            done_ids.add(urlparse(request.url).path.split("/")[3])
+            return route.fulfill(json={"ok": True})
+        if request.method == "GET" and urlparse(request.url).path == "/api/chores":
+            data = json.loads(json.dumps(chores))
+            for item in data["items"]:
+                if item["chore_id"] in done_ids:
+                    item["done"] = "2026-12-26T09:00:00Z"
+            return route.fulfill(json=data)
+        return route.fallback()
+    page.route("**/api/chores**", chores_now)
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.wait_for_function("document.querySelector('#tab-family .nudge-count') !== null", timeout=10000)
+    page.click("#tab-family")
+    page.wait_for_selector("#family-view .subtabs")
+    page.locator("#family-view .subtabs button", has_text="Chores").click()
+    page.wait_for_selector("#family-view .family-cards")
+    lines = lambda: page.locator("#family-view .nudge-line").all_inner_texts()
+    check("chore done: before ticking, Sam has a line", any("Sam" in x for x in lines()), str(lines()))
+    page.get_by_label("Dishes on", exact=False).first.check()
+    page.wait_for_function("document.querySelector('#tab-family .nudge-count')?.textContent === '1'", timeout=10000)
+    check("chore done: Sam's line goes away once his chore is done", not any("Sam" in x for x in lines()) and any("Mia" in x for x in lines()), str(lines()))
+    check("chore done: the Family count drops from 2 to 1", page.inner_text("#tab-family .nudge-count") == "1", page.inner_text("#tab-family"))
+    perm = page.evaluate("typeof Notification === 'undefined' ? 'none' : Notification.permission")
+    check("chore done: no outside-page reminder permission is granted by default", perm != "granted", perm)
+    settings_text = page.locator("#family-view .nudge-settings").inner_text() if page.locator("#family-view .nudge-settings").count() else ""
+    check("chore done: reminder settings offer no outside-page or phone reminder", "Home Assistant" not in settings_text and "phone" not in settings_text.lower() and "speaker" not in settings_text.lower(), settings_text[:120])
+    check("chore done: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6571,6 +6621,7 @@ def main():
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
             "chore-nudge": lambda: chore_nudge_checks(browser, url),
+            "chore-done": lambda: chore_done_checks(browser, url),
             "outside-calendar": lambda: outside_calendar_checks(browser, url),
             "calendar-sources": lambda: calendar_source_checks(browser, url),
             "calendar-panel": lambda: calendar_panel_checks(browser, url),
