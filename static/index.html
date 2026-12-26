@@ -1278,7 +1278,7 @@ function updateStatus() {
 
 /* ---------- rendering ---------- */
 /* Each item says its level (bad: Failing, warn: Needs attention), its text and the section that holds it (#286). */
-const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines" };
+const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines", "#backups": "Backups" };
 function attentionItems() {
   const items = [];
   const add = (level, text, hash) => items.push({ level, word: level === "bad" ? "Failing" : "Needs attention", text, hash, tab: ATTN_TABS[hash] || "Overview" });
@@ -1327,11 +1327,11 @@ function attentionItems() {
     if (job.source) continue; // the VM backups are counted VM by VM above
     for (const one of job.items.length ? job.items : [job]) {
       const name = one === job ? job.name : `${job.name} / ${one.name}`;
-      if (one.state === "failed") add("bad", `${name} failed`, "#overview");
-      else if (one.state === "missed") add("warn", `${name} missed its run`, "#overview");
+      if (one.state === "failed") add("bad", `${name} failed`, "#backups");
+      else if (one.state === "missed") add("warn", `${name} missed its run`, "#backups");
     }
   }
-  if (jobsData && jobsData.status_problem) add("warn", "Backup job results not updated", "#overview");
+  if (jobsData && jobsData.status_problem) add("warn", "Backup job results not updated", "#backups");
   for (const [name, r] of Object.entries(store.hosts)) {
     if (!r.ok) add("bad", `container host ${name} could not be read`, "#containers");
   }
@@ -1342,8 +1342,9 @@ function attentionItems() {
   }
   const groups = new Map();
   for (const [label, reason] of failedBy) groups.set(reason, [...(groups.get(reason) || []), label]);
-  for (const [reason, labels] of groups) add("bad", labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason.split(". ")[0]}`, "#overview");
-  return items;
+  for (const [reason, labels] of groups) add("bad", labels.length === 1 ? `${labels[0]} not refreshing` : `${labels.join(", ")} not refreshing: ${reason.split(". ")[0]}`, labels.every(l => l.startsWith("Backup")) ? "#backups" : "#overview");
+  // Failing first, then Needs attention; the order inside each level is kept, so the box names the most urgent two (#299 review).
+  return [...items.filter(i => i.level === "bad"), ...items.filter(i => i.level !== "bad")];
 }
 /* ---------- backups ---------- */
 function agoWords(sec) {

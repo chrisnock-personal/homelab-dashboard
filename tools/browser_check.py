@@ -819,6 +819,11 @@ def backups_checks(browser, url):
         strip = page.inner_text("#attention-list")
         page.keyboard.press("Escape")
         check(f"{name}: failed and missed jobs are under Needs attention", "Checks / Image clean-up missed its run" in strip and "Health check" not in strip)
+        page.click("#attention-block button.info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list a", has_text="Open Backups").first.click()  # a job item must land on the Backups tab (#299 review)
+        page.wait_for_selector("#backups-view:visible")
+        check(f"{name}: the job link lands on the Backups tab, where the job is", page.locator("#backups-view .job").count() > 0)
         check(f"{name}: a status file that is not updated is said so", ("Backup job results not updated" in strip) == bool(problem))
         page.goto(url + "#backups")
         page.wait_for_selector(".job")
@@ -2637,7 +2642,7 @@ def attention_summary_checks(browser, url):
         {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
     ], "problems": [], "wakeable": [], "links": {"vm_example_c": "vm_example_c", "lab-vm-b": "vm_example_c"}}
     hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
-        {"name": "vm_example_c", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "vm_example_a", "status": "warning", "reasons": ["disk /srv 94% full"]},  # a warning collected before the failing one (#299 review)
     ]}
     for width, tag in [(1100, "desktop"), (390, "phone")]:
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
@@ -2655,6 +2660,11 @@ def attention_summary_checks(browser, url):
         n = rows.count()
         check(f"attention summary {tag}: the pop-up has one line per item and a title with the count",
               n >= 2 and page.inner_text("#attention-title") == f"Needs attention: {n} items", f"{n} lines")
+        words = [rows.nth(i).locator(".svc-state").inner_text() for i in range(n)]
+        check(f"attention summary {tag}: Failing lines come before Needs attention lines", words == sorted(words, key=lambda w: w != "Failing") and words[0] == "Failing", str(words))
+        first_text = rows.nth(0).locator(".attn-text").inner_text()
+        check(f"attention summary {tag}: the box's summary starts with the most urgent item",
+              first_text in page.inner_text("#attention-block .attn .items"), first_text)
         check(f"attention summary {tag}: each line has a level word and a link to its section",
               all(rows.nth(i).locator(".svc-state").count() == 1 and rows.nth(i).locator("a").get_attribute("href").startswith("#") for i in range(n)))
         check(f"attention summary {tag}: the doubled host name is not in any line",
@@ -2664,6 +2674,11 @@ def attention_summary_checks(browser, url):
         check(f"attention summary {tag}: the pop-up does not overflow the page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         page.keyboard.press("Escape")
         check(f"attention summary {tag}: Escape closes the pop-up", page.is_hidden("#attention-modal"))
+        page.click("#attention-block button.info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list a", has_text="Open VMs").first.click()
+        page.wait_for_selector("#vms:visible")
+        check(f"attention summary {tag}: a VM item's link lands on the VMs section that shows it", page.is_visible("#vms"))
         check(f"attention summary {tag}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
