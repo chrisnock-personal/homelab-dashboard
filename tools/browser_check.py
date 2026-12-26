@@ -2611,6 +2611,39 @@ def host_report_checks(browser, url):
     ctx.close()
 
 
+def containers_attention_checks(browser, url):
+    """Heading counts with an i (#288): the Containers heading's i opens one line per container that needs attention, Failing
+    first, each with a link to its card; the pop-up count matches the heading count; no page overflow at 1100 and 390 px."""
+    for width, tag in [(1100, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#containers")
+        wait_containers(page)
+        sub = page.inner_text("#ct-sub")
+        found = re.search(r"(\d+) need", sub)
+        count = int(found.group(1)) if found else 0
+        check(f"containers attention {tag}: the Containers heading has one i beside its count",
+              count > 0 and page.locator("#containers .head-l .info-tip").count() == 1, sub)
+        page.click("#containers .head-l .info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        rows = page.locator("#attention-list li")
+        n = rows.count()
+        check(f"containers attention {tag}: the pop-up has one line per container that needs attention, titled with the count",
+              n == count and page.inner_text("#attention-title") == f"Containers that need attention: {count}", f"{n} lines, title {page.inner_text('#attention-title')}")
+        levels = [rows.nth(i).locator(".svc-state").get_attribute("class") for i in range(n)]
+        check(f"containers attention {tag}: Failing lines come before the others",
+              [("bad" in c) for c in levels] == sorted([("bad" in c) for c in levels], reverse=True), str(levels))
+        check(f"containers attention {tag}: each line names its container, host and state, and links to the Containers card",
+              all(" on " in rows.nth(i).locator(".head-text").inner_text() and rows.nth(i).locator(".head-link").get_attribute("href") == "#containers"
+                  for i in range(n)))
+        check(f"containers attention {tag}: the pop-up does not overflow the page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.locator("#attention-list .head-link").first.click()
+        page.wait_for_selector("#containers:visible")
+        check(f"containers attention {tag}: the link closes the pop-up and shows the Containers card", page.is_hidden("#attention-modal"))
+        check(f"containers attention {tag}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def attention_checks(browser, url):
     """Physical machines and VMs need attention (#217 review): a VM heading and card count an unreachable machine inside it and an
     hourly warning or failing verdict; a Physical heading counts its own cards and the Other rows, not the machines inside a VM;
@@ -7209,6 +7242,7 @@ def main():
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
             "attention": lambda: attention_checks(browser, url),
+            "containers-attention": lambda: containers_attention_checks(browser, url),
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),

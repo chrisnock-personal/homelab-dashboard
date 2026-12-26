@@ -362,6 +362,7 @@ section.block.collapsed .head-tools > .age{grid-column:1;grid-row:3;justify-self
 .fold-pill.fold-good{background:var(--goodbg);color:var(--good)}
 .fold-pill.fold-warn{background:var(--warnbg);color:var(--warn)}
 .fold-pill.fold-bad{background:var(--badbg);color:var(--bad)}
+.head-item{display:grid;gap:6px;padding:12px 14px;margin:0 0 8px;border:1px solid var(--border);border-radius:10px;background:var(--surface2)}.head-text{overflow-wrap:anywhere}.head-link{justify-self:start}
 .collapse-btn,.refresh-one{padding:3px 10px;font-size:12px;font-weight:600}
 /* Services grid (#111): cards side by side, one column on a phone. */
 .services-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-items:stretch}
@@ -1455,11 +1456,35 @@ function setFoldState(id, level, pill, action, why, title) {
   // The i button lists each item that needs attention (#226); there is none when nothing does.
   const old = head.querySelector(".info-tip");
   if (old) old.remove();
-  const tip = infoTip(why, title || "this section");
+  const tip = headingTip(why, title, id);
   if (tip) tag.after(tip);
   sec.dataset.foldAction = action || "";
   const btn = sec.querySelector(".collapse-btn");
   if (btn && sec.classList.contains("collapsed")) btn.textContent = foldLabel(sec);
+}
+/* The i beside a section heading's count (#288): one line per item, Failing first, each with a link to its section.
+   Entries from the older cards (who, why, where) are Needs attention. */
+function headingTip(entries, heading, id) {
+  if (!entries || !entries.length) return null;
+  const items = entries.map(e => e.word ? e : {
+    level: "warn", word: "Needs attention",
+    text: `${e.who ? `${e.who}: ` : ""}${e.why || ""}${e.where && e.where !== e.who ? ` on ${e.where}` : ""}`,
+    hash: `#${id}`, tab: heading ? heading.charAt(0).toUpperCase() + heading.slice(1) : "Section",
+  });
+  const sorted = [...items.filter(i => i.level === "bad"), ...items.filter(i => i.level !== "bad")];
+  return h("button", { type: "button", class: "info-tip", "aria-label": `Show what needs attention: ${heading || "this section"}`, "aria-haspopup": "dialog",
+    onclick: (e) => { e.stopPropagation(); e.preventDefault(); openHeadingItems(sorted, heading, e.currentTarget); } }, "i");
+}
+function openHeadingItems(items, heading, opener) {
+  attentionOpener = opener || null; // Close, Escape and the link all return focus through closeAttention
+  const n = items.length;
+  $("attention-title").textContent = heading ? `${heading} that need attention: ${n}` : `Needs attention: ${n} ${n === 1 ? "item" : "items"}`;
+  clear($("attention-list"), items.map(i => h("li", { class: "head-item" },
+    h("span", { class: `svc-state ${i.level}`, style: `justify-self:start;color:var(--${i.level === "bad" ? "bad" : "warn"});border-color:var(--${i.level === "bad" ? "bad" : "warn"})` }, i.word),
+    h("span", { class: "head-text" }, i.text),
+    h("a", { href: i.hash, class: "head-link", onclick: () => closeAttention() }, `Open ${i.tab} ›`))));
+  $("attention-modal").hidden = false;
+  $("attention-close").focus();
 }
 function setDefaultOpen(id, open) {
   if (chosenSections().includes(id)) return;
@@ -3108,6 +3133,15 @@ function groupedByHost(rows, sort) {
     return [h("tr", { class: "group-row" }, h("td", { colspan: String(CT_COLS.length), "data-label": "" }, h("b", {}, host || "Unknown host"), h("span", { class: "sm" }, ` · ${mine.length} ${mine.length === 1 ? "container" : "containers"}`))), ...mine.map(c => containerRow(c))];
   });
 }
+/* One line for a container that needs attention (#288). The list does not give a health check, so only the state is named. */
+function containerItem(c) {
+  const where = `${c.name} on ${c.host}`;
+  const base = { hash: "#containers", tab: "Containers" };
+  if (c.status === "exited" || c.status === "dead") return { ...base, level: "bad", word: "Exited", text: `${where}: stopped, not running` };
+  if (c.status === "paused") return { ...base, level: "warn", word: "Paused", text: `${where}: paused, not running` };
+  if (c.status === "created") return { ...base, level: "warn", word: "Created", text: `${where}: created but never started` };
+  return { ...base, level: "warn", word: "Needs attention", text: `${where}: state is ${c.status}` };
+}
 function renderContainers() {
   const entry = store.containers;
   rememberList("containers");
@@ -3134,7 +3168,7 @@ function renderContainers() {
   setDefaultOpen("containers", attention + restarting > 0 || listFailed || hostNames.some(n => !store.hosts[n].ok)); // a host that cannot be read is a problem too
   const hostProblem = listFailed || hostNames.some(n => !store.hosts[n].ok);
   const ctState = hostProblem ? ["bad", "Could not be read"] : !hostNames.length ? ["warn", "No hosts"] : attention + restarting ? ["warn", needsAttention(attention + restarting)] : !all.length ? ["warn", "Nothing visible"] : ["good", "All good"];
-  setFoldState("containers", ctState[0], ctState[1], all.length ? `Show ${all.length} container${all.length === 1 ? "" : "s"}` : "");
+  setFoldState("containers", ctState[0], ctState[1], all.length ? `Show ${all.length} container${all.length === 1 ? "" : "s"}` : "", all.filter(isProblem).map(containerItem), "Containers");
   const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
   const searching = $("filter").value.trim() !== "";
   const jumpingToHealthy = !!foundKey && list.some(c => ctKey(c) === foundKey && c.status === "running");
