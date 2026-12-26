@@ -3275,6 +3275,19 @@ def create_app(
         if item is None:
             raise HTTPException(status_code=404, detail="No such item")
         body = await read_json(request, 8 * 1024)
+        # Every attempt is logged (#22): what was asked, and whether it was refused, failed or done. The value and the
+        # request body are not written.
+        entry = action_started(request, f"Smart home {item.name}", str(body.get("action") or "action"))
+        try:
+            result = await run_smart_action(item, body)
+        except Exception as exc:
+            action_finished(entry, exc)
+            raise
+        action_finished(entry)
+        return result
+
+    async def run_smart_action(item, body):
+        """The Home Assistant call and its settle read. Logged by the caller (#22)."""
         try:
             states = await ha_cache.get()
         except HomeAssistantError as exc:
