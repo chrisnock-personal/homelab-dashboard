@@ -4916,8 +4916,8 @@ def overview_checks(browser, url):
     if page.locator("#ct-body button", has_text="Show all").count():  # running containers are a count until Show all (#124)
         page.locator("#ct-body button", has_text="Show all").first.click()
     check("dark: containers table has 4 rows", page.locator("#ct-body tbody tr:not(.group-row)").count() == 4)
-    cpu = page.locator("#ct-body td[data-label=CPU]").all_inner_texts()
-    check("dark: container CPU shows a dash until it is measured", sorted(cpu) == ["0%", "3.2%", "3.5%", "–"], str(cpu))
+    cpu = page.locator("#ct-body td[data-label='CPU (%)']").all_inner_texts()
+    check("dark: container CPU shows a dash until it is measured, values without a unit", sorted(cpu) == ["0", "3.2", "3.5", "–"], str(cpu))
     link = page.locator("a[href^='http://192.0.2.10:11434']").first
     check("container port is a clickable http link", link.count() == 1 and link.get_attribute("href") == "http://192.0.2.10:11434/")
     page.screenshot(path=str(SHOTS / "overview-dark.png"), full_page=True)
