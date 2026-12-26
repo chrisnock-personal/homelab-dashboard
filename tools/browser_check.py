@@ -8,6 +8,7 @@ import json
 import os
 from urllib.parse import parse_qs
 import pathlib
+import copy
 import re
 import socket
 import sys
@@ -2617,6 +2618,85 @@ def host_report_checks(browser, url):
     check("hourly old: an old verdict is not shown as current", page.locator("#vms .card.vm:has-text('vm_example_b') .badge", has_text="(old)").count() == 1)
     check("hourly old: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
+
+
+def containers_attention_checks(browser, url):
+    """Heading counts with an i (#288, #300): the Containers heading's i opens one line per container that needs attention,
+    including a restarting one, so the pop-up count matches the pill; Failing first; each line opens its container's card;
+    no page overflow at 1100 and 390 px. Sample data only."""
+    hosts = copy.deepcopy(S.HOSTS)
+    extra = dict(hosts["hosts"][0]["containers"][0], name="app_example_e", id="7777666655554444", status="restarting")
+    hosts["hosts"][0]["containers"].append(extra)
+    for width, tag in [(1100, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": hosts})
+        page.goto(url + "#containers")
+        wait_containers(page)
+        pill = page.inner_text("#containers .fold-pill")
+        found = re.search(r"(\d+) need", pill)
+        count = int(found.group(1)) if found else 0
+        check(f"containers attention {tag}: the Containers heading has one i beside its count",
+              count == 2 and page.locator("#containers .head-l .info-tip").count() == 1, pill)
+        page.click("#containers .head-l .info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        rows = page.locator("#attention-list li")
+        n = rows.count()
+        check(f"containers attention {tag}: the pop-up has one line per container that needs attention (restarting too), titled with the count",
+              n == count and page.inner_text("#attention-title") == f"Containers that need attention: {count}", f"{n} lines, pill {pill}, title {page.inner_text('#attention-title')}")
+        levels = [rows.nth(i).locator(".svc-state").get_attribute("class") for i in range(n)]
+        check(f"containers attention {tag}: Failing lines come before the others",
+              [("bad" in c) for c in levels] == sorted([("bad" in c) for c in levels], reverse=True), str(levels))
+        check(f"containers attention {tag}: each line names its container, host and state, and links to the Containers card",
+              all(" on " in rows.nth(i).locator(".attn-text").inner_text() and rows.nth(i).locator(".attn-link").get_attribute("href") == "#containers"
+                  for i in range(n)))
+        check(f"containers attention {tag}: the pop-up does not overflow the page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        first_key = page.evaluate("(() => { const t = document.querySelector('#attention-list .attn-text').textContent; return t.includes('app_example_b') ? 'ct:container-host-b:app_example_b' : 'ct:container-host-a:app_example_e'; })()")
+        page.locator("#attention-list .attn-link").first.click()
+        page.wait_for_selector("#containers:visible")
+        check(f"containers attention {tag}: the link closes the pop-up, shows the Containers card and focuses that container's row",
+              page.is_hidden("#attention-modal") and page.evaluate("document.activeElement && document.activeElement.dataset.find") == first_key, first_key)
+        check(f"containers attention {tag}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def heading_items_checks(browser, url):
+    """Every heading with a count has an i that lists its items (#300): Certificates (warn/bad certs), Storage (pools at 85% or more,
+    Almost full first), Physical machines (a machine not up, Failing first). Each line opens its card where it names one.
+    Sample data only, at 1100 and 390 px."""
+    storage = {"items": [dict(i, used_pct=92) if n == 0 else dict(i, used_pct=96) if n == 1 else i for n, i in enumerate(S.STORAGE["items"])]}
+    machines = {"machines": [
+        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": None, "at": int(time.time()) - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {}}
+    for width, tag in [(1100, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/storage": storage, "/api/linux-machines": machines})
+        page.goto(url + "#infrastructure")
+        page.wait_for_function("document.querySelector('#storage .fold-pill') && document.querySelector('#storage .fold-pill').textContent.includes('Nearly full')")
+        page.wait_for_function("document.querySelector('#certificates .fold-pill') && document.querySelector('#certificates .fold-pill').textContent.includes('need')")
+        for sec, title, pill_word in (("storage", "Storage that need attention: 2", "Nearly full"), ("certificates", "Certificates that need attention: 1", "need"), ("linux", "Physical machines that need attention: 1", "need")):
+            i_count = page.locator(f"#{sec} .head-l .info-tip").count()
+            check(f"heading items {tag}: {sec} heading has one i beside its count", i_count == 1, str(i_count))
+            if i_count != 1:
+                continue
+            page.click(f"#{sec} .head-l .info-tip")
+            page.wait_for_selector("#attention-modal:not([hidden])")
+            lines = page.locator("#attention-list li")
+            check(f"heading items {tag}: {sec} pop-up is titled with its count and lists each item",
+                  page.inner_text("#attention-title").startswith(title.split(": ")[0]) and lines.count() >= 1, f"{page.inner_text('#attention-title')}, {lines.count()} lines")
+            if sec == "storage":
+                check(f"heading items {tag}: storage lists pools at 85% or more, the fullest first, each opening its pool",
+                      lines.count() == 2 and "Almost full" in lines.nth(0).inner_text() and lines.nth(1).locator(".attn-link").count() == 1,
+                      lines.nth(0).inner_text()[:120])
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#attention-modal", state="hidden")
+        page.click("#linux .head-l .info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list .attn-link").first.click()
+        page.wait_for_selector("#linux:visible")
+        check(f"heading items {tag}: a physical machine line opens its card", page.evaluate("document.activeElement && document.activeElement.dataset.find") == "linux:lab-vm-b",
+              str(page.evaluate("document.activeElement && document.activeElement.dataset.find")))
+        check(f"heading items {tag}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
 
 
 def box_items(page):
@@ -7281,6 +7361,8 @@ def main():
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
             "attention": lambda: attention_checks(browser, url),
+            "containers-attention": lambda: containers_attention_checks(browser, url),
+            "heading-items": lambda: heading_items_checks(browser, url),
             "attention-summary": lambda: attention_summary_checks(browser, url),
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),

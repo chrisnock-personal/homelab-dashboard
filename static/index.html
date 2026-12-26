@@ -1460,11 +1460,24 @@ function setFoldState(id, level, pill, action, why, title) {
   // The i button lists each item that needs attention (#226); there is none when nothing does.
   const old = head.querySelector(".info-tip");
   if (old) old.remove();
-  const tip = infoTip(why, title || "this section");
+  const tip = headingTip(why, title, id);
   if (tip) tag.after(tip);
   sec.dataset.foldAction = action || "";
   const btn = sec.querySelector(".collapse-btn");
   if (btn && sec.classList.contains("collapsed")) btn.textContent = foldLabel(sec);
+}
+/* The i beside a section heading's count (#288): one line per item, Failing first, each opening its card.
+   Entries without a word (the older cards) keep their own level: bad is Failing, anything else Needs attention. */
+function headingTip(entries, heading, id) {
+  if (!entries || !entries.length) return null;
+  const items = entries.map(e => e.word ? e : {
+    level: e.level || "warn", word: e.level === "bad" ? "Failing" : "Needs attention",
+    text: `${e.who ? `${e.who}: ` : ""}${e.why || ""}${e.where && e.where !== e.who ? ` on ${e.where}` : ""}`,
+    hash: `#${id}`, tab: heading ? heading.charAt(0).toUpperCase() + heading.slice(1) : "Section", jump: e.jump,
+  });
+  const sorted = [...items.filter(i => i.level === "bad"), ...items.filter(i => i.level !== "bad")];
+  return h("button", { type: "button", class: "info-tip", "aria-label": `Show what needs attention: ${heading || "this section"}`, "aria-haspopup": "dialog",
+    onclick: (e) => { e.stopPropagation(); e.preventDefault(); openItems(sorted, e.currentTarget, heading); } }, "i");
 }
 function setDefaultOpen(id, open) {
   if (chosenSections().includes(id)) return;
@@ -1490,7 +1503,8 @@ function renderCerts() {
   const problems = items.filter(c => c.state === "bad" || c.state === "warn").length;
   $("certs-sub").textContent = items.length ? `${items.length} page${items.length === 1 ? "" : "s"} · ${problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "all good for now"}` : "";
   setDefaultOpen("certificates", problems > 0 || !!entry.error);
-  setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "");
+  const certWhy = items.filter(c => c.state === "bad" || c.state === "warn").map(c => ({ level: c.state, word: c.state === "bad" ? "Failing" : "Needs attention", text: `${c.names[0]} certificate: ${certDays(c)}`, hash: "#certificates", tab: "Certificates" }));
+  setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "", certWhy, "Certificates");
   const sort = sortState("certs", CERT_COLS, true);
   const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
     h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono cert-addr" }, c.address))),
@@ -1767,7 +1781,7 @@ function renderLinux() {
   setDefaultOpen("linux", attention > 0 || failed || problems.length > 0);
   const level = failed && !rows.length ? "bad" : attention ? (worst >= 2 ? "bad" : "warn") : rows.length ? "good" : problems.length ? "warn" : "";
   const pill = failed && !rows.length ? "Could not be read" : attention ? needsAttention(attention) : problems.length ? `${problems.length} not used` : rows.length ? "All good" : "";
-  const linuxWhy = [...M.physical.flatMap(m => linuxEntries(m, M.verdicts.get(`linux:${m.name}`) || [])), ...M.other.flatMap(r => r.status !== "good" && (r.reasons || []).length ? [{ who: r.name, why: r.reasons.join(", ") }] : [])];
+  const linuxWhy = [...M.physical.flatMap(m => linuxEntries(m, M.verdicts.get(`linux:${m.name}`) || []).map(e => ({ ...e, jump: `linux:${m.name}` }))), ...M.other.flatMap(r => r.status !== "good" && (r.reasons || []).length ? [{ who: r.name, why: r.reasons.join(", ") }] : [])];
   setFoldState("linux", level, pill, total ? `Show ${total} machine${total === 1 ? "" : "s"}` : "", linuxWhy, "physical machines");
   $("linux-sub").textContent = total ? `Read-only, over SSH · ${total - physNeeds} up · ${physNeeds} need attention` : "";
   clear($("linux-notice"), errorNotice(entry, "Physical machines"), oldHostNote(),
@@ -2520,7 +2534,8 @@ function renderStorage() {
   const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
   setDefaultOpen("storage", nearlyFull > 0 || !items.length || !!entry.error); // a pool at 85% or more needs a look
   const state = entry.error ? ["bad", "Could not be read"] : !items.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", "Nearly full"] : ["good", "All good"];
-  setFoldState("storage", state[0], state[1], items.length ? `Show ${items.length} pool${items.length === 1 ? "" : "s"}` : "");
+  const poolWhy = items.filter(s => s.used_pct !== null && s.used_pct >= 85).map(s => ({ level: s.used_pct >= 95 ? "bad" : "warn", word: s.used_pct >= 95 ? "Almost full" : "Nearly full", text: `${s.storage} pool: ${Math.round(s.used_pct)}% used`, hash: "#storage", tab: "Storage", jump: `storage:${s.storage}` }));
+  setFoldState("storage", state[0], state[1], items.length ? `Show ${items.length} pool${items.length === 1 ? "" : "s"}` : "", poolWhy, "Storage");
   $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
@@ -2566,8 +2581,8 @@ function vmEntries(vm, M) {
 /* The same for a physical machine card: its own reasons or error, and its hourly checks. */
 function linuxEntries(m, rows) {
   const out = [];
-  if (m.status !== "up") out.push({ who: m.name, why: m.reasons && m.reasons.length ? m.reasons.join(", ") : (m.error || "not answering") });
-  for (const r of rows) if (r.status !== "good" && (r.reasons || []).length) out.push({ who: `hourly check ${r.name}`, why: r.reasons.join(", ") });
+  if (m.status !== "up") out.push({ level: "bad", who: m.name, why: m.reasons && m.reasons.length ? m.reasons.join(", ") : (m.error || "not answering") });
+  for (const r of rows) if (r.status !== "good" && (r.reasons || []).length) out.push({ level: "warn", who: `hourly check ${r.name}`, why: r.reasons.join(", ") });
   return out;
 }
 /* The i button beside a Needs attention or Failing badge (#226). No button when nothing needs attention. */
@@ -2577,16 +2592,16 @@ function infoTip(entries, title) {
     onclick: (e) => { e.stopPropagation(); e.preventDefault(); openAttention(entries, title, e.currentTarget); } }, "i");
 }
 /* The pop-up for the Overview box (#286): one line per item, most urgent first, each with a link to its section. Read only. */
-function openItems(items, opener) {
+function openItems(items, opener, heading) {
   attentionOpener = opener || null;
   const n = items.length;
-  $("attention-title").textContent = `Needs attention: ${n} ${n === 1 ? "item" : "items"}`;
+  $("attention-title").textContent = heading ? `${heading.charAt(0).toUpperCase()}${heading.slice(1)} that need attention: ${n}` : `Needs attention: ${n} ${n === 1 ? "item" : "items"}`;
   const sub = document.querySelector("#attention-modal .sm");
   if (sub) sub.textContent = "Most urgent first. Each line opens its page. Read only.";
   clear($("attention-list"), items.map(i => h("li", { class: "attn-item" },
     h("span", { class: `svc-state ${i.level}`, style: `justify-self:start;color:var(--${i.level === "bad" ? "bad" : "warn"});border-color:var(--${i.level === "bad" ? "bad" : "warn"})` }, i.word),
     h("span", { class: "attn-text" }, i.text),
-    h("a", { href: i.hash, class: "attn-link", onclick: () => closeAttention() }, `Open ${i.tab} ›`))));
+    h("a", { href: i.hash, class: "attn-link", onclick: (e) => { e.preventDefault(); goToItem(i); } }, `Open ${i.tab} ›`))));
   $("attention-modal").hidden = false;
   $("attention-close").focus();
 }
@@ -2601,6 +2616,11 @@ function openAttention(entries, title, opener) {
     e.jump ? h("button", { type: "button", class: "btn-jump", onclick: () => { closeAttention(); jumpTo(e.jump); } }, "Go to card") : null)));
   $("attention-modal").hidden = false;
   $("attention-close").focus();
+}
+/* Opens the item's section (expanded) and its card, when it names one (#300). */
+function goToItem(i) {
+  closeAttention();
+  goTo(i.hash, i.hash.slice(1), i.jump || null, () => {});
 }
 function closeAttention() {
   $("attention-modal").hidden = true;
@@ -3133,6 +3153,16 @@ function groupedByHost(rows, sort) {
     return [h("tr", { class: "group-row" }, h("td", { colspan: String(CT_COLS.length), "data-label": "" }, h("b", {}, host || "Unknown host"), h("span", { class: "sm" }, ` · ${mine.length} ${mine.length === 1 ? "container" : "containers"}`))), ...mine.map(c => containerRow(c))];
   });
 }
+/* One line for a container that needs attention (#288). The list does not give a health check, so only the state is named. */
+function containerItem(c) {
+  const where = `${c.name} on ${c.host}`;
+  const base = { hash: "#containers", tab: "Containers", jump: ctKey(c) };
+  if (c.status === "exited" || c.status === "dead") return { ...base, level: "bad", word: "Exited", text: `${where}: stopped, not running` };
+  if (c.status === "restarting") return { ...base, level: "warn", word: "Restarting", text: `${where}: restarting` };
+  if (c.status === "paused") return { ...base, level: "warn", word: "Paused", text: `${where}: paused, not running` };
+  if (c.status === "created") return { ...base, level: "warn", word: "Created", text: `${where}: created but never started` };
+  return { ...base, level: "warn", word: "Needs attention", text: `${where}: state is ${c.status}` };
+}
 function renderContainers() {
   const entry = store.containers;
   rememberList("containers");
@@ -3159,7 +3189,7 @@ function renderContainers() {
   setDefaultOpen("containers", attention + restarting > 0 || listFailed || hostNames.some(n => !store.hosts[n].ok)); // a host that cannot be read is a problem too
   const hostProblem = listFailed || hostNames.some(n => !store.hosts[n].ok);
   const ctState = hostProblem ? ["bad", "Could not be read"] : !hostNames.length ? ["warn", "No hosts"] : attention + restarting ? ["warn", needsAttention(attention + restarting)] : !all.length ? ["warn", "Nothing visible"] : ["good", "All good"];
-  setFoldState("containers", ctState[0], ctState[1], all.length ? `Show ${all.length} container${all.length === 1 ? "" : "s"}` : "");
+  setFoldState("containers", ctState[0], ctState[1], all.length ? `Show ${all.length} container${all.length === 1 ? "" : "s"}` : "", all.filter(c => c.status === "restarting" || isProblem(c)).map(containerItem), "Containers");
   const list = all.filter(c => matchesFilter(c.name, c.host, c.host_ip, c.image));
   const searching = $("filter").value.trim() !== "";
   const jumpingToHealthy = !!foundKey && list.some(c => ctKey(c) === foundKey && c.status === "running");
