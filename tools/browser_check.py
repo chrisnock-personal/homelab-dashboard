@@ -6514,6 +6514,78 @@ def stopped_by_checks(browser, url):
             ctx.close()
 
 
+def when_words_checks(browser, url):
+    """#154 findings 7 and 17: one date format. Today shows the time alone; any other day shows the date with its month
+    name, never a numeric date and never a weekday. Covers the stopped-by line, the job card's next run, the job log's
+    Started and ended line and the Internet outages When column, at 1280 and 390 px. Sample data only (192.0.2.x)."""
+    now = time.time()
+    weekday = re.compile(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b")
+    month = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b")
+    clock = re.compile(r"\d{1,2}:\d{2}")
+
+    def vm(vmid, name, when):
+        return {"vmid": vmid, "type": "vm", "name": name, "status": "stopped", "cpu": 0, "uptime": 0, "host": "default",
+                "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
+                "stopped_by": {"who": "Example Person", "time": when}}
+
+    def job(name, next_run, index):
+        return {"index": index, "name": name, "kind": "backup", "source": "proxmox-vm-backups", "what": "Sample job.", "runs_on": "services host",
+                "schedule": "Daily 03:50", "destination": "NAS backup share", "note": "", "items": [], "state": "ok", "words": "OK",
+                "age": 3600, "result": "1.2 GB copied", "next_run": next_run}
+
+    vms = [vm(102, "sample-vm-2", now - 60), vm(103, "sample-vm-3", now - 3 * 86400)]
+    jobs = [job("Photo library backup", now + 1800, 0), job("Weekly copy", now + 3 * 86400, 1)]
+    outages = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "down", "since": now - 600,
+               "last_check": now - 40, "keep_days": 30, "failing": 1, "watch_since": now - 86400 * 20,
+               "outages": [{"started": now - 600, "ended": None, "seconds": None},
+                           {"started": now - 3 * 86400, "ended": now - 3 * 86400 + 400, "seconds": 400}]}
+    admin = {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "role": "admin"}}
+    log_reply = {"name": "Photo library backup", "log": ["INFO: sample line"], "truncated": False, "message": None,
+                 "task": {"started": now - 120, "ended": now - 60, "status": "OK", "running": False}}
+    for width, height, label in ((1280, 900, "desktop"), (390, 844, "phone")):
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/vms": vms, "/api/session": admin, "/api/activity": {"items": [], "limit": 2000, "truncated": False},
+                                        "/api/jobs": {"configured": True, "error": None, "jobs": jobs},
+                                        "/api/internet-outages": outages})
+        page.route("**/api/jobs/*/log", lambda route, request: route.fulfill(json=log_reply))
+        tag = f"when words {label} ({width}px)"
+
+        page.goto(url + "#vms")
+        page.wait_for_selector("#vms-body .card.vm", state="attached", timeout=10000)
+        lines = page.locator("#vms-body .stopped-by").all_inner_texts()
+        check(f"{tag}: a stop today shows the time alone",
+              len(lines) == 2 and "today" in lines[0] and clock.search(lines[0]) is not None and not month.search(lines[0]), str(lines))
+        check(f"{tag}: a stop on another day shows the date with its month name",
+              len(lines) == 2 and month.search(lines[1]) is not None and "/" not in lines[1] and "today" not in lines[1], str(lines))
+
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job")
+        soon = page.locator(".job", has_text="Photo library backup").inner_text()
+        soon_next = re.split(r"next run", soon, maxsplit=1, flags=re.I)[1].strip().split("\n")[0]  # the label is CSS-uppercased
+        check(f"{tag}: next run today shows the time alone", clock.search(soon_next) is not None
+              and not weekday.search(soon_next) and not month.search(soon_next), soon_next)
+        later = page.locator(".job", has_text="Weekly copy").inner_text()
+        later_next = re.split(r"next run", later, maxsplit=1, flags=re.I)[1].strip().split("\n")[0]
+        check(f"{tag}: next run on another day shows the month name, no weekday",
+              month.search(later_next) is not None and not weekday.search(later_next), later_next)
+        page.locator(".job", has_text="Photo library backup").click()
+        page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
+        dialog = page.inner_text("#job-log-dialog")
+        check(f"{tag}: the job log shows Started and ended as times alone",
+              re.search(r"Started \d{1,2}:\d{2}, ended \d{1,2}:\d{2}", dialog) is not None
+              and not month.search(dialog) and not weekday.search(dialog), dialog[:160])
+        page.keyboard.press("Escape")
+
+        page.goto(url + "#services")
+        page.wait_for_selector("#internet:not([hidden])")
+        whens = page.locator("#internet td[data-label=When]").all_inner_texts()
+        check(f"{tag}: an outage today shows the time alone, an older one the month name",
+              len(whens) == 2 and clock.search(whens[0]) is not None and not month.search(whens[0])
+              and month.search(whens[1]) is not None and not weekday.search(whens[1]) and not weekday.search(whens[0]), str(whens))
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def chore_done_checks(browser, url):
     """Issue #30: once a chore is done its line goes away by itself, the Family count drops, and no reminder
     outside the page is offered or allowed by default. Sample data only; the mock flips the chore on its POST."""
@@ -6690,6 +6762,7 @@ def main():
             "image-updates-long-names": lambda: image_updates_long_names_checks(browser, url),
             "phone-card-buttons": lambda: phone_card_button_checks(browser, url),
             "stopped-by": lambda: stopped_by_checks(browser, url),
+            "when-words": lambda: when_words_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),

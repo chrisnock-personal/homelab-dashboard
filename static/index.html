@@ -1516,7 +1516,7 @@ function renderServicesEmpty() {
 let speedSeen = false;
 /* Internet outages (#167). Off until addresses are set in Settings; then the line's state and the last 30 days of outages. */
 function internetWhen(t) {
-  return new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return whenWords(t);
 }
 function internetFor(secs) {
   if (secs < 60) return `${secs} s`;
@@ -3112,7 +3112,7 @@ function stoppedByLine(item) {
   const s = item.stopped_by;
   if (!s || item.status === "running") return null;
   const when = new Date(s.time * 1000);
-  const day = when.toDateString() === new Date().toDateString() ? "today" : `on ${when.toLocaleDateString()}`;
+  const day = when.toDateString() === new Date().toDateString() ? "today" : `on ${when.toLocaleDateString([], { day: "numeric", month: "short" })}`;
   const at = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   // Stopped outside this dashboard (#277): the real time is known, but no dashboard stop matches it. No name, no link.
   if (s.outside) return h("div", { class: "sm stopped-by" }, `Stopped outside this dashboard at ${at} ${day}`);
@@ -5294,7 +5294,7 @@ function jobCard(job) {
   const ago = (seconds) => shortAge(seconds * 1000 + Date.now() - store.jobs.at);
   const last = job.source ? (job.last_run ? `${ago(job.last_run.age)}, ${job.last_run.words}` : "Not read")
     : job.age !== null ? ago(job.age) : job.state === "off" || job.state === "waiting" ? "None" : "Not checked";
-  const next = !job.source ? "Not read" : job.next_run ? new Date(job.next_run * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "Not read";
+  const next = !job.source ? "Not read" : job.next_run ? whenWords(job.next_run) : "Not read";
   const field = (name, value, state) => h("div", { class: state || "" }, h("dt", {}, name), h("dd", {}, value || "Not listed"));
   const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.restore && item.restore.by && `by ${item.restore.by}`, item.note].filter(Boolean).join(" · ");
   // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
@@ -5343,7 +5343,7 @@ function openJobLog(index, name) {
   getJson(`/api/jobs/${index}/log`).then(reply => {
     if (opened !== jobLogOpened || !dialog.open) return;
     const task = reply.task;
-    const when = task && task.started ? `Started ${new Date(task.started * 1000).toLocaleString()}` + (task.ended ? `, ended ${new Date(task.ended * 1000).toLocaleString()}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
+    const when = task && task.started ? `Started ${whenWords(task.started)}` + (task.ended ? `, ended ${whenWords(task.ended)}` : "") + (task.running ? ", still running" : "") + (task.status ? `, result: ${task.status}` : "") : "";
     const pre = reply.log ? h("pre", { class: "log", tabindex: "0", "data-testid": "job-log-text", "aria-label": `Log of ${reply.name}` }, reply.log.join("\n")) : null;
     clear(dialog, h("div", { class: "job-log-body" },
       h("h3", { id: "job-log-title" }, reply.name),
