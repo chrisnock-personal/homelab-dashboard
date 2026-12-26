@@ -124,10 +124,7 @@ def test_saved_log_refusals_are_said_plainly(tmp_path, entry, files, detail):
         (logs / "link.log").symlink_to(logs / "target.txt")
     client = client_for(tmp_path, healthy_routes(), write(tmp_path, VM_JOB, PROXY), logs_dir=logs)
     reply = client.get("/api/jobs/1/log")
-    if "could not be read" in detail:
-        assert reply.status_code == 503
-    else:
-        assert reply.status_code == 200 and detail in reply.json()["message"]
+    assert reply.status_code == 200 and detail in reply.json()["message"]
 
 
 def test_saved_log_with_an_old_status_file_is_not_shown(tmp_path):
@@ -285,3 +282,30 @@ def test_api_shows_restore_tests_and_old_files_still_work(tmp_path):
     proxy, group = got["jobs"]
     assert (proxy["state"], proxy["restore"]["state"], proxy["restore"]["label"]) == ("ok", "tested", "Restore tested 1 day ago")
     assert group["items"][0]["restore"]["state"] == "never" and group["restore"]["state"] == "never"
+
+
+def test_grouped_job_returns_each_items_own_log(tmp_path):
+    """#283: a group's log reply has one entry per item, each read from its own saved log. One bad item does not hide the rest."""
+    now = time.time()
+    status = {"generated": now, "jobs": {
+        "Lab checks/dns-check": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "log_file": "dns.log"},
+        "Lab checks/ssh-reachable": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
+        "Lab checks/disk-smart": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
+        "Lab checks/vm-inventory": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
+    }}
+    (tmp_path / "job-status.json").write_text(json.dumps(status))
+    logs = tmp_path / "job-logs"
+    logs.mkdir()
+    (logs / "dns.log").write_text("INFO: 12 of 12 names\npassword=VALUE\n")
+    (logs / "ssh.log").write_text("connect timed out\n")
+    group = {"name": "Lab checks", "kind": "automation", "items": [{"name": n} for n in
+             ("dns-check", "ssh-reachable", "disk-smart", "vm-inventory")]}
+    (tmp_path / "backup_jobs.json").write_text(json.dumps({"jobs": [group]}))
+    client = client_for(tmp_path, healthy_routes(), tmp_path / "backup_jobs.json", logs_dir=logs)
+    reply = client.get("/api/jobs/0/log").json()
+    rows = {row["name"]: row for row in reply["items"]}
+    assert rows["dns-check"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
+    assert rows["dns-check"]["state"] == "ok" and rows["dns-check"]["task"]["status"] == "OK"
+    assert rows["ssh-reachable"]["log"] == ["connect timed out"] and rows["ssh-reachable"]["state"] == "failed"
+    assert rows["disk-smart"]["log"] is None and "does not keep a log" in rows["disk-smart"]["message"]
+    assert rows["vm-inventory"]["log"] is None and "No log has been saved" in rows["vm-inventory"]["message"]

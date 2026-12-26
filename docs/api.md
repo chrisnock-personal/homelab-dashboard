@@ -72,7 +72,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 |---|---|---|---|
 | GET | `/api/jobs` | Signed in | The jobs in `backup_jobs.json`, with the results that can be read, and each job's restore test. |
 | POST | `/api/jobs/restore-test` | Signed in | Records a restore test by hand for a listed backup job or item. The name is taken from the sign-in. |
-| GET | `/api/jobs/{index}/log` | Signed in | The log of the newest run of a Proxmox job. Secret-looking lines are removed. |
+| GET | `/api/jobs/{index}/log` | Signed in | The log of the newest run of a Proxmox job, or the saved log of a job without a source. A grouped job returns `items`, one saved log per item (#283). Secret-looking lines are removed. |
 | GET | `/api/cleanup` | Signed in | Clean-up candidates, read only. Each host is read in parallel. |
 | GET | `/api/containers` | Signed in | Each container host's last good list, refreshed in the background. `fresh=1` reads every host now. |
 | GET | `/api/containers/{host_name}/{container_name}/logs` | Signed in | The recent log lines of one container. |

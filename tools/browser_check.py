@@ -6783,6 +6783,51 @@ def pihole_frame_checks(browser, url):
         ctx.close()
 
 
+def group_log_checks(browser, url):
+    """#283: a grouped job's pop-up lists each item with its status, last run and its own saved log, or the
+    plain reason none can be read. One log opens at a time. Sample names only; replies are mocked here."""
+    group = {"name": "Lab checks", "kind": "automation", "source": None, "what": "Sample checks.", "runs_on": "lab host",
+             "schedule": "", "destination": "", "note": "", "index": 0, "state": "failed", "words": "Failed: 1 of 3", "age": 7200,
+             "items": [{"name": "dns-check", "schedule": "every hour", "words": "OK", "state": "ok", "age": 7200, "restore": None},
+                       {"name": "ssh-reachable", "schedule": "every hour", "words": "Failed", "state": "failed", "age": 7200, "restore": None},
+                       {"name": "disk-smart", "schedule": "every day", "words": "Not checked", "state": "not_checked", "age": None, "restore": None}],
+             "restore": None}
+    reply = {"name": "Lab checks", "log": None, "truncated": False, "task": None, "message": None, "items": [
+        {"name": "dns-check", "log": ["INFO: 12 of 12 names", "[line removed: it may hold a secret]", "INFO: all matched"], "truncated": False,
+         "message": None, "status": "OK", "state": "ok", "age": 7200, "task": None},
+        {"name": "ssh-reachable", "log": ["INFO: connect timed out after 10 s"], "truncated": False,
+         "message": None, "status": "Failed", "state": "failed", "age": 7200, "task": None},
+        {"name": "disk-smart", "log": None, "truncated": False, "task": None, "status": "Not checked", "state": "not_checked", "age": None,
+         "message": "No log has been saved for the last run yet."}]}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": [group]}})
+        page.route("**/api/jobs/0/log", lambda route, request: route.fulfill(json=reply))
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job")
+        page.locator(".job", has_text="Lab checks").click()
+        page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-missing]")
+        dialog = page.locator("#job-log-dialog")
+        text = dialog.inner_text()
+        check(f"group logs {label}: every item is listed with its status and last run",
+              all(name in text for name in ("dns-check", "ssh-reachable", "disk-smart")) and "last run" in text, text[:160])
+        check(f"group logs {label}: an item with no saved log says why",
+              "No log has been saved" in page.locator("[data-testid=job-log-missing]").inner_text())
+        page.locator("#job-log-dialog button", has_text="Show log").first.click()
+        page.wait_for_selector("#job-log-dialog pre.log")
+        check(f"group logs {label}: Show log opens that item's log, with a secret line removed",
+              "all matched" in page.locator("#job-log-dialog pre.log").inner_text()
+              and "[line removed: it may hold a secret]" in page.locator("#job-log-dialog pre.log").inner_text())
+        page.locator("#job-log-dialog button", has_text="Show log").first.click()  # the first item now reads Hide log
+        check(f"group logs {label}: only one item log is open at a time",
+              page.locator("#job-log-dialog pre.log").count() == 1
+              and "connect timed out" in page.locator("#job-log-dialog pre.log").inner_text())
+        check(f"group logs {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.screenshot(path=f"/tmp/issue-283-group-log-{label}.png")
+        check(f"group logs {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6794,6 +6839,7 @@ def main():
             "overview": lambda: overview_checks(browser, url),
             "backups": lambda: backup_checks(browser, metrics_url),
             "job-logs": lambda: job_log_checks(browser, url),
+            "group-logs": lambda: group_log_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),

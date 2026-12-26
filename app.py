@@ -2546,27 +2546,40 @@ def create_app(
         return {"configured": True, "error": None, "jobs": out,
                 "status_read": entries is not None, "status_problem": status_problem}
 
-    def saved_job_log(job: dict[str, Any]) -> dict[str, Any]:
-        """The log a lab script saved for the job's last run (job-status.json names the file; see README)."""
-        no_log = {"name": job["name"], "log": None, "truncated": False, "task": None,
+    def saved_log(name: str, entry: Any, entries: dict[str, Any]) -> dict[str, Any]:
+        """The log a lab script saved for one job or item's last run (job-status.json names the file; see README).
+        A refusal is said in ``message``, never raised, so one item cannot hide the others."""
+        no_log = {"name": name, "log": None, "truncated": False, "task": None,
                   "message": "This job does not keep a log yet. Only its status is read."}
-        entries, problem = jobs.load_status(job_status_file, time.time())
-        if problem:
-            raise HTTPException(status_code=503, detail=problem)
-        entry = (entries or {}).get(job["name"]) if not job["items"] else None
         if not isinstance(entry, dict) or entry.get("log_file") is None:
             return no_log
         lines, reason = job_logs.read_job_log(job_logs_dir, entry.get("log_file"))
         if reason == "missing":
             return {**no_log, "message": "No log has been saved for the last run yet."}
         if reason:
-            raise HTTPException(status_code=503, detail="The saved log could not be read")
+            return {**no_log, "message": "The saved log could not be read"}
         shown, cut = job_logs.clean(lines)
         last, ok = entry.get("last_run"), entry.get("ok")
         started = last if type(last) in (int, float) and 0 < last < 1e11 else None
-        return {"name": job["name"], "log": shown, "truncated": cut, "message": None,
+        return {"name": name, "log": shown, "truncated": cut, "message": None,
                 "task": {"started": started, "ended": None,
                          "status": "OK" if ok is True else "Failed" if ok is False else "", "running": False}}
+
+    def saved_job_log(job: dict[str, Any]) -> dict[str, Any]:
+        """The log for a job without items. A group gets one entry per item, each with its own saved log (#283)."""
+        entries, problem = jobs.load_status(job_status_file, time.time())
+        if problem:
+            raise HTTPException(status_code=503, detail=problem)
+        entries = entries or {}
+        if job["items"]:
+            rows = []
+            for item in job["items"]:
+                entry = entries.get(f"{job['name']}/{item['name']}")
+                status = jobs.entry_status(entry, time.time())
+                reply = saved_log(item["name"], entry, entries)
+                rows.append({**reply, "status": status["words"], "state": status["state"], "age": status["age"]})
+            return {"name": job["name"], "log": None, "truncated": False, "task": None, "message": None, "items": rows}
+        return saved_log(job["name"], entries.get(job["name"]), entries)
 
     @app.get("/api/jobs/{index}/log")
     def job_log(index: int) -> dict[str, Any]:
