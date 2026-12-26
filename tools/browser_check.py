@@ -7046,6 +7046,78 @@ def updates_popup_checks(browser, url):
         ctx.close()
 
 
+def arr_warnings_checks(browser, url):
+    """#285: a Sonarr card opens its health warnings: level, plain message, and a help link only when http or https.
+    A javascript: link, a secret-looking message and a private address are never shown. Keyboard works. Sample data only."""
+    now = int(time.time())
+    warnings = [
+        {"level": "error", "message": "Download client sample-client is unavailable because of repeated failures.", "help": "https://example.net/wiki/download-client"},
+        {"level": "warning", "message": "Indexer sample-indexer is not reachable at [address removed]. Last check failed with a timeout.", "help": ""},
+        {"level": "notice", "message": "<img src=x onerror=alert(1)> Root folder /sample/tv is not set up. [line removed: it may hold a secret]", "help": ""},
+    ]
+    row = {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 12, "stuck": 0, "imported_recent": 5,
+           "missing": 3, "warnings": len(warnings), "warning_list": warnings, "at": now}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/arr": {"configured": True, "rows": [row]}})
+        page.goto(url + "#services")
+        page.wait_for_selector("#sonarr:not([hidden])", timeout=10000)
+        page.locator("#sonarr .pihole-card", has_text="Sonarr").click()
+        page.wait_for_selector("#job-log-dialog[open]")
+        text = page.locator("#job-log-dialog").inner_text()
+        check(f"arr warnings {label}: the Sonarr card opens the list with its count",
+              "Sonarr: 3 health warnings" in text and "Download client sample-client" in text, text[:120])
+        check(f"arr warnings {label}: each warning shows its level",
+              "Error" in text and "Warning" in text and "Notice" in text)
+        links = page.locator("#job-log-dialog a")
+        hrefs = [links.nth(i).get_attribute("href") for i in range(links.count())]
+        check(f"arr warnings {label}: only the http or https help link is a link",
+              hrefs == ["https://example.net/wiki/download-client"], str(hrefs))
+        check(f"arr warnings {label}: a message that looks like markup is shown as text, not run",
+              "<img src=x onerror=alert(1)>" in text and page.locator("#job-log-dialog img").count() == 0)
+        check(f"arr warnings {label}: a secret-looking line is removed, and a private address is not shown",
+              "[line removed: it may hold a secret]" in text and "192.168" not in text and "[address removed]" in text)
+        check(f"arr warnings {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        badges = page.evaluate("""() => {
+            const job = document.querySelector('#job-log-dialog .job');
+            const badge = job && job.querySelector('.svc-state');
+            return !job || !badge ? null : [badge.getBoundingClientRect().width, job.getBoundingClientRect().width];
+        }""")
+        check(f"arr warnings {label}: the level badge is a small pill, not the full width of the row",
+              badges is not None and badges[0] < badges[1] / 2, str(badges))
+        page.screenshot(path=f"/tmp/issue-285-arr-{label}.png")
+        page.keyboard.press("Escape")
+        page.locator("#sonarr .pihole-card", has_text="Sonarr").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#job-log-dialog[open]")
+        check(f"arr warnings {label}: Enter opens the list from the keyboard",
+              "health warnings" in page.locator("#job-log-dialog").inner_text())
+        page.keyboard.press("Escape")
+        check(f"arr warnings {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+    # A Radarr that has never been read: its card and pop-up say so; neither shows a count of zero (#285 review)
+    unread = {"name": "Radarr", "ok": False, "stale": False, "error": "Connection refused by sample host", "queued": None,
+              "stuck": 0, "imported_recent": 0, "missing": 0, "warnings": 0, "warning_list": [], "at": now}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/arr": {"configured": True, "rows": [unread]}})
+        page.goto(url + "#services")
+        page.wait_for_selector("#radarr:not([hidden])", timeout=10000)
+        card_text = page.locator("#radarr").inner_text()
+        check(f"arr unread {label}: the card says the health warnings could not be read, not 'No health warnings'",
+              "could not be read" in card_text.lower() and "No health warnings" not in card_text, card_text[:160])
+        page.locator("#radarr .pihole-card", has_text="Radarr").click()
+        page.wait_for_selector("#job-log-dialog[open]")
+        text = page.locator("#job-log-dialog").inner_text()
+        check(f"arr unread {label}: the pop-up says Radarr could not be read",
+              "Radarr: could not be read" in text and "The health warnings could not be read." in text, text[:160])
+        check(f"arr unread {label}: the pop-up does not say 'No health warnings' or show a count of zero",
+              "No health warnings" not in text and "0 health warning" not in text, text[:160])
+        check(f"arr unread {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -7059,6 +7131,7 @@ def main():
             "job-logs": lambda: job_log_checks(browser, url),
             "group-logs": lambda: group_log_checks(browser, url),
             "updates-popup": lambda: updates_popup_checks(browser, url),
+            "arr-warnings": lambda: arr_warnings_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),
