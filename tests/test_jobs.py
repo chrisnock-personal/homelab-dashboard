@@ -288,7 +288,7 @@ def test_grouped_job_returns_each_items_own_log(tmp_path):
     """#283: a group's log reply has one entry per item, each read from its own saved log. One bad item does not hide the rest."""
     now = time.time()
     status = {"generated": now, "jobs": {
-        "Lab checks/dns-check": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "log_file": "dns.log"},
+        "Lab checks/dns-check": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "words": "12 of 12 names", "log_file": "dns.log"},
         "Lab checks/ssh-reachable": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
         "Lab checks/disk-smart": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
         "Lab checks/vm-inventory": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
@@ -306,6 +306,7 @@ def test_grouped_job_returns_each_items_own_log(tmp_path):
     rows = {row["name"]: row for row in reply["items"]}
     assert rows["dns-check"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
     assert rows["dns-check"]["state"] == "ok" and rows["dns-check"]["task"]["status"] == "OK"
+    assert rows["dns-check"]["result"] == "12 of 12 names" and rows["vm-inventory"]["result"] == ""
     assert rows["ssh-reachable"]["log"] == ["connect timed out"] and rows["ssh-reachable"]["state"] == "failed"
     assert rows["disk-smart"]["log"] is None and "does not keep a log" in rows["disk-smart"]["message"]
     assert rows["vm-inventory"]["log"] is None and "No log has been saved" in rows["vm-inventory"]["message"]

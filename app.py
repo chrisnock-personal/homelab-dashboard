@@ -2577,7 +2577,7 @@ def create_app(
                 entry = entries.get(f"{job['name']}/{item['name']}")
                 status = jobs.entry_status(entry, time.time())
                 reply = saved_log(item["name"], entry, entries)
-                rows.append({**reply, "status": status["words"], "state": status["state"], "age": status["age"]})
+                rows.append({**reply, "status": status["words"], "state": status["state"], "age": status["age"], "result": status["result"]})
             return {"name": job["name"], "log": None, "truncated": False, "task": None, "message": None, "items": rows}
         return saved_log(job["name"], entries.get(job["name"]), entries)
 

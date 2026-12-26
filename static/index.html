@@ -5367,10 +5367,10 @@ function renderGroupLog(dialog, close, reply) {
       const text = hasLog ? (isOpen ? h("pre", { class: "log", tabindex: "0", "aria-label": `Log of ${item.name}` }, item.log.join("\n")) : null)
         : h("p", { class: "sm", style: "margin:0;color:var(--warn)", "data-testid": "job-log-missing" }, item.message || "No log.");
       const button = hasLog ? h("button", { type: "button", "aria-expanded": String(isOpen), onclick: () => { open = isOpen ? null : i; show(); } }, isOpen ? "Hide log" : "Show log") : null;
-      const last = item.age != null ? `last run ${shortAge(item.age * 1000)}` : "not read";
+      const last = item.age != null ? `Last run: ${shortAge(item.age * 1000)}${item.result ? `, ${item.result}` : ""}` : "Last run: Not read";
       return h("div", { class: `job ${item.state || ""}`, style: "padding:10px 12px;gap:6px" },
         h("div", { style: "display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline" }, h("h3", { style: "font-size:15px" }, item.name), h("span", { class: "svc-state" }, item.status || "Not checked")),
-        h("span", { class: "sm" }, last), text, button);
+        h("span", { class: "sm", "data-testid": "item-last-run" }, last), text, button);
     });
     clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, reply.name),
       h("span", { class: "sm" }, "Each job in this group, with its log from the last run. Only one log is open at a time."),

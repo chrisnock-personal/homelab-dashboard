@@ -6794,9 +6794,9 @@ def group_log_checks(browser, url):
              "restore": None}
     reply = {"name": "Lab checks", "log": None, "truncated": False, "task": None, "message": None, "items": [
         {"name": "dns-check", "log": ["INFO: 12 of 12 names", "[line removed: it may hold a secret]", "INFO: all matched"], "truncated": False,
-         "message": None, "status": "OK", "state": "ok", "age": 7200, "task": None},
+         "message": None, "status": "OK", "state": "ok", "age": 7200, "result": "12 of 12 names", "task": None},
         {"name": "ssh-reachable", "log": ["INFO: connect timed out after 10 s"], "truncated": False,
-         "message": None, "status": "Failed", "state": "failed", "age": 7200, "task": None},
+         "message": None, "status": "Failed", "state": "failed", "age": 7200, "result": "timed out", "task": None},
         {"name": "disk-smart", "log": None, "truncated": False, "task": None, "status": "Not checked", "state": "not_checked", "age": None,
          "message": "No log has been saved for the last run yet."}]}
     for width, label in ((1280, "desktop"), (390, "phone")):
@@ -6811,6 +6811,10 @@ def group_log_checks(browser, url):
         text = dialog.inner_text()
         check(f"group logs {label}: every item is listed with its status and last run",
               all(name in text for name in ("dns-check", "ssh-reachable", "disk-smart")) and "last run" in text, text[:160])
+        lasts = [t.strip() for t in page.locator("[data-testid=item-last-run]").all_inner_texts()]
+        check(f"group logs {label}: each item reads Last run: <age>, <result>, or Not read",
+              len(lasts) == 3 and lasts[0].startswith("Last run:") and "12 of 12 names" in lasts[0]
+              and "timed out" in lasts[1] and lasts[2] == "Last run: Not read", str(lasts))
         check(f"group logs {label}: an item with no saved log says why",
               "No log has been saved" in page.locator("[data-testid=job-log-missing]").inner_text())
         page.locator("#job-log-dialog button", has_text="Show log").first.click()
