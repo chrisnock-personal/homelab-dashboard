@@ -10,9 +10,10 @@ real rows on a live host. The PR says so.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 SHOWN_NAMES = 8  # package names shown on the card; the count is always the full number
+MAX_LISTED = 500  # packages sent for the pop-up; a longer list says so
 
 
 class UpdatesError(Exception):
@@ -25,8 +26,19 @@ def summarise(rows: Any) -> dict[str, Any]:
     packages = [r for r in rows if isinstance(r, dict) and isinstance(r.get("Package"), str) and r["Package"]]
     security = [r for r in packages if _is_security(r)]
     others = [r for r in packages if not _is_security(r)]
-    names = [r["Package"] for r in security + others][:SHOWN_NAMES]
-    return {"total": len(packages), "security": len(security), "names": names, "age_known": False}
+    ordered = security + others
+    names = [r["Package"] for r in ordered][:SHOWN_NAMES]
+    listed = [_package(r) for r in ordered[:MAX_LISTED]]  # every package for the pop-up (#284), security first
+    return {"total": len(packages), "security": len(security), "names": names, "packages": listed,
+            "listed_all": len(ordered) <= MAX_LISTED, "age_known": False}
+
+
+def _package(row: dict[str, Any]) -> dict[str, Any]:
+    """One package for the pop-up. The current version is shown only when the reply gives it (OldVersion)."""
+    def text(key: str) -> Optional[str]:
+        value = row.get(key)
+        return value[:80] if isinstance(value, str) and value else None
+    return {"name": row["Package"][:120], "security": _is_security(row), "current": text("OldVersion"), "new": text("Version")}
 
 
 def _is_security(row: dict[str, Any]) -> bool:

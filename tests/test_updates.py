@@ -43,7 +43,7 @@ def test_security_package_is_listed_first():
 
 
 def test_empty_list_is_zero_not_an_error():
-    assert updates.summarise([]) == {"total": 0, "security": 0, "names": [], "age_known": False}
+    assert updates.summarise([]) == {"total": 0, "security": 0, "names": [], "packages": [], "listed_all": True, "age_known": False}
 
 
 def test_names_are_capped_but_count_is_full():
@@ -166,3 +166,19 @@ def test_a_changed_token_starts_a_new_read_and_is_not_echoed(switch):
     assert len(seen) == 2
     assert seen[1][1].endswith(new_token) and not seen[0][1].endswith(new_token)
     assert new_token not in str(body)  # the token is never returned
+
+
+def test_every_package_is_listed_security_first_with_versions_when_given():
+    rows = [{"Package": "libc6", "Origin": "Debian:12", "Version": "2.36", "OldVersion": "2.35"},
+            {"Package": "openssl", "Origin": "Debian-Security", "Version": "3.0.1"}]
+    got = updates.summarise(rows)
+    assert got["packages"] == [
+        {"name": "openssl", "security": True, "current": None, "new": "3.0.1"},
+        {"name": "libc6", "security": False, "current": "2.35", "new": "2.36"}]
+    assert got["listed_all"] is True
+
+
+def test_long_package_list_is_capped_and_says_so():
+    rows = [{"Package": f"pkg{i}", "Origin": "Proxmox"} for i in range(updates.MAX_LISTED + 3)]
+    got = updates.summarise(rows)
+    assert len(got["packages"]) == updates.MAX_LISTED and got["listed_all"] is False and got["total"] == updates.MAX_LISTED + 3
