@@ -31,19 +31,27 @@ def apt_transport(status=200, rows=ROWS, seen=None):
 
 # summarise(): the pure part
 
-def test_summary_counts_all_packages_and_security_separately():
+def test_summary_counts_all_packages_and_says_security_is_not_known():
     got = updates.summarise(ROWS)
     assert got["total"] == 3
-    assert got["security"] == 1
+    assert got["security"] is None and got["security_known"] is False  # no 0: the reply cannot tell (#298)
     assert got["age_known"] is False
 
 
-def test_security_package_is_listed_first():
+def test_packages_stay_in_the_order_proxmox_gives_them():
     assert updates.summarise(ROWS)["names"] == ["openssl", "pve-manager", "libc6"]
 
 
+def test_origin_split_is_counted_biggest_first():
+    rows = [{"Package": "a", "Origin": "Proxmox"}, {"Package": "b", "Origin": "Debian"}, {"Package": "c", "Origin": "Proxmox"},
+            {"Package": "d"}]
+    assert updates.summarise(rows)["origins"] == [
+        {"origin": "Proxmox", "count": 2}, {"origin": "Debian", "count": 1}, {"origin": "not given", "count": 1}]
+
+
 def test_empty_list_is_zero_not_an_error():
-    assert updates.summarise([]) == {"total": 0, "security": 0, "names": [], "packages": [], "listed_all": True, "age_known": False}
+    assert updates.summarise([]) == {"total": 0, "security": None, "security_known": False, "origins": [], "names": [],
+                                     "packages": [], "listed_all": True, "age_known": False}
 
 
 def test_names_are_capped_but_count_is_full():
@@ -75,7 +83,7 @@ def test_route_reports_the_counts(people_file):
     body = admin_client(people_file, app).get("/api/updates").json()
     assert body["configured"] is True
     assert body["row"]["ok"] is True
-    assert body["row"]["total"] == 3 and body["row"]["security"] == 1
+    assert body["row"]["total"] == 3 and body["row"]["security"] is None
     assert body["row"]["age_known"] is False
 
 
@@ -168,13 +176,13 @@ def test_a_changed_token_starts_a_new_read_and_is_not_echoed(switch):
     assert new_token not in str(body)  # the token is never returned
 
 
-def test_every_package_is_listed_security_first_with_versions_when_given():
+def test_every_package_is_listed_in_proxmox_order_with_origin_and_versions_when_given():
     rows = [{"Package": "libc6", "Origin": "Debian:12", "Version": "2.36", "OldVersion": "2.35"},
             {"Package": "openssl", "Origin": "Debian-Security", "Version": "3.0.1"}]
     got = updates.summarise(rows)
     assert got["packages"] == [
-        {"name": "openssl", "security": True, "current": None, "new": "3.0.1"},
-        {"name": "libc6", "security": False, "current": "2.35", "new": "2.36"}]
+        {"name": "libc6", "origin": "Debian:12", "current": "2.35", "new": "2.36"},
+        {"name": "openssl", "origin": "Debian-Security", "current": None, "new": "3.0.1"}]
     assert got["listed_all"] is True
 
 

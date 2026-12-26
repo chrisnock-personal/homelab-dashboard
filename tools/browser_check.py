@@ -1522,19 +1522,20 @@ def chart_png_checks(browser, url):
 
 def updates_card_checks(browser, url):
     """#26 first slice: the Proxmox host updates card on the Services tab. Read-only; counts only.
-    States: count with security first, no updates listed (age unknown), can't check, and not set up (hidden).
-    Sample package names only; no real host is contacted."""
+    States: the count with security not known and the split by Origin (#298), no updates listed (age unknown), an Origin
+    not given, can't check, and not set up (hidden). Sample package names only; no real host is contacted."""
     def row(**kw):
-        base = {"ok": True, "error": None, "total": 3, "security": 1,
+        base = {"ok": True, "error": None, "total": 3, "security": None, "security_known": False,
+                "origins": [{"origin": "Debian", "count": 2}, {"origin": "Proxmox", "count": 1}],
                 "names": ["openssl", "pve-manager", "libc6"], "age_known": False}
         base.update(kw)
         return {"configured": True, "row": base}
 
     cases = [
-        ("security first", row(), "1 security", "3 to upgrade", "pve-manager"),
-        ("no security", row(total=2, security=0, names=["pve-manager", "libc6"]), "2 to update", "List age unknown", "pve-manager"),
-        ("none listed", row(total=0, security=0, names=[]), "No updates listed", "Age of the list unknown", None),
-        ("can't check", row(ok=False, total=None, security=None, names=None,
+        ("origin split", row(), "3 to update", "3 to upgrade, security: not known", "From Debian 2, From Proxmox 1"),
+        ("origin not given", row(total=2, origins=[{"origin": "not given", "count": 2}], names=["pve-manager", "libc6"]), "2 to update", "Origin not given 2", "pve-manager"),
+        ("none listed", row(total=0, origins=[], names=[]), "No updates listed", "Age of the list unknown", None),
+        ("can't check", row(ok=False, total=None, origins=None, names=None,
                             error="Can't check: the token cannot read the update list"),
          "Can't check", "the token cannot read the update list", None),
     ]
@@ -1554,6 +1555,7 @@ def updates_card_checks(browser, url):
             if want_b:
                 check(f"{tag}: {want_b} shows", want_b in text, text[:160])
             check(f"{tag}: never says up to date", "up to date" not in text.lower(), text[:120])
+            check(f"{tag}: never counts security (no '0 security' or 'N security')", " security" not in text.lower().replace("security: not known", ""), text[:160])
             check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
             if width == 390:
                 box = card.bounding_box()
@@ -7137,11 +7139,12 @@ def updates_popup_checks(browser, url):
     now = int(time.time())
     pkgs = []
     for i in range(60):
-        sec = i < 14
-        pkgs.append({"name": f"sample-{'sec' if sec else 'pkg'}-{i + 1:02d}", "security": sec,
+        origin = None if i % 4 == 3 else ("Proxmox" if i % 4 in (0, 2) else "Debian")  # 30 Proxmox, 15 Debian, 15 not given
+        pkgs.append({"name": f"sample-pkg-{i + 1:02d}", "origin": origin,
                      "current": None if i % 4 == 3 else f"3.{i % 7}.{max(i % 9 - 1, 0)}-{i % 5}", "new": f"3.{i % 7}.{i % 9}-{i % 5 + 1}"})
-    upd = {"configured": True, "row": {"ok": True, "error": None, "total": 60, "security": 14, "names": [p["name"] for p in pkgs[:8]],
-                                       "packages": pkgs, "listed_all": True, "age_known": False}}
+    upd = {"configured": True, "row": {"ok": True, "error": None, "total": 60, "security": None, "security_known": False,
+                                       "origins": [{"origin": "Proxmox", "count": 30}, {"origin": "Debian", "count": 15}, {"origin": "not given", "count": 15}],
+                                       "names": [p["name"] for p in pkgs[:8]], "packages": pkgs, "listed_all": True, "age_known": False}}
     img = {"configured": True, "enabled": True, "hosts": [
         {"host": "lab-host-1", "ok": True, "checked_at": now - 4 * 3600, "rows": [
             {"name": "web-sample", "image": "example.net/web:stable", "state": "newer", "word": "Newer image available"},
@@ -7159,13 +7162,17 @@ def updates_popup_checks(browser, url):
         text = page.locator("#job-log-dialog").inner_text()
         rows = page.locator("#job-log-dialog table").first.locator("tbody tr")
         check(f"updates popup {label}: every package is listed (60)", rows.count() == 60, f"{rows.count()} rows")
-        check(f"updates popup {label}: the heading gives the count and security count",
-              "60 to upgrade, 14 security" in text, text[:120])
-        first_kinds = [rows.nth(i).locator("td").nth(1).inner_text() for i in range(15)]
-        check(f"updates popup {label}: security packages come first",
-              first_kinds[:14] == ["Security"] * 14 and first_kinds[14] == "Other", str(first_kinds[12:15]))
+        check(f"updates popup {label}: the heading gives the count and says security is not known",
+              "60 to upgrade, security: not known" in text, text[:120])
+        check(f"updates popup {label}: the split by Origin is given",
+              "From Proxmox 30" in text and "From Debian 15" in text and "Origin not given 15" in text, text[:200])
+        first_origins = [rows.nth(i).locator("td").nth(1).inner_text() for i in range(4)]
+        check(f"updates popup {label}: packages stay in Proxmox's order, each with its Origin",
+              first_origins == ["Proxmox", "Debian", "Proxmox", "Not given by Proxmox"], str(first_origins))
+        check(f"updates popup {label}: no Security badge or Security first claim",
+              "Security first" not in text and page.locator("#job-log-dialog .svc-state.bad", has_text="Security").count() == 0)
         check(f"updates popup {label}: a missing current version is said, not left blank",
-              "Not given by Proxmox" in text and rows.nth(3).locator("td").nth(2).inner_text() == "Not given by Proxmox")
+              rows.nth(3).locator("td").nth(2).inner_text() == "Not given by Proxmox")
         check(f"updates popup {label}: containers are listed per host with their result",
               "lab-host-1" in text and "Newer image available" in text and "Pinned" in text and "lab-host-2" in text
               and "could not be read" in text)
