@@ -176,6 +176,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
 .svc-state.bad{color:var(--bad);border-color:var(--bad)}
+.svc-state.warn{color:var(--warn);border-color:var(--warn)}
 @media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;flex-wrap:wrap;overflow:visible;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row{grid-template-columns:minmax(0,1fr) auto}.set-layout .cfg-row>b{grid-column:1;grid-row:1}.set-layout .cfg-state{grid-column:2}.set-layout .cfg-field{grid-column:1/-1;grid-row:auto}.set-layout .cfg-state button{min-height:44px}.set-layout .card-acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-layout .card-acts button{min-height:44px}.set-layout .card-acts:has(button:nth-child(3):last-child) .primary{grid-column:1/-1}.set-layout .card-acts button:only-child,.set-layout .card-acts:not(:has(button:nth-child(3):last-child)) button:last-child:nth-child(odd){grid-column:1/-1}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
@@ -2151,7 +2152,9 @@ function proxmoxUpdatesCard(r) {
       h("div", { class: "sm" }, r.names.join(", ")),
       h("div", { class: "sm" }, "List age unknown. Nothing is installed from here."));
   }
-  return svcCard("Proxmox host", level, word, "", figures, []);
+  const card = svcCard("Proxmox host", level, word, "", figures, []);
+  makeOpenable(card, openUpdatesPopup, "updates-card");
+  return card;
 }
 
 /* Container images (#26, second slice): a newer image in its registry, checked about once a day per host.
@@ -2180,7 +2183,59 @@ function containerUpdatesCard(data) {
     h("details", { class: "svc-detail" }, h("summary", {}, "Show containers ›"),
       h("table", { class: "tbl img-tbl" }, h("thead", {}, h("tr", {}, h("th", {}, "Container"), h("th", {}, "Image"), h("th", {}, "Status"))),
         h("tbody", {}, rows.map(r => h("tr", {}, h("td", {}, r.name), h("td", {}, r.image), h("td", {}, r.word)))))));
-  return svcCard("Containers", level, word, "", body, []);
+  const card = svcCard("Containers", level, word, "", body, []);
+  makeOpenable(card, openUpdatesPopup, "updates-card");
+  return card;
+}
+
+/* The update pop-up (#284): every package on the Proxmox host (security first, with versions where Proxmox gives
+   them), and each container's result per host. Read only; it works from the figures already on the Services tab. */
+function openUpdatesPopup() {
+  const dialog = $("job-log-dialog");
+  const close = h("button", { type: "button", onclick: () => dialog.close() }, "Close");
+  const row = store.updates && store.updates.data && store.updates.data.configured ? store.updates.data.row : null;
+  const imgData = store.imageUpdates && store.imageUpdates.data;
+  const pkgs = row && row.ok && row.packages ? row.packages : [];
+  const security = pkgs.filter(p => p.security).length;
+  const hostRows = pkgs.map(p => h("tr", {}, h("td", { "data-label": "Package" }, h("b", {}, p.name)),
+    h("td", { "data-label": "Kind" }, p.security ? h("span", { class: "svc-state bad" }, "Security") : "Other"),
+    h("td", { "data-label": "Current" }, p.current || h("span", { class: "sm" }, "Not given by Proxmox")),
+    h("td", { "data-label": "New" }, p.new || "")));
+  const protoHead = row && row.ok && row.total > 0
+    ? h("div", {}, h("span", { class: "sm" }, "Read only. Nothing is installed or pulled from here. The package list's age is not known here."),
+        h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, ${security} security`),
+        h("span", { class: "sm" }, row.listed_all ? "Security first. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}. Security first.`),
+        h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,40vh);overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
+          h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
+            h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Kind"), h("th", {}, "Current"), h("th", {}, "New"))),
+            h("tbody", {}, hostRows)))))
+    : h("div", {}, h("h4", { style: "margin:6px 0 0;font-size:15px" }, "Proxmox host"),
+        h("span", { class: "sm" }, row && !row.ok ? (row.error || "Can't check.") : "No updates listed. The age of the list is not known here."));
+  let contBlock = null;
+  if (imgData && imgData.configured) {
+    if (!imgData.enabled) {
+      contBlock = h("span", { class: "sm" }, "Image checks are off (IMAGE_UPDATE_CHECK=off).");
+    } else {
+      const hostBlocks = (imgData.hosts || []).map(x => containerHostBlock(x));
+      contBlock = h("div", {}, h("h4", { style: "margin:10px 0 4px;font-size:15px" }, "Containers"),
+        h("span", { class: "sm" }, "Checked about once a day per host. No image is pulled."), hostBlocks);
+    }
+  }
+  clear(dialog, h("div", { class: "job-log-body" }, h("h3", { id: "job-log-title" }, "Updates"),
+    protoHead, contBlock, h("div", { class: "job-log-actions" }, close)));
+  dialog.style.overflow = "auto";
+  dialog.showModal();
+}
+
+// One host's containers in the update pop-up (#284): each container's image and result, or that the host could not be read.
+function containerHostBlock(x) {
+  const head = h("h4", { style: "margin:10px 0 4px;font-size:14px" }, x.host);
+  if (x.ok === false) return h("div", {}, head, h("span", { class: "sm" }, "The container list could not be read."));
+  const bodyRows = (x.rows || []).map(r => h("tr", {}, h("td", { "data-label": "Container" }, r.name), h("td", { "data-label": "Image" }, r.image),
+    h("td", { "data-label": "Result" }, h("span", { class: r.state === "newer" ? "svc-state warn" : "svc-state" }, r.word))));
+  const table = h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Container"), h("th", {}, "Image"), h("th", {}, "Result"))), h("tbody", {}, bodyRows)));
+  return h("div", {}, head, table);
 }
 
 /* Calibre: the library count in large figures. An empty folder is "Empty", not a failure. */
@@ -5282,12 +5337,15 @@ function jobCard(job) {
 }
 // The whole card opens the job's log (#219). Links, buttons and text being selected do not open it.
 function makeLogCard(card, job) {
-  const open = () => openJobLog(job.index, job.name);
+  makeOpenable(card, () => openJobLog(job.index, job.name), "job-log-card");
+}
+// Any card that opens a pop-up (#219, #284, #285): named by its text, focusable, Enter and Space open it.
+function makeOpenable(card, open, testid) {
   card.classList.add("openable");
   card.setAttribute("role", "button");
   card.setAttribute("tabindex", "0");
-  // No aria-label: the name comes from the card text (name, status, last run), so a screen reader reads all of it.
-  card.setAttribute("data-testid", "job-log-card");
+  // No aria-label: the name comes from the card text, so a screen reader reads all of it.
+  if (testid) card.setAttribute("data-testid", testid);
   card.addEventListener("click", event => {
     if (event.target.closest("a, button, input, select, textarea, summary, label")) return;
     if (window.getSelection && String(window.getSelection())) return; // the reader is selecting text

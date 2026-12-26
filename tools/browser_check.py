@@ -6979,6 +6979,73 @@ def group_log_checks(browser, url):
         ctx.close()
 
 
+def updates_popup_checks(browser, url):
+    """#284: the Proxmox and Containers update cards open one pop-up: every package (security first, current version
+    only where Proxmox gives it) and each container's result per host. Keyboard works too. Sample names only."""
+    now = int(time.time())
+    pkgs = []
+    for i in range(60):
+        sec = i < 14
+        pkgs.append({"name": f"sample-{'sec' if sec else 'pkg'}-{i + 1:02d}", "security": sec,
+                     "current": None if i % 4 == 3 else f"3.{i % 7}.{max(i % 9 - 1, 0)}-{i % 5}", "new": f"3.{i % 7}.{i % 9}-{i % 5 + 1}"})
+    upd = {"configured": True, "row": {"ok": True, "error": None, "total": 60, "security": 14, "names": [p["name"] for p in pkgs[:8]],
+                                       "packages": pkgs, "listed_all": True, "age_known": False}}
+    img = {"configured": True, "enabled": True, "hosts": [
+        {"host": "lab-host-1", "ok": True, "checked_at": now - 4 * 3600, "rows": [
+            {"name": "web-sample", "image": "example.net/web:stable", "state": "newer", "word": "Newer image available"},
+            {"name": "db-sample", "image": "postgres:16.2 (digest pinned)", "state": "pinned", "word": "Pinned"},
+            {"name": "cache-sample", "image": "example.net/cache:1.4", "state": "rate", "word": "Can't check: registry rate limit reached"}]},
+        {"host": "lab-host-2", "ok": False, "checked_at": None, "rows": []}]}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/updates": upd, "/api/image-updates": img})
+        page.goto(url + "#services")
+        page.wait_for_timeout(1500)
+        page.wait_for_selector("#updates:visible", timeout=10000)
+        page.locator("#updates .pihole-card", has_text="Proxmox host").click()
+        page.wait_for_selector("#job-log-dialog[open] table")
+        text = page.locator("#job-log-dialog").inner_text()
+        rows = page.locator("#job-log-dialog table").first.locator("tbody tr")
+        check(f"updates popup {label}: every package is listed (60)", rows.count() == 60, f"{rows.count()} rows")
+        check(f"updates popup {label}: the heading gives the count and security count",
+              "60 to upgrade, 14 security" in text, text[:120])
+        first_kinds = [rows.nth(i).locator("td").nth(1).inner_text() for i in range(15)]
+        check(f"updates popup {label}: security packages come first",
+              first_kinds[:14] == ["Security"] * 14 and first_kinds[14] == "Other", str(first_kinds[12:15]))
+        check(f"updates popup {label}: a missing current version is said, not left blank",
+              "Not given by Proxmox" in text and rows.nth(3).locator("td").nth(2).inner_text() == "Not given by Proxmox")
+        check(f"updates popup {label}: containers are listed per host with their result",
+              "lab-host-1" in text and "Newer image available" in text and "Pinned" in text and "lab-host-2" in text
+              and "could not be read" in text)
+        check(f"updates popup {label}: the package list's age is said when packages are listed",
+              "The package list's age is not known here." in text)
+        amber = page.evaluate("""() => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--warn)';
+            document.body.appendChild(probe);
+            const want = getComputedStyle(probe).color;
+            probe.remove();
+            const newer = [...document.querySelectorAll('#job-log-dialog .svc-state.warn')];
+            const others = [...document.querySelectorAll('#job-log-dialog .svc-state')].filter(el => !el.classList.contains('warn'));
+            return { want, warn: newer.map(el => el.textContent.trim()), colours: newer.map(el => getComputedStyle(el).color),
+                     othersWarn: others.filter(el => getComputedStyle(el).color === want).map(el => el.textContent.trim()) };
+        }""")
+        check(f"updates popup {label}: 'Newer image available' is in the warning colour, with its word",
+              amber["warn"] == ["Newer image available"] and amber["colours"] == [amber["want"]], str(amber))
+        check(f"updates popup {label}: no other result uses the warning colour", not amber["othersWarn"], str(amber["othersWarn"]))
+        check(f"updates popup {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.screenshot(path=f"/tmp/issue-284-updates-{label}.png")
+        page.keyboard.press("Escape")
+        page.locator("#updates .pihole-card", has_text="Containers").focus()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#job-log-dialog[open] table")
+        check(f"updates popup {label}: the Containers card opens it from the keyboard",
+              page.locator("#job-log-dialog").inner_text().count("Proxmox host") == 1)
+        page.keyboard.press("Escape")
+        check(f"updates popup {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6991,6 +7058,7 @@ def main():
             "backups": lambda: backup_checks(browser, metrics_url),
             "job-logs": lambda: job_log_checks(browser, url),
             "group-logs": lambda: group_log_checks(browser, url),
+            "updates-popup": lambda: updates_popup_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),
