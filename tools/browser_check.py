@@ -6586,6 +6586,77 @@ def when_words_checks(browser, url):
         ctx.close()
 
 
+def vm_pair_checks(browser, url):
+    """#287: on a VM card, Open console and Power off... share one row, half width each, like Reboot and Shutdown.
+    A lone button takes the full row. Buttons are 44 px high at 390 px. Power off... still opens its pop-up and sends
+    nothing on opening. Sample VMs only (vm_example_b running with a console, vm_example_a stopped with one,
+    vm_example_c running without one); the mocked API is called, no real VM is touched."""
+    console_base = "https://pve.example.com:8006/?console=kvm&novnc=1&vmid="
+    vms = [dict(v, console=f"{console_base}{v['vmid']}&node=NODE") if v["vmid"] in (101, 110) else dict(v) for v in S.VMS]
+    box_js = """(name) => {
+        const card = [...document.querySelectorAll('#vms-body .card')].find(c => c.querySelector('h3') && c.querySelector('h3').textContent.trim() === name);
+        if (!card) return null;
+        const pair = card.querySelector('.btn-pair');
+        const r = el => { const b = el.getBoundingClientRect(); return { top: b.top, width: b.width, height: b.height }; };
+        return { pair: pair ? r(pair) : null,
+                 kids: pair ? [...pair.children].map(r) : [],
+                 kidText: pair ? [...pair.children].map(k => k.textContent.trim()) : [],
+                 kidClass: pair ? [...pair.children].map(k => k.className) : [],
+                 directBtns: [...card.querySelectorAll('.btns > button')].map(r) };
+    }"""
+    for width, height in ((1280, 900), (390, 844)):
+        actions = []
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/vms": vms}, actions=actions)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
+        tag = f"vm pair ({width}px)"
+
+        both = page.evaluate(box_js, "vm_example_b")
+        check(f"{tag}: a running VM with a console has both buttons in one row",
+              both is not None and len(both["kids"]) == 2 and abs(both["kids"][0]["top"] - both["kids"][1]["top"]) < 1,
+              str(both and both["kidText"]))
+        if both and len(both["kids"]) == 2:
+            w0, w1 = both["kids"][0]["width"], both["kids"][1]["width"]
+            half = (both["pair"]["width"] - 8) / 2
+            check(f"{tag}: the two buttons are half width each",
+                  abs(w0 - half) < 2 and abs(w1 - half) < 2, f"{w0:.1f} {w1:.1f} half {half:.1f}")
+            check(f"{tag}: the two buttons are the same labels and colours as before",
+                  both["kidText"] == ["Open console", "Power off…"]
+                  and "btn-console" in both["kidClass"][0] and "btn-stop" in both["kidClass"][1],
+                  str(both["kidText"]) + " " + str(both["kidClass"]))
+            if width == 390:  # the 44 px rule is for touch and phone widths; desktop keeps its existing 36 px
+                check(f"{tag}: both buttons are at least 44 px high", min(k["height"] for k in both["kids"]) >= 44,
+                      str([round(k["height"]) for k in both["kids"]]))
+            btns = both["directBtns"]
+            check(f"{tag}: Reboot and Shutdown still share one row, half width each",
+                  len(btns) == 2 and abs(btns[0]["top"] - btns[1]["top"]) < 1
+                  and all(abs(b["width"] - (btns[0]["width"] + btns[1]["width"]) / 2) < 2 for b in btns),
+                  str([(round(b["top"]), round(b["width"])) for b in btns]))
+        for name, expect in (("vm_example_a", "Open console"), ("vm_example_c", "Power off…")):
+            one = page.evaluate(box_js, name)
+            ok = one is not None and len(one["kids"]) == 1 and abs(one["kids"][0]["width"] - one["pair"]["width"]) < 2 and one["kidText"] == [expect]
+            check(f"{tag}: a lone {expect} takes the full row ({name})", ok, str(one and (one["kidText"], one["kids"])))
+            if one and one["kids"] and width == 390:
+                check(f"{tag}: the lone button on {name} is at least 44 px high", one["kids"][0]["height"] >= 44, str(round(one["kids"][0]["height"])))
+
+        card = page.locator("#vms-body .card", has_text="vm_example_b")
+        card.scroll_into_view_if_needed()
+        shot = pathlib.Path(tempfile.gettempdir()) / f"issue-287-vm-card-{width}.png"
+        card.screenshot(path=str(shot))
+        check(f"{tag}: card screenshot saved", shot.exists(), str(shot))
+
+        power = card.get_by_role("button", name="Power off…")
+        power.click()
+        page.wait_for_selector("#form-dialog[open]")
+        check(f"{tag}: Power off… still opens its pop-up", "Power off vm_example_b?" in page.inner_text("#form-dialog"))
+        check(f"{tag}: opening it sends nothing to the server", not [a for a in actions if a[0] == "POST"], str(actions)[:200])
+        page.keyboard.press("Escape")
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def chore_done_checks(browser, url):
     """Issue #30: once a chore is done its line goes away by itself, the Family count drops, and no reminder
     outside the page is offered or allowed by default. Sample data only; the mock flips the chore on its POST."""
@@ -6784,6 +6855,7 @@ def main():
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
+            "vm-pair": lambda: vm_pair_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
