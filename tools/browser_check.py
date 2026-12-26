@@ -7370,6 +7370,68 @@ def display_checks(browser, url):
     ctx.close()
 
 
+def display_popup_checks(browser, url):
+    """#32 review: at Extra large (and Large) the pop-ups stay inside the screen. Their box and Close button must be inside
+    the viewport at a phone (390x800, touch) and a laptop (1280x800) size: the i pop-up, the update pop-up and search.
+    Sample data only."""
+    hosts = copy.deepcopy(S.HOSTS)
+    hosts["hosts"][0]["containers"].append(dict(hosts["hosts"][0]["containers"][0], name="app_example_e", id="7777666655554444", status="restarting"))
+    # A long list (30 stopped containers) makes the i pop-up taller than a phone screen at Extra large.
+    for i in range(30):
+        hosts["hosts"][0]["containers"].append(dict(hosts["hosts"][0]["containers"][0], name=f"app_long_{i:02d}", id=f"9{i:015d}", status="exited"))
+    upd = {"configured": True, "row": {"ok": True, "error": None, "total": 40, "security": None, "security_known": False,
+                                       "origins": [{"origin": "Proxmox", "count": 25}, {"origin": "Debian", "count": 15}],
+                                       "names": ["sample-pkg-01"], "packages": [{"name": f"sample-pkg-{i + 1:02d}", "origin": "Proxmox", "current": "1.0", "new": "1.1"} for i in range(40)],
+                                       "listed_all": True, "age_known": False}}
+    def inside(box, vh):
+        return box is not None and box["y"] >= -0.5 and box["y"] + box["height"] <= vh + 0.5
+    for width, height, touch, label in ((390, 800, True, "phone"), (1280, 800, False, "laptop")):
+        for size in ("large", "xlarge"):
+            tag = f"display popups {label} {size}"
+            ctx, page, errors = new_page(browser, width, height, theme="dark", text=size, touch=touch)
+            install_routes(page, overrides={"/api/containers": hosts, "/api/updates": upd})
+            page.goto(url + "#containers")
+            wait_containers(page)
+            page.click("#containers .head-l .info-tip")
+            page.wait_for_selector("#attention-modal:not([hidden])")
+            modal = page.locator("#attention-modal .modal").first.bounding_box()
+            close = page.locator("#attention-close").bounding_box()
+            check(f"{tag}: the i pop-up and its Close button are inside the screen",
+                  inside(modal, height) and inside(close, height), f"modal {modal}, close {close}")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#attention-modal", state="hidden")
+            page.goto(url + "#services")
+            page.wait_for_selector("#updates:visible", timeout=10000)
+            page.locator("#updates .pihole-card", has_text="Proxmox host").click()
+            page.wait_for_selector("#job-log-dialog[open]")
+            dialog = page.locator("#job-log-dialog").bounding_box()
+            close = page.locator("#job-log-dialog button", has_text="Close").first.bounding_box()
+            check(f"{tag}: the update pop-up and its Close button are inside the screen",
+                  inside(dialog, height) and inside(close, height), f"dialog {dialog}, close {close}")
+            page.keyboard.press("Escape")
+            page.keyboard.press("Control+k")
+            page.wait_for_selector("#search-dialog[open], #search-dialog:not([hidden])", timeout=5000)
+            sbox = page.locator("#search-dialog").bounding_box()
+            check(f"{tag}: search is inside the screen", inside(sbox, height), str(sbox))
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            ctx.close()
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/bookmarks/settings": {"revision": "sample-1", "data": {"groups": [], "services": [], "hosts": {}}, "view": {"groups": [], "services": []}}})
+    page.goto(url + "#settings")
+    page.wait_for_selector("[data-testid=display-settings]", state="attached")
+    where = page.evaluate("""() => {
+        const block = document.querySelector('[data-testid=display-settings]');
+        const pane = block.closest('[data-settings-page]');
+        return { pane: pane && pane.dataset.settingsPage, title: block.querySelector('h2') && block.querySelector('h2').textContent,
+                 outside: block.closest('.set-layout') === null, count: document.querySelectorAll('[data-testid=display-settings]').length };
+    }""")
+    check("settings display block: it sits in the Bookmarks and display pane, titled On this device, once",
+          where["pane"] == "bookmarks" and where["title"] == "On this device" and where["count"] == 1 and where["outside"] is False, str(where))
+    # the admin-only /api/config/* endpoints are not served by the mock, so their 404s are expected (as in the display check)
+    check("settings display block: no console errors (only the expected 404s)", not [e for e in errors if "404 (Not Found)" not in e], "; ".join(errors[:2]))
+    ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -7416,6 +7478,7 @@ def main():
             "contrast-theme": lambda: contrast_theme_checks(browser, url),
             "button-size": lambda: button_size_checks(browser, url),
             "display": lambda: display_checks(browser, url),
+            "display-popups": lambda: display_popup_checks(browser, url),
             "install": lambda: install_checks(browser, url),
             "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),

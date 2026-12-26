@@ -16,7 +16,7 @@
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#F5F8FC;--surface:#FFF;--surface2:#E9F0FA;--border:rgba(16,32,54,.10);--text:#102036;--text2:#3B4E68;--muted:#5A6B82;--accent:#1F6FD1;--on:#FFF;--warn:#B4560F;--warnbg:#FDEEE2;--good:#1D8455;--goodbg:#E2F3EA;--bad:#B42318;--badbg:#FDE7E5;--bar:#A9C6EC}}
 *{box-sizing:border-box;margin:0;padding:0}
 [hidden]{display:none !important}
-body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
+body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:calc(100vh / var(--z, 1))}
 /* Notch and rounded corners on an installed phone app (#27). Zero in a normal browser, so nothing moves there. */
 html{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 h1,h2,h3{font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;letter-spacing:-.02em}
@@ -113,10 +113,10 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .job-chips{display:flex;flex-wrap:wrap;gap:8px}
 
 /* Job run log pop-up (#219): centred by the browser's modal dialog, a monospace log box that scrolls. */
-#job-log-dialog{width:min(760px,94vw);max-height:86vh;border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
+#job-log-dialog{width:min(760px,calc(94vw / var(--z, 1)));max-height:calc(86vh / var(--z, 1));border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
 #job-log-dialog::backdrop{background:rgba(0,0,0,.45)}
 #job-log-dialog .job-log-body{padding:16px 18px;display:grid;gap:10px}
-#job-log-dialog pre.log{font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;max-height:min(640px,60vh);margin:0;padding:10px 12px;border-radius:8px;background:var(--surface2);color:var(--text)}
+#job-log-dialog pre.log{font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;max-height:min(640px,calc(60vh / var(--z, 1)));margin:0;padding:10px 12px;border-radius:8px;background:var(--surface2);color:var(--text)}
 #job-log-dialog .job-log-actions{display:flex;justify-content:flex-end}
 .job.openable{cursor:pointer}
 .job.openable:hover{border-color:var(--accent)}
@@ -165,7 +165,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .job .restore.failed{color:var(--bad)}
 .job .restore.unread{color:var(--warn)}
 /* Record a restore test by hand (#133 step 3): a pop-up with a short form. */
-#restore-test-dialog{width:min(520px,94vw);max-height:86vh;border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
+#restore-test-dialog{width:min(520px,calc(94vw / var(--z, 1)));max-height:calc(86vh / var(--z, 1));border:0;border-radius:14px;padding:0;background:var(--surface);color:var(--text)}
 #restore-test-dialog::backdrop{background:rgba(0,0,0,.45)}
 #restore-test-dialog .job-log-body{padding:16px 18px;display:grid;gap:10px}
 #restore-test-dialog form{display:grid;gap:10px}
@@ -290,7 +290,7 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 #ct-body td.actions-cell{white-space:normal}
 #ct-body td.actions-cell button{margin:2px 4px 2px 0}
 
-.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:-24px 0 60px rgba(0,0,0,.35);padding:24px;display:flex;flex-direction:column;gap:14px;overflow:auto;z-index:50}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,calc(100vw / var(--z, 1)));background:var(--surface);border-left:1px solid var(--border);box-shadow:-24px 0 60px rgba(0,0,0,.35);padding:24px;display:flex;flex-direction:column;gap:14px;overflow:auto;z-index:50}
 .drawer h2{font-size:18px}
 .kv{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--border);padding-top:9px;font-size:13.5px}
 .kv span{color:var(--muted)}
@@ -298,8 +298,8 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 .drawer-note{font-size:13px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px}
 
 .modal-backdrop{position:fixed;inset:0;background:rgba(4,8,14,.72);display:flex;align-items:center;justify-content:center;padding:18px;z-index:100}
-.modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;width:100%;max-width:440px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
-.modal.wide{max-width:960px;max-height:88vh;display:flex;flex-direction:column;gap:12px}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;width:100%;max-width:440px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.5);max-height:calc(100dvh / var(--z, 1) - 36px);overflow:auto}  /* a long list scrolls inside the screen (#32 review) */
+.modal.wide{max-width:960px;max-height:calc(88vh / var(--z, 1));display:flex;flex-direction:column;gap:12px}
 .modal h3{font-size:17px;margin-bottom:6px}
 .modal p{font-size:14px;color:var(--muted);margin-bottom:18px}
 .modal-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
@@ -328,8 +328,8 @@ p.ct-note > button{margin:6px 0;vertical-align:middle}
 .hline.peak-line{stroke-dasharray:5 4;opacity:.75}
 .hrange{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .hgap{height:180px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13.5px;border:1px dashed var(--border);border-radius:8px}
-#logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:62vh}
-#toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(100vw - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
+#logs-output{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;word-break:break-word;flex:1;min-height:280px;max-height:calc(62vh / var(--z, 1))}
+#toast{position:fixed;bottom:18px;right:18px;max-width:min(380px,calc(calc(100vw / var(--z, 1)) - 36px));background:var(--surface2);border:1px solid var(--border);padding:11px 15px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;pointer-events:none;z-index:200}
 #toast.show{opacity:1;transform:none}
 #toast.err{border-color:rgba(240,113,120,.6)}
 #toast.ok{border-color:rgba(79,195,141,.6)}
@@ -459,7 +459,7 @@ kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;pad
 a.button{border:1px solid var(--border);background:var(--surface2);border-radius:8px;font-weight:600;color:inherit}
 a.button:hover{text-decoration:none;border-color:var(--accent)}
 button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
-dialog{margin:auto;width:min(520px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:20px}
+dialog{margin:auto;width:min(520px,calc(calc(100vw / var(--z, 1)) - 28px));max-height:calc(calc(100dvh / var(--z, 1)) - 28px);overflow:auto;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:20px}
 dialog::backdrop{background:rgba(4,8,14,.72)}
 dialog form{display:flex;flex-direction:column;gap:11px}
 dialog label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
@@ -630,7 +630,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
   /* Stopped-by line (#22): on a phone it gets its own full-width line under the value, not a cramped column */
   table.tbl td:has(.stopped-by){flex-wrap:wrap}
   table.tbl td .stopped-by{flex:0 0 100%;text-align:left;margin-top:4px}
-  .drawer{width:100vw}
+  .drawer{width:calc(100vw / var(--z, 1))}
   .logs-export{position:static}
   .history-body{grid-template-columns:1fr}
   .export-menu{position:fixed;left:12px;right:12px;bottom:12px;top:auto;min-width:0}
@@ -641,7 +641,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .person-button { white-space: nowrap; }
 .search-btn{white-space:nowrap}
 .search-btn kbd{margin-left:4px}
-#search-dialog{width:min(600px,calc(100% - 1.5rem));max-height:min(70vh,560px);margin:8vh auto auto;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
+#search-dialog{width:min(600px,calc(100% - 1.5rem));max-height:min(calc(70vh / var(--z, 1)),560px);margin:calc(8vh / var(--z, 1)) auto auto;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text)}
 #search-dialog[open]{display:flex;flex-direction:column;gap:8px}
 #search-dialog::backdrop{background:rgba(0,0,0,.55)}
 .search-top{display:flex;gap:8px}
@@ -2258,7 +2258,7 @@ function openUpdatesPopup() {
     ? h("div", {}, h("span", { class: "sm" }, "Read only. Nothing is installed or pulled from here. The package list's age is not known here."),
         h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, ${security} security`),
         h("span", { class: "sm" }, row.listed_all ? "Security first. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}. Security first.`),
-        h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,40vh);overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
+        h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,calc(40vh / var(--z, 1)));overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
           h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
             h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Kind"), h("th", {}, "Current"), h("th", {}, "New"))),
             h("tbody", {}, hostRows)))))
@@ -4164,7 +4164,7 @@ function displayBlock() {
   const buttons = h("select", { "aria-label": "Bigger buttons", "data-key": "display-buttons", onchange: (e) => setDisplay("homelab_buttons", e.target.value) },
     h("option", { value: "auto" }, "On touch screens"), h("option", { value: "on" }, "On"), h("option", { value: "off" }, "Off"));
   buttons.value = buttonMode();
-  return h("section", { class: "block", "data-testid": "display-settings" }, settingsHead("Display", []),
+  return h("section", { class: "block", "data-testid": "display-settings" }, settingsHead("On this device", []),
     h("span", { class: "sm" }, "Saved in this browser only, so each device keeps its own choice. Text size grows the whole page. Bigger buttons are 44 px high with space between them."),
     h("label", {}, "Colours ", theme), " ", h("label", {}, "Text size ", size), " ", h("label", {}, "Bigger buttons ", buttons));
 }
@@ -4256,7 +4256,7 @@ function activityBlock() {
 }
 
 function renderSettings() {
-  const view = $("settings-view"), pages = configPages(), notes = [displayBlock()];
+  const view = $("settings-view"), pages = configPages(), notes = [];
   const put = (id, ...blocks) => (pages[id] = pages[id] || []).push(...blocks);
   if (configSettings && !configSettings.store_ok) notes.push(h("div", { class: "notice err", role: "alert" }, configSettings.error || "Settings database could not be read. Changes are not possible until it is fixed."));
   if (configNote) notes.push(h("div", { class: configNote.ok ? "notice" : "notice err", role: "status" }, configNote.text));
@@ -4286,6 +4286,7 @@ function renderSettings() {
   put("bookmarks", h("section", { class: "block" }, settingsHead("Display", []),
     h("span", { class: "sm" }, "Comfortable shows the current tiles. Compact shows smaller tiles with a status dot, and the address behind an \"i\" button. Saved on the server, so every device sees the same."), display,
     h("span", { class: "sm" }, "Order: as defined keeps the order you set with the arrows. A to Z sorts the links inside each group by name; groups keep their order."), order));
+  put("bookmarks", displayBlock());
   put("alerts", h("section", { class: "block" }, settingsHead("Down alerts", []),
     h("span", { class: "sm" }, "A message is sent to your ntfy topic when a bookmarked service stops answering (two checks in a row) and again when it answers. Set the ntfy address, topic and, if the topic needs one, token under Services."),
     button("Send test", null, async () => {
@@ -5700,6 +5701,8 @@ function buttonMode() { const s = localStorage.getItem("homelab_buttons"); retur
 function applyDisplay() {
   const z = TEXT_SIZES[textSize()];
   document.documentElement.style.zoom = z === 1 ? "" : String(z);
+  /* zoom also scales vh and vw, so pop-up heights divide by the zoom (--z) to stay inside the screen (#32 review). */
+  document.documentElement.style.setProperty("--z", String(z));
   /* data-big: "1" = on, "0" = off, no attribute = Auto (on for touch screens; phones keep their 44 px buttons as before). */
   const mode = buttonMode(), dataset = document.documentElement.dataset;
   if (mode === "on" || (mode === "auto" && matchMedia("(pointer:coarse)").matches)) dataset.big = "1";
