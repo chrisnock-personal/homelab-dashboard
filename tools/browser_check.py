@@ -7017,6 +7017,22 @@ def updates_popup_checks(browser, url):
         check(f"updates popup {label}: containers are listed per host with their result",
               "lab-host-1" in text and "Newer image available" in text and "Pinned" in text and "lab-host-2" in text
               and "could not be read" in text)
+        check(f"updates popup {label}: the package list's age is said when packages are listed",
+              "The package list's age is not known here." in text)
+        amber = page.evaluate("""() => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--warn)';
+            document.body.appendChild(probe);
+            const want = getComputedStyle(probe).color;
+            probe.remove();
+            const newer = [...document.querySelectorAll('#job-log-dialog .svc-state.warn')];
+            const others = [...document.querySelectorAll('#job-log-dialog .svc-state')].filter(el => !el.classList.contains('warn'));
+            return { want, warn: newer.map(el => el.textContent.trim()), colours: newer.map(el => getComputedStyle(el).color),
+                     othersWarn: others.filter(el => getComputedStyle(el).color === want).map(el => el.textContent.trim()) };
+        }""")
+        check(f"updates popup {label}: 'Newer image available' is in the warning colour, with its word",
+              amber["warn"] == ["Newer image available"] and amber["colours"] == [amber["want"]], str(amber))
+        check(f"updates popup {label}: no other result uses the warning colour", not amber["othersWarn"], str(amber["othersWarn"]))
         check(f"updates popup {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
         page.screenshot(path=f"/tmp/issue-284-updates-{label}.png")
         page.keyboard.press("Escape")
