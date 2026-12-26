@@ -277,10 +277,15 @@ def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: flo
     state = min((item["state"] for item in items), key=list(STATE_WORDS).index)
     worst = [item for item in items if item["state"] == state]
     ages = [item["age"] for item in worst if item["age"] is not None]
-    words = f"{STATE_WORDS[state]}: {len(worst)} of {len(items)}"
+    # An item the owner turned off (state "off") is left out of the count and named apart (#289).
+    off = [item for item in items if item["state"] == "off"]
+    on = [item for item in items if item["state"] != "off"]
+    words = f"{STATE_WORDS[state]}: {len(worst)} of {len(on)}" + (f", {len(off)} off" if off and on else "")
+    if not on:
+        words = f"{STATE_WORDS[state]}: {len(worst)} of {len(items)}"
     if state in QUIET and len(worst) == 1:
         words = worst[0]["words"]
-    elif state == "not_checked" and len(worst) == len(items):
+    elif state == "not_checked" and len(worst) == len(on):
         words = STATE_WORDS[state]
     # The oldest run of them, so "ran in the last 24 hours" is only said when all of them did.
     return with_restore({**job, "items": items, "state": state, "words": words, "result": "", "age": max(ages) if ages else None}, entries, now, manual, unread)

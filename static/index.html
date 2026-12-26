@@ -5264,7 +5264,8 @@ function jobCard(job) {
   const field = (name, value, state) => h("div", { class: state || "" }, h("dt", {}, name), h("dd", {}, value || "Not listed"));
   const itemLine = item => [item.schedule, item.words || "Not checked", item.result, item.age != null && `last run ${ago(item.age)}`, item.restore && item.restore.label, item.restore && item.restore.by && `by ${item.restore.by}`, item.note].filter(Boolean).join(" · ");
   // Green only for an OK that was read just now; a group needs every item OK, not just no worse than OK.
-  const green = job.state === "ok" && job.items.every(item => item.state === "ok") && !store.jobs.error;
+  // An item the owner turned off does not count against the group (#289); job.state "ok" still needs an OK item.
+  const green = job.state === "ok" && job.items.every(item => item.state === "ok" || item.state === "off") && !store.jobs.error;
   const card = h("article", { class: `job ${job.state}${green ? " green" : ""}` },
     h("div", { class: "svc-head" }, h("h3", {}, job.name), h("span", { class: "svc-state" }, job.words)),
     h("span", { class: "sm" }, [job.what, job.runs_on && `Runs on: ${job.runs_on}.`].filter(Boolean).join(" ")),
