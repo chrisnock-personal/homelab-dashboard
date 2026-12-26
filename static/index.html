@@ -521,6 +521,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-trend svg{display:block;width:100%;height:48px;color:var(--text2)}
 .svc-trend polyline{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .svc-trend-none{margin-top:8px;color:var(--text2)}
+.svc-trend-png{min-height:44px;margin-top:4px}
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
@@ -1847,13 +1848,15 @@ function renderPihole() {
       ? h("span", { class: "sm" }, r.error || "No figures yet.")
       : h("div", {},
           h("div", {}, h("b", {}, `${r.blocked_today}`), " ads and trackers blocked today"),
-          h("div", {}, `${r.total_queries} queries today`),
-          h("div", {}, r.dns_up ? "Ad blocking is on" : "Ad blocking is paused"));
+          h("div", {}, `${r.total_queries} queries today`));
     const at = r.stale ? new Date(r.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-    return h("div", { class: "pihole-card" + (r.stale ? " old" : "") },
+    // Same frame as the media cards (#154 finding 9): a status pill in the head, figures below.
+    const state = r.blocked_today === null ? svcPill("none", "No figures yet")
+      : svcPill(r.dns_up ? "good" : "warn", r.dns_up ? "Blocking on" : "Blocking paused");
+    return h("div", { class: "pihole-card svc " + (r.stale ? " old" : "") },
       h("div", { class: "pihole-head" },
         h("b", {}, r.name),
-        r.stale ? h("span", { class: "tag" }, "Old data") : null),
+        h("span", { class: "svc-tags" }, state, r.stale ? h("span", { class: "tag" }, "Old data") : null)),
       h("div", { class: "pihole-figs" }, figures),
       r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${at}.`) : null);
   });
@@ -1919,7 +1922,40 @@ function trendBlock(pts, label) {
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pts.length} saved readings`);
   const line = document.createElementNS(ns, "polyline"); line.setAttribute("points", xy); line.setAttribute("class", "svc-trend-line");
   svg.append(line);
-  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg);
+  const png = h("button", { type: "button", class: "svc-trend-png", "aria-label": `Save PNG of ${label}`,
+    onclick: () => trendPng(svg, label, pts.length).catch(() => toast("Could not make the PNG. Try again.")) }, "Save PNG");
+  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg, png);
+}
+/* PNG of one service trend (#31): the line as drawn now, in the current theme, with its name, the count and the time
+   of the save. Drawn in the page from its own SVG: nothing is fetched. Same style as the history PNG. */
+async function trendPng(svg, label, count) {
+  const s = PNG_SCALE, W = 600 * s, pad = 24 * s, head = 84 * s, chartH = 180 * s;
+  const canvas = document.createElement("canvas");
+  canvas.width = W + pad * 2;
+  canvas.height = head + chartH + pad;
+  const ctx = canvas.getContext("2d");
+  const root = getComputedStyle(document.documentElement);
+  const colour = (name, fallback) => root.getPropertyValue(name).trim() || fallback;
+  ctx.fillStyle = colour("--surface", "#131E33");
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const font = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillStyle = colour("--text", "#EAF1FB");
+  ctx.font = `600 ${22 * s}px ${font}`;
+  ctx.fillText(label, pad, pad + 22 * s);
+  ctx.fillStyle = colour("--muted", "#8597B2");
+  ctx.font = `${16 * s}px ${font}`;
+  const made = new Date().toISOString();
+  ctx.fillText(`${count} saved readings · Saved ${pngSavedAt(made)}`, pad, pad + 50 * s);
+  ctx.drawImage(await pngSvgImage(svg), pad, head);
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  const stamp = made.slice(0, 16).replace(/[-:T]/g, "");
+  const fileName = `trend-${safeFilePart(label)}-${stamp}.png`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Saved ${fileName}`);
 }
 /* How much a series grew over its kept readings (last minus first). Nothing is said until there are two readings. */
 function grownLine(series) {
@@ -2299,11 +2335,11 @@ function renderKpis() {
   };
   if (host) {
     const memP = pct(host.mem_used, host.mem_total), diskP = pct(host.disk_used, host.disk_total);
-    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), "host", "", true);
+    kpi("Host CPU (%)", `${host.cpu}`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), "host", "", true);
     kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, "host", "", true);
     kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, "host", "", true);
   } else {
-    kpi("Host CPU", "—", hostE && hostE.error ? (/not configured/i.test(hostE.error) ? "Not configured" : hostE.error) : "loading", null, "host");
+    kpi("Host CPU (%)", "—", hostE && hostE.error ? (/not configured/i.test(hostE.error) ? "Not configured" : hostE.error) : "loading", null, "host");
     kpi("Host memory", "—", "loading", null, "host");
     kpi("System disk", "—", "loading", null, "host");
   }
