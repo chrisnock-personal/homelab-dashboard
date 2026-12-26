@@ -6678,10 +6678,9 @@ def chore_done_checks(browser, url):
 
 
 def trend_png_checks(browser, url):
-    """#31 (PNG for the trend charts): each of the five trend charts has Save PNG; it writes a PNG file with the
-    chart's name in the current theme. The Sonarr card (named exactly "Sonarr", as the app requires) carries the
-    longest chart label; desktop and phone. Sample data only."""
-    import struct
+    """#290: the service trend charts have no Save PNG button (the owner removed them from the cards). The five charts
+    still draw, the page does not scroll sideways, and there are no console errors. The over-time pop-up keeps its PNG
+    (chart-png group). Desktop and phone. Sample data only."""
     now = int(time.time())
     arr_rows = [
         {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
@@ -6708,23 +6707,201 @@ def trend_png_checks(browser, url):
         install_routes(page, overrides={**normal, "/api/service-history": kept})
         page.goto(url + "#services")
         page.wait_for_selector("#nzbget polyline")
-        buttons = page.locator(".svc-trend-png")
-        check(f"trend PNG {label}: each trend chart has a Save PNG button", buttons.count() == 5,
-              f"{buttons.count()} buttons")
-        if width == 390:
-            heights = [b.bounding_box()["height"] for b in buttons.all() if b.bounding_box()]
-            check("trend PNG phone: Save PNG is at least 44 px high", heights and min(heights) >= 44, str(heights))
-        check(f"trend PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        with page.expect_download() as info:
-            page.locator("[aria-label^='Save PNG of Sonarr imports']").first.click()
-        download = info.value
-        path = download.path()
-        data = pathlib.Path(path).read_bytes()
-        width_px, height_px = struct.unpack(">II", data[16:24]) if data[:8] == b"\x89PNG\r\n\x1a\n" else (0, 0)
-        check(f"trend PNG {label}: the file is a PNG named after the chart", data[:8] == b"\x89PNG\r\n\x1a\n" and download.suggested_filename.startswith("trend-") and download.suggested_filename.endswith(".png"), download.suggested_filename)
-        check(f"trend PNG {label}: the picture is the full size (1296 x 576 px)", width_px == 1296 and height_px == 576, f"{width_px}x{height_px}")
-        check(f"trend PNG {label}: the long chart name is in the file name", "sonarr-imports-in-the-last-7-days" in download.suggested_filename, download.suggested_filename)
-        check(f"trend PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
+        check(f"trend no PNG {label}: the five trend charts still draw", page.locator("polyline.svc-trend-line").count() >= 5,
+              f"{page.locator('polyline.svc-trend-line').count()} lines")
+        check(f"trend no PNG {label}: no service card has a Save PNG button",
+              page.locator("#services button", has_text="Save PNG").count() == 0 and page.locator(".svc-trend-png").count() == 0,
+              f"{page.locator('#services button', has_text='Save PNG').count()} buttons")
+        check(f"trend no PNG {label}: the over-time pop-up keeps its Save PNG", page.locator("#history-png").count() == 1)
+        check(f"trend no PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"trend no PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
+def pihole_frame_checks(browser, url):
+    """#154 finding 9: a Pi-hole card has the same frame as the media cards (name, status pill, figures), with a
+    long host name at desktop and phone width, and a blocking-paused card. Sample data only (192.0.2.x)."""
+    long_name = "Sample Pi-hole Resolver Behind The Front Door Rack"
+    def fig(name, blocked, total, up=True):
+        return {"name": name, "ok": True, "stale": False, "error": None, "blocked_today": blocked, "total_queries": total,
+                "dns_up": up, "at": 1798000000}
+    rows = {"hosts": [fig(long_name, 310, 1200), fig("backup", 280, 1100, up=False)]}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/pihole": rows})
+        page.goto(url + "#services")
+        page.wait_for_selector("#pihole .pihole-card")
+        cards = page.locator("#pihole .pihole-card.svc")
+        check(f"pihole frame {label}: both Pi-hole cards use the media card frame", cards.count() == 2, f"{cards.count()} cards")
+        check(f"pihole frame {label}: the status pill says Blocking on, and Blocking paused when paused",
+              cards.nth(0).locator(".svc-pill.good", has_text="Blocking on").count() == 1
+              and cards.nth(1).locator(".svc-pill.warn", has_text="Blocking paused").count() == 1)
+        check(f"pihole frame {label}: the long host name is shown in full",
+              long_name in cards.nth(0).locator(".pihole-head b").inner_text())
+        check(f"pihole frame {label}: no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"pihole frame {label}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
+def vm_pair_checks(browser, url):
+    """#287: on a VM card, Open console and Power off... share one row, half width each, like Reboot and Shutdown.
+    A lone button takes the full row. Buttons are 44 px high at 390 px. Power off... still opens its pop-up and sends
+    nothing on opening. Sample VMs only (vm_example_b running with a console, vm_example_a stopped with one,
+    vm_example_c running without one); the mocked API is called, no real VM is touched."""
+    console_base = "https://pve.example.com:8006/?console=kvm&novnc=1&vmid="
+    vms = [dict(v, console=f"{console_base}{v['vmid']}&node=NODE") if v["vmid"] in (101, 110) else dict(v) for v in S.VMS]
+    box_js = """(name) => {
+        const card = [...document.querySelectorAll('#vms-body .card')].find(c => c.querySelector('h3') && c.querySelector('h3').textContent.trim() === name);
+        if (!card) return null;
+        const pair = card.querySelector('.btn-pair');
+        const r = el => { const b = el.getBoundingClientRect(); return { top: b.top, width: b.width, height: b.height }; };
+        return { pair: pair ? r(pair) : null,
+                 kids: pair ? [...pair.children].map(r) : [],
+                 kidText: pair ? [...pair.children].map(k => k.textContent.trim()) : [],
+                 kidClass: pair ? [...pair.children].map(k => k.className) : [],
+                 directBtns: [...card.querySelectorAll('.btns > button')].map(r) };
+    }"""
+    for width, height in ((1280, 900), (390, 844)):
+        actions = []
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/vms": vms}, actions=actions)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body .card", state="attached")
+        open_folded(page, "vms")
+        tag = f"vm pair ({width}px)"
+
+        both = page.evaluate(box_js, "vm_example_b")
+        check(f"{tag}: a running VM with a console has both buttons in one row",
+              both is not None and len(both["kids"]) == 2 and abs(both["kids"][0]["top"] - both["kids"][1]["top"]) < 1,
+              str(both and both["kidText"]))
+        if both and len(both["kids"]) == 2:
+            w0, w1 = both["kids"][0]["width"], both["kids"][1]["width"]
+            half = (both["pair"]["width"] - 8) / 2
+            check(f"{tag}: the two buttons are half width each",
+                  abs(w0 - half) < 2 and abs(w1 - half) < 2, f"{w0:.1f} {w1:.1f} half {half:.1f}")
+            check(f"{tag}: the two buttons are the same labels and colours as before",
+                  both["kidText"] == ["Open console", "Power off…"]
+                  and "btn-console" in both["kidClass"][0] and "btn-stop" in both["kidClass"][1],
+                  str(both["kidText"]) + " " + str(both["kidClass"]))
+            if width == 390:  # the 44 px rule is for touch and phone widths; desktop keeps its existing 36 px
+                check(f"{tag}: both buttons are at least 44 px high", min(k["height"] for k in both["kids"]) >= 44,
+                      str([round(k["height"]) for k in both["kids"]]))
+            btns = both["directBtns"]
+            check(f"{tag}: Reboot and Shutdown still share one row, half width each",
+                  len(btns) == 2 and abs(btns[0]["top"] - btns[1]["top"]) < 1
+                  and all(abs(b["width"] - (btns[0]["width"] + btns[1]["width"]) / 2) < 2 for b in btns),
+                  str([(round(b["top"]), round(b["width"])) for b in btns]))
+        for name, expect in (("vm_example_a", "Open console"), ("vm_example_c", "Power off…")):
+            one = page.evaluate(box_js, name)
+            ok = one is not None and len(one["kids"]) == 1 and abs(one["kids"][0]["width"] - one["pair"]["width"]) < 2 and one["kidText"] == [expect]
+            check(f"{tag}: a lone {expect} takes the full row ({name})", ok, str(one and (one["kidText"], one["kids"])))
+            if one and one["kids"] and width == 390:
+                check(f"{tag}: the lone button on {name} is at least 44 px high", one["kids"][0]["height"] >= 44, str(round(one["kids"][0]["height"])))
+
+        card = page.locator("#vms-body .card", has_text="vm_example_b")
+        card.scroll_into_view_if_needed()
+        shot = pathlib.Path(tempfile.gettempdir()) / f"issue-287-vm-card-{width}.png"
+        card.screenshot(path=str(shot))
+        check(f"{tag}: card screenshot saved", shot.exists(), str(shot))
+
+        power = card.get_by_role("button", name="Power off…")
+        power.click()
+        page.wait_for_selector("#form-dialog[open]")
+        check(f"{tag}: Power off… still opens its pop-up", "Power off vm_example_b?" in page.inner_text("#form-dialog"))
+        check(f"{tag}: opening it sends nothing to the server", not [a for a in actions if a[0] == "POST"], str(actions)[:200])
+        page.keyboard.press("Escape")
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
+def chore_done_checks(browser, url):
+    """Issue #30: once a chore is done its line goes away by itself, the Family count drops, and no reminder
+    outside the page is offered or allowed by default. Sample data only; the mock flips the chore on its POST."""
+    member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
+    chores, calendar = family_sample()
+    chores = {**chores,
+              "items": chores["items"] + [{"chore_id": "c3", "title": "Dishes", "person_id": "p1", "points": 2, "due": None,
+                                           "repeat": "daily", "date": chores["week"], "done": None, "editable_today": True}],
+              "totals": {"p1": {"due": 2, "done": 1, "points": 3, "points_due": 5}, "p2": chores["totals"]["p2"]}}
+    key = "homelab.chore-nudge"
+    ctx, page, errors = new_page(browser, 1280, 900, theme="light")
+    hour = datetime.datetime.now().hour
+    quiet = {"on": True, "quietStart": (hour + 12) % 24, "quietEnd": (hour + 13) % 24, "seen": ""}
+    ctx.add_init_script(f"if (!localStorage.getItem('{key}')) localStorage.setItem('{key}', JSON.stringify({{ p1: {json.dumps(quiet)}, p2: {json.dumps(quiet)} }}))")
+    install_routes(page, overrides={"/api/chores": chores, "/api/calendar": calendar, "/api/session": member})
+    done_ids = set()
+
+    def chores_now(route, request):
+        if request.method == "POST" and "/done" in request.url:
+            done_ids.add(urlparse(request.url).path.split("/")[3])
+            return route.fulfill(json={"ok": True})
+        if request.method == "GET" and urlparse(request.url).path == "/api/chores":
+            data = json.loads(json.dumps(chores))
+            for item in data["items"]:
+                if item["chore_id"] in done_ids:
+                    item["done"] = "2026-12-26T09:00:00Z"
+            return route.fulfill(json=data)
+        return route.fallback()
+    page.route("**/api/chores**", chores_now)
+    page.goto(url)
+    page.wait_for_selector("#tab-family")
+    page.wait_for_function("document.querySelector('#tab-family .nudge-count') !== null", timeout=10000)
+    page.click("#tab-family")
+    page.wait_for_selector("#family-view .subtabs")
+    page.locator("#family-view .subtabs button", has_text="Chores").click()
+    page.wait_for_selector("#family-view .family-cards")
+    lines = lambda: page.locator("#family-view .nudge-line").all_inner_texts()
+    check("chore done: before ticking, Sam has a line", any("Sam" in x for x in lines()), str(lines()))
+    page.get_by_label("Dishes on", exact=False).first.check()
+    page.wait_for_function("document.querySelector('#tab-family .nudge-count')?.textContent === '1'", timeout=10000)
+    check("chore done: Sam's line goes away once his chore is done", not any("Sam" in x for x in lines()) and any("Mia" in x for x in lines()), str(lines()))
+    check("chore done: the Family count drops from 2 to 1", page.inner_text("#tab-family .nudge-count") == "1", page.inner_text("#tab-family"))
+    perm = page.evaluate("typeof Notification === 'undefined' ? 'none' : Notification.permission")
+    check("chore done: no outside-page reminder permission is granted by default", perm != "granted", perm)
+    settings_text = page.locator("#family-view .nudge-settings").inner_text() if page.locator("#family-view .nudge-settings").count() else ""
+    check("chore done: reminder settings offer no outside-page or phone reminder", "Home Assistant" not in settings_text and "phone" not in settings_text.lower() and "speaker" not in settings_text.lower(), settings_text[:120])
+    check("chore done: no console errors", not errors, "; ".join(errors[:3]))
+    ctx.close()
+
+
+def trend_png_checks(browser, url):
+    """#290: the service trend charts have no Save PNG button (the owner removed them from the cards). The five charts
+    still draw, the page does not scroll sideways, and there are no console errors. The over-time pop-up keeps its PNG
+    (chart-png group). Desktop and phone. Sample data only."""
+    now = int(time.time())
+    arr_rows = [
+        {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
+        {"name": "Radarr", "ok": True, "stale": False, "error": None, "queued": 0, "stuck": 0, "imported_recent": 5, "missing": 62, "warnings": 2, "at": now},
+    ]
+    nzb = {"ok": True, "stale": False, "error": None, "download_mbps": 12.5, "queue_items": 3, "remaining_mb": 1200,
+           "total_mb": 2000, "time_left_s": 96, "paused": False, "at": now}
+    calibre = {"ok": True, "stale": False, "error": None, "books": 515, "at": now, "recent": []}
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": 100, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    normal = {"/api/nzbget": {"configured": True, "row": nzb}, "/api/arr": {"configured": True, "rows": arr_rows},
+              "/api/calibre": {"configured": True, "row": calibre}, "/api/speedtest-tracker": speed}
+    pts = [[now - 7200, 4.0], [now - 3600, 9.5], [now - 300, 12.5]]
+    kept = {"keep_days": 30, "sample_minutes": 5, "series": {
+        "nzbget_mbps": {"label": "NZBGet download speed", "points": pts},
+        "speed_down_mbps": {"label": "Download speed tests", "points": pts},
+        "arr_imports_sonarr": {"label": "Sonarr imports", "points": [[now - 3600, 12], [now - 300, 18]]},
+        "arr_imports_radarr": {"label": "Radarr imports", "points": pts},
+        "calibre_books": {"label": "Books in the library", "points": pts},
+    }}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={**normal, "/api/service-history": kept})
+        page.goto(url + "#services")
+        page.wait_for_selector("#nzbget polyline")
+        check(f"trend no PNG {label}: the five trend charts still draw", page.locator("polyline.svc-trend-line").count() >= 5,
+              f"{page.locator('polyline.svc-trend-line').count()} lines")
+        check(f"trend no PNG {label}: no service card has a Save PNG button",
+              page.locator("#services button", has_text="Save PNG").count() == 0 and page.locator(".svc-trend-png").count() == 0,
+              f"{page.locator('#services button', has_text='Save PNG').count()} buttons")
+        check(f"trend no PNG {label}: the over-time pop-up keeps its Save PNG", page.locator("#history-png").count() == 1)
+        check(f"trend no PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"trend no PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
         ctx.close()
 
 
@@ -6826,6 +7003,7 @@ def main():
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
+            "vm-pair": lambda: vm_pair_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),

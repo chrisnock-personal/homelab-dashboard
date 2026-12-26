@@ -235,14 +235,15 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btn-restart{color:var(--warn)!important;border-color:rgba(242,154,84,.45)!important}
 .btn-stop{color:var(--bad)!important;border-color:rgba(240,113,120,.45)!important}
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
-/* Power off… takes a full row under Reboot and Shutdown; its hold button fills the pop-up width (#20). */
-.btns .btn-wide{flex-basis:100%}
+/* Open console and Power off… share one row, half width each (#287); a lone one takes the full row. Its hold button fills the pop-up width (#20). */
+.btns .btn-pair{flex-basis:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btns .btn-pair>:only-child{grid-column:1 / -1}
 .btns a.btn-console{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px solid rgba(106,168,245,.45);border-radius:8px;color:var(--accent);text-decoration:none}
 /* Touch screens (#32): 44 px targets, and Shutdown sits on its own row, away from Start and Reboot. */
 @media (pointer:coarse){
   .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button.primary,button[data-key],.empty button{min-height:44px}
   .btns{gap:10px}
-  .btns .btn-stop:not(.btn-wide){flex-basis:100%}
+  .btns>.btn-stop{flex-basis:100%}
 }
 .hold-wrap{margin:8px 0}
 .hold-wrap .hold-btn{width:100%;min-height:44px}
@@ -521,7 +522,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-trend svg{display:block;width:100%;height:48px;color:var(--text2)}
 .svc-trend polyline{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .svc-trend-none{margin-top:8px;color:var(--text2)}
-.svc-trend-png{min-height:44px;margin-top:4px}
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
@@ -1922,40 +1922,7 @@ function trendBlock(pts, label) {
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pts.length} saved readings`);
   const line = document.createElementNS(ns, "polyline"); line.setAttribute("points", xy); line.setAttribute("class", "svc-trend-line");
   svg.append(line);
-  const png = h("button", { type: "button", class: "svc-trend-png", "aria-label": `Save PNG of ${label}`,
-    onclick: () => trendPng(svg, label, pts.length).catch(() => toast("Could not make the PNG. Try again.")) }, "Save PNG");
-  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg, png);
-}
-/* PNG of one service trend (#31): the line as drawn now, in the current theme, with its name, the count and the time
-   of the save. Drawn in the page from its own SVG: nothing is fetched. Same style as the history PNG. */
-async function trendPng(svg, label, count) {
-  const s = PNG_SCALE, W = 600 * s, pad = 24 * s, head = 84 * s, chartH = 180 * s;
-  const canvas = document.createElement("canvas");
-  canvas.width = W + pad * 2;
-  canvas.height = head + chartH + pad;
-  const ctx = canvas.getContext("2d");
-  const root = getComputedStyle(document.documentElement);
-  const colour = (name, fallback) => root.getPropertyValue(name).trim() || fallback;
-  ctx.fillStyle = colour("--surface", "#131E33");
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const font = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillStyle = colour("--text", "#EAF1FB");
-  ctx.font = `600 ${22 * s}px ${font}`;
-  ctx.fillText(label, pad, pad + 22 * s);
-  ctx.fillStyle = colour("--muted", "#8597B2");
-  ctx.font = `${16 * s}px ${font}`;
-  const made = new Date().toISOString();
-  ctx.fillText(`${count} saved readings · Saved ${pngSavedAt(made)}`, pad, pad + 50 * s);
-  ctx.drawImage(await pngSvgImage(svg), pad, head);
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-  const stamp = made.slice(0, 16).replace(/[-:T]/g, "");
-  const fileName = `trend-${safeFilePart(label)}-${stamp}.png`;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = fileName;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Saved ${fileName}`);
+  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg);
 }
 /* How much a series grew over its kept readings (last minus first). Nothing is said until there are two readings. */
 function grownLine(series) {
@@ -2595,8 +2562,7 @@ function renderVms() {
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null,
-        vm.console ? consoleLink(vm) : null,
-        isRunning ? powerOffControl(vm) : null));
+        vm.console || isRunning ? h("div", { class: "btn-pair" }, vm.console ? consoleLink(vm) : null, isRunning ? powerOffControl(vm) : null) : null));
   }));
 }
 
@@ -3247,10 +3213,10 @@ function powerOffDialog(vm, opener) {
 }
 // Opens the VM's own page in Proxmox in a new tab (#20). Proxmox asks the user to sign in there; the dashboard passes nothing on.
 function consoleLink(vm) {
-  return h("a", { href: vm.console, target: "_blank", rel: "noopener", class: "btn-console btn-wide", title: "Opens this VM in Proxmox, in a new tab. You sign in to Proxmox there." }, "Open console");
+  return h("a", { href: vm.console, target: "_blank", rel: "noopener", class: "btn-console", title: "Opens this VM in Proxmox, in a new tab. You sign in to Proxmox there." }, "Open console");
 }
 function powerOffControl(vm) {
-  return h("button", { type: "button", class: "btn-stop btn-wide", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");
+  return h("button", { type: "button", class: "btn-stop", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");
 }
 async function vmAction(vm, action, btn) {
   btn.disabled = true;
