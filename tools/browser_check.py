@@ -8,6 +8,7 @@ import json
 import os
 from urllib.parse import parse_qs
 import pathlib
+import copy
 import re
 import socket
 import sys
@@ -813,9 +814,17 @@ def backups_checks(browser, url):
         install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": watched,
                                                       "status_read": not problem, "status_problem": problem}})
         page.goto(url + "#infrastructure")
-        page.wait_for_selector("#attention-block .attn:has-text('Proxy config backup failed')")
-        strip = page.inner_text("#attention-block")
+        page.wait_for_selector("#attention-block .attn .items:has-text('item')")
+        page.click("#attention-block button.info-tip")  # the i button lists every item (#286)
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        strip = page.inner_text("#attention-list")
+        page.keyboard.press("Escape")
         check(f"{name}: failed and missed jobs are under Needs attention", "Checks / Image clean-up missed its run" in strip and "Health check" not in strip)
+        page.click("#attention-block button.info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list a", has_text="Open Backups").first.click()  # a job item must land on the Backups tab (#299 review)
+        page.wait_for_selector("#backups-view:visible")
+        check(f"{name}: the job link lands on the Backups tab, where the job is", page.locator("#backups-view .job").count() > 0)
         check(f"{name}: a status file that is not updated is said so", ("Backup job results not updated" in strip) == bool(problem))
         page.goto(url + "#backups")
         page.wait_for_selector(".job")
@@ -2612,35 +2621,145 @@ def host_report_checks(browser, url):
 
 
 def containers_attention_checks(browser, url):
-    """Heading counts with an i (#288): the Containers heading's i opens one line per container that needs attention, Failing
-    first, each with a link to its card; the pop-up count matches the heading count; no page overflow at 1100 and 390 px."""
+    """Heading counts with an i (#288, #300): the Containers heading's i opens one line per container that needs attention,
+    including a restarting one, so the pop-up count matches the pill; Failing first; each line opens its container's card;
+    no page overflow at 1100 and 390 px. Sample data only."""
+    hosts = copy.deepcopy(S.HOSTS)
+    extra = dict(hosts["hosts"][0]["containers"][0], name="app_example_e", id="7777666655554444", status="restarting")
+    hosts["hosts"][0]["containers"].append(extra)
     for width, tag in [(1100, "desktop"), (390, "phone")]:
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
-        install_routes(page)
+        install_routes(page, overrides={"/api/containers": hosts})
         page.goto(url + "#containers")
         wait_containers(page)
-        sub = page.inner_text("#ct-sub")
-        found = re.search(r"(\d+) need", sub)
+        pill = page.inner_text("#containers .fold-pill")
+        found = re.search(r"(\d+) need", pill)
         count = int(found.group(1)) if found else 0
         check(f"containers attention {tag}: the Containers heading has one i beside its count",
-              count > 0 and page.locator("#containers .head-l .info-tip").count() == 1, sub)
+              count == 2 and page.locator("#containers .head-l .info-tip").count() == 1, pill)
         page.click("#containers .head-l .info-tip")
         page.wait_for_selector("#attention-modal:not([hidden])")
         rows = page.locator("#attention-list li")
         n = rows.count()
-        check(f"containers attention {tag}: the pop-up has one line per container that needs attention, titled with the count",
-              n == count and page.inner_text("#attention-title") == f"Containers that need attention: {count}", f"{n} lines, title {page.inner_text('#attention-title')}")
+        check(f"containers attention {tag}: the pop-up has one line per container that needs attention (restarting too), titled with the count",
+              n == count and page.inner_text("#attention-title") == f"Containers that need attention: {count}", f"{n} lines, pill {pill}, title {page.inner_text('#attention-title')}")
         levels = [rows.nth(i).locator(".svc-state").get_attribute("class") for i in range(n)]
         check(f"containers attention {tag}: Failing lines come before the others",
               [("bad" in c) for c in levels] == sorted([("bad" in c) for c in levels], reverse=True), str(levels))
         check(f"containers attention {tag}: each line names its container, host and state, and links to the Containers card",
-              all(" on " in rows.nth(i).locator(".head-text").inner_text() and rows.nth(i).locator(".head-link").get_attribute("href") == "#containers"
+              all(" on " in rows.nth(i).locator(".attn-text").inner_text() and rows.nth(i).locator(".attn-link").get_attribute("href") == "#containers"
                   for i in range(n)))
         check(f"containers attention {tag}: the pop-up does not overflow the page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        page.locator("#attention-list .head-link").first.click()
+        first_key = page.evaluate("(() => { const t = document.querySelector('#attention-list .attn-text').textContent; return t.includes('app_example_b') ? 'ct:container-host-b:app_example_b' : 'ct:container-host-a:app_example_e'; })()")
+        page.locator("#attention-list .attn-link").first.click()
         page.wait_for_selector("#containers:visible")
-        check(f"containers attention {tag}: the link closes the pop-up and shows the Containers card", page.is_hidden("#attention-modal"))
+        check(f"containers attention {tag}: the link closes the pop-up, shows the Containers card and focuses that container's row",
+              page.is_hidden("#attention-modal") and page.evaluate("document.activeElement && document.activeElement.dataset.find") == first_key, first_key)
         check(f"containers attention {tag}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def heading_items_checks(browser, url):
+    """Every heading with a count has an i that lists its items (#300): Certificates (warn/bad certs), Storage (pools at 85% or more,
+    Almost full first), Physical machines (a machine not up, Failing first). Each line opens its card where it names one.
+    Sample data only, at 1100 and 390 px."""
+    storage = {"items": [dict(i, used_pct=92) if n == 0 else dict(i, used_pct=96) if n == 1 else i for n, i in enumerate(S.STORAGE["items"])]}
+    machines = {"machines": [
+        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": None, "at": int(time.time()) - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {}}
+    for width, tag in [(1100, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/storage": storage, "/api/linux-machines": machines})
+        page.goto(url + "#infrastructure")
+        page.wait_for_function("document.querySelector('#storage .fold-pill') && document.querySelector('#storage .fold-pill').textContent.includes('Nearly full')")
+        page.wait_for_function("document.querySelector('#certificates .fold-pill') && document.querySelector('#certificates .fold-pill').textContent.includes('need')")
+        for sec, title, pill_word in (("storage", "Storage that need attention: 2", "Nearly full"), ("certificates", "Certificates that need attention: 1", "need"), ("linux", "Physical machines that need attention: 1", "need")):
+            i_count = page.locator(f"#{sec} .head-l .info-tip").count()
+            check(f"heading items {tag}: {sec} heading has one i beside its count", i_count == 1, str(i_count))
+            if i_count != 1:
+                continue
+            page.click(f"#{sec} .head-l .info-tip")
+            page.wait_for_selector("#attention-modal:not([hidden])")
+            lines = page.locator("#attention-list li")
+            check(f"heading items {tag}: {sec} pop-up is titled with its count and lists each item",
+                  page.inner_text("#attention-title").startswith(title.split(": ")[0]) and lines.count() >= 1, f"{page.inner_text('#attention-title')}, {lines.count()} lines")
+            if sec == "storage":
+                check(f"heading items {tag}: storage lists pools at 85% or more, the fullest first, each opening its pool",
+                      lines.count() == 2 and "Almost full" in lines.nth(0).inner_text() and lines.nth(1).locator(".attn-link").count() == 1,
+                      lines.nth(0).inner_text()[:120])
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#attention-modal", state="hidden")
+        page.click("#linux .head-l .info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list .attn-link").first.click()
+        page.wait_for_selector("#linux:visible")
+        check(f"heading items {tag}: a physical machine line opens its card", page.evaluate("document.activeElement && document.activeElement.dataset.find") == "linux:lab-vm-b",
+              str(page.evaluate("document.activeElement && document.activeElement.dataset.find")))
+        check(f"heading items {tag}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def box_items(page):
+    """Every line of the Needs attention pop-up (#286); the box itself only names the first two."""
+    page.wait_for_selector("#attention-block .attn .items:has-text('item')")
+    page.click("#attention-block button.info-tip")
+    page.wait_for_selector("#attention-modal:not([hidden])")
+    text = page.inner_text("#attention-list")
+    page.keyboard.press("Escape")
+    return text
+
+
+def attention_summary_checks(browser, url):
+    """Overview Needs attention box (#286): a short summary with a count, the i button opens one line per item, most urgent
+    first, each with a link to its section; a linked machine with the VM's own name is not written twice; no page overflow
+    at 1100 and 390 px. Sample data only (vm_example_c, lab-vm-b)."""
+    now = int(time.time())
+    figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
+            "security": 0, "lists_stale": False, "os": "debian 12"}
+    # A machine with the same name as its VM (needs a reboot), and a second machine that is not answering.
+    linux = {"machines": [
+        {"name": "vm_example_c", "status": "unreachable", "reasons": ["reboot needed"], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {"vm_example_c": "vm_example_c", "lab-vm-b": "vm_example_c"}}
+    hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
+        {"name": "vm_example_a", "status": "warning", "reasons": ["disk /srv 94% full"]},  # a warning collected before the failing one (#299 review)
+    ]}
+    for width, tag in [(1100, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/linux-machines": linux, "/api/host-report": hourly})
+        page.goto(url + "#overview")
+        page.wait_for_selector("#attention-block .attn:visible")
+        box = page.inner_text("#attention-block .attn")
+        check(f"attention summary {tag}: the box says how many items and names the first ones",
+              "items:" in box and "vm_example_c" in box, box[:200].replace("\n", " | "))
+        check(f"attention summary {tag}: the doubled host name is gone from the box",
+              "vm_example_c: vm_example_c" not in page.inner_text("#attention-block"))
+        page.click("#attention-block button.info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        rows = page.locator("#attention-list li")
+        n = rows.count()
+        check(f"attention summary {tag}: the pop-up has one line per item and a title with the count",
+              n >= 2 and page.inner_text("#attention-title") == f"Needs attention: {n} items", f"{n} lines")
+        words = [rows.nth(i).locator(".svc-state").inner_text() for i in range(n)]
+        check(f"attention summary {tag}: Failing lines come before Needs attention lines", words == sorted(words, key=lambda w: w != "Failing") and words[0] == "Failing", str(words))
+        first_text = rows.nth(0).locator(".attn-text").inner_text()
+        check(f"attention summary {tag}: the box's summary starts with the most urgent item",
+              first_text in page.inner_text("#attention-block .attn .items"), first_text)
+        check(f"attention summary {tag}: each line has a level word and a link to its section",
+              all(rows.nth(i).locator(".svc-state").count() == 1 and rows.nth(i).locator("a").get_attribute("href").startswith("#") for i in range(n)))
+        check(f"attention summary {tag}: the doubled host name is not in any line",
+              "vm_example_c: vm_example_c" not in page.inner_text("#attention-list"))
+        check(f"attention summary {tag}: the reboot line is shown once as vm_example_c: reboot needed",
+              "vm_example_c: reboot needed" in page.inner_text("#attention-list"))
+        check(f"attention summary {tag}: the pop-up does not overflow the page", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.keyboard.press("Escape")
+        check(f"attention summary {tag}: Escape closes the pop-up", page.is_hidden("#attention-modal"))
+        page.click("#attention-block button.info-tip")
+        page.wait_for_selector("#attention-modal:not([hidden])")
+        page.locator("#attention-list a", has_text="Open VMs").first.click()
+        page.wait_for_selector("#vms:visible")
+        check(f"attention summary {tag}: a VM item's link lands on the VMs section that shows it", page.is_visible("#vms"))
+        check(f"attention summary {tag}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
 
 
@@ -4311,7 +4430,7 @@ def backup_checks(browser, url):
         check(f"backups {theme}: green, amber and red differ, no backup is red", len({looks[n][1] for n in "abc"}) == 3 and looks["d"][1] == looks["a"][1], str(looks))
         card = page.locator("#vms-body .card", has_text="vm_example_c").inner_text()
         check(f"backups {theme}: failed try and running backup are said", "Last try failed" in card and "A backup is running now" in card, card)
-        attention = page.inner_text("#attention-block")
+        attention = box_items(page)
         check(f"backups {theme}: summary lists old, missing and failed", all(x in attention for x in (
             "vm_example_a last backed up 9 days ago", "vm_example_c last backed up 3 days ago", "vm_example_c last backup try failed", "vm_example_d has no backup")) and "vm_example_b last" not in attention, attention)
         good = looks["b"][1]
@@ -4322,7 +4441,7 @@ def backup_checks(browser, url):
         open_folded(page, "vms")  # the backup badges sit on the VM cards, which start folded
         after = [colour(page, f"vm_example_{n}") for n in "abcd"]
         check(f"backups {theme}: refused access is unknown and not green", all(w == "Backup state unknown" and c != good for w, c in after), str(after))
-        check(f"backups {theme}: summary says backups are not refreshing", "Backups not refreshing" in page.inner_text("#attention-block"))
+        check(f"backups {theme}: summary says backups are not refreshing", "Backups not refreshing" in box_items(page))
         check(f"backups {theme}: only the expected console message", all("403" in e for e in errors), "; ".join(errors)[:200])
         ctx.close()
 
@@ -4330,7 +4449,7 @@ def backup_checks(browser, url):
     install_routes(page, overrides={"/api/vms": [{**S.VMS[1], "mem": 1}], "/api/backups": {"items": [{"vmid": 110, "state": "unknown", "age": 300000, "failed_age": None, "running": False}]}})
     page.goto(url)
     page.wait_for_selector(".backup.u", state="attached")  # badges sit in the folded VM list
-    check("backups phone: unreadable log is unknown and in the summary", "vm_example_b backup state unknown" in page.inner_text("#attention-block"))
+    check("backups phone: unreadable log is unknown and in the summary", "vm_example_b backup state unknown" in box_items(page))
     check("backups phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
     ctx.close()
 
@@ -4362,7 +4481,7 @@ def certificate_checks(browser, url):
         check(f"{label}: self-signed is expected, a change and a wrong name are said", all(x in text for x in (
             "Self-signed, so your browser will warn you. That is expected.", "Changed around", "is not in the certificate", "(<b>Example</b>)", "No answer on the last check")), text[:300])
         check(f"{label}: an end date is not presented as trust", "does not mean the page can be trusted" in page.inner_text("#certificates"))
-        attention = page.inner_text("#attention-block")
+        attention = box_items(page)
         check(f"{label}: summary lists ended, ending and changed only", all(x in attention for x in (
             "Old certificate: expired", "Soon certificate: ends within a day", "Amber certificate: 1 day left", "Early certificate: not valid yet", "Fine certificate changed"))
             and not any(x in attention for x in ("Odd", "Silent", "New ")), attention)
@@ -4371,7 +4490,7 @@ def certificate_checks(browser, url):
         page.evaluate("refreshAll()")
         page.wait_for_selector("#certs-notice .notice")
         after = set(page.locator(".cert").evaluate_all("list => list.map(e => getComputedStyle(e).color)"))
-        check(f"{label}: old data loses its colour and is called old", after == {colours[6]} and "Certificates not refreshing" in page.inner_text("#attention-block"), str(after))
+        check(f"{label}: old data loses its colour and is called old", after == {colours[6]} and "Certificates not refreshing" in box_items(page), str(after))
         check(f"{label}: only the expected console message", all("500" in e for e in errors), "; ".join(errors)[:200])
         install_routes(page, overrides={"/api/certificates": {"items": []}})
         page.evaluate("refreshAll()")
@@ -4440,7 +4559,7 @@ def section_age_checks(browser, url):
     check("slow source: only that section is old", got["storage"].endswith("· old") and not any("old" in got[i] for i in got if i != "storage"), str(got))
     check("slow source: amber", page.locator("#storage-age.late").count() == 1 and page.locator(".age.late").count() == 1)
     check("slow source: the others were read each time", seen.count("/api/disks") == 4, str(seen.count("/api/disks")))
-    check("slow source: given up after 30 s, with a reason", "took too long" in page.inner_text("#storage-notice") and "Storage not refreshing" in page.inner_text("#attention-block"))
+    check("slow source: given up after 30 s, with a reason", "took too long" in page.inner_text("#storage-notice") and "Storage not refreshing" in box_items(page))
     check("slow source: the status says partly old", "Partly old" in page.inner_text("#status-text"), page.inner_text("#status-text"))
     hold.clear()
     page.clock.run_for(11000)
@@ -4935,7 +5054,7 @@ def overview_checks(browser, url):
     page.wait_for_selector("text=vm_example_a", state="attached")
     open_folded(page, "vms")
     check("dark: VM cards rendered", page.locator("#vms-body .card").count() == 4)
-    attention = page.inner_text("#attention-block")
+    attention = box_items(page)
     check("dark: attention lists high memory", "vm_example_b memory 95%" in attention)
     check("dark: Proxmox figure near 100% gives no memory warning", "vm_example_c memory" not in attention)
     check("dark: old guest reading gives no memory warning", "vm_example_d memory" not in attention)
@@ -5275,7 +5394,7 @@ def overview_checks(browser, url):
     check("containers failure keeps the old rows", page.locator("#ct-body tbody tr:not(.group-row)").count() == 4)
     check("containers failure marks rows old", page.locator("#ct-body tbody tr.old").count() == 4)
     check("containers failure says data is from an earlier time", "Showing data from" in page.inner_text("#ct-notice") and "No data yet" not in page.inner_text("#ct-notice"))
-    check("containers failure adds Needs attention item", "Containers not refreshing" in page.inner_text("#attention-block"))
+    check("containers failure adds Needs attention item", "Containers not refreshing" in box_items(page))
     ctx.close()
 
 
@@ -5768,7 +5887,7 @@ def newest_card_checks(browser, url):
     body = page.inner_text("body")
     check("#185 desktop: 'Proxmox is not configured' is said once on the page", body.count("Proxmox is not configured") == 1, f"{body.count('Proxmox is not configured')} times")
     check("#185 desktop: sections say 'Not configured' briefly", page.locator("#vms-notice", has_text="Not configured").count() == 1 and page.locator("#ct-notice", has_text="Not configured").count() == 1)
-    attn = page.inner_text("#attention-block")
+    attn = box_items(page)
     check("#185 desktop: one shared cause, the failed sections are named together", "Containers" in attn and "VMs" in attn and attn.count("not refreshing") == 1, attn[:160])
     status = page.inner_text("#status-text")
     check("#185 desktop: the pill names the old sections", status.startswith("Partly old: Proxmox host, VMs") and status.endswith("+3"), status)
@@ -7243,6 +7362,8 @@ def main():
             "hosthealth": lambda: host_report_checks(browser, url),
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
+            "heading-items": lambda: heading_items_checks(browser, url),
+            "attention-summary": lambda: attention_summary_checks(browser, url),
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
             "wake": lambda: wake_checks(browser, url),
             "family": lambda: family_checks(browser, url),
