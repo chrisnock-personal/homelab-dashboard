@@ -2168,7 +2168,7 @@ function renderBindery() {
     [r.stale ? h("div", { class: "sm pihole-note" }, `${r.error}. Figures at ${svcAt(r)}. Not current.`) : null])));
 }
 
-/* Proxmox host updates (#26, first slice). Read-only: the list is what apt would upgrade, security first.
+/* Proxmox host updates (#26, first slice). Read-only: the list is what apt would upgrade. The reply does not say which are security (#298), so the card says so.
    The list's age is not on the reply, so it is always said as unknown. Never "up to date" when a check fails. */
 function renderUpdates() {
   const entry = store.updates, data = entry && entry.data;
@@ -2194,16 +2194,23 @@ function proxmoxUpdatesCard(r) {
     level = "good"; word = "No updates listed";
     figures = h("div", {}, h("div", { class: "sm" }, "Age of the list unknown here, so it may be out of date."));
   } else {
-    level = r.security > 0 ? "bad" : "warn";
-    word = r.security > 0 ? `${r.security} security` : `${r.total} to update`;
+    level = "warn";
+    word = `${r.total} to update`;
     figures = h("div", {},
-      h("div", {}, h("b", {}, `${r.total}`), " to upgrade, ", h("b", {}, `${r.security}`), " security"),
+      h("div", {}, h("b", {}, `${r.total}`), " to upgrade, ", h("b", {}, "security: not known")),
+      h("div", { class: "sm" }, originText(r.origins)),
       h("div", { class: "sm" }, r.names.join(", ")),
       h("div", { class: "sm" }, "List age unknown. Nothing is installed from here."));
   }
   const card = svcCard("Proxmox host", level, word, "", figures, []);
   makeOpenable(card, openUpdatesPopup, "updates-card");
   return card;
+}
+
+/* The split by Origin (#298), for example "From Proxmox 3, Debian 2". The reply does not give a security count. */
+function originText(origins) {
+  if (!origins || !origins.length) return "";
+  return origins.map(o => o.origin === "not given" ? `Origin not given ${o.count}` : `From ${o.origin} ${o.count}`).join(", ");
 }
 
 /* Container images (#26, second slice): a newer image in its registry, checked about once a day per host.
@@ -2237,7 +2244,7 @@ function containerUpdatesCard(data) {
   return card;
 }
 
-/* The update pop-up (#284): every package on the Proxmox host (security first, with versions where Proxmox gives
+/* The update pop-up (#284): every package on the Proxmox host (in Proxmox's order, with its Origin and versions where Proxmox gives
    them), and each container's result per host. Read only; it works from the figures already on the Services tab. */
 function openUpdatesPopup() {
   const dialog = $("job-log-dialog");
@@ -2245,18 +2252,18 @@ function openUpdatesPopup() {
   const row = store.updates && store.updates.data && store.updates.data.configured ? store.updates.data.row : null;
   const imgData = store.imageUpdates && store.imageUpdates.data;
   const pkgs = row && row.ok && row.packages ? row.packages : [];
-  const security = pkgs.filter(p => p.security).length;
   const hostRows = pkgs.map(p => h("tr", {}, h("td", { "data-label": "Package" }, h("b", {}, p.name)),
-    h("td", { "data-label": "Kind" }, p.security ? h("span", { class: "svc-state bad" }, "Security") : "Other"),
+    h("td", { "data-label": "Origin" }, p.origin || h("span", { class: "sm" }, "Not given by Proxmox")),
     h("td", { "data-label": "Current" }, p.current || h("span", { class: "sm" }, "Not given by Proxmox")),
     h("td", { "data-label": "New" }, p.new || "")));
   const protoHead = row && row.ok && row.total > 0
     ? h("div", {}, h("span", { class: "sm" }, "Read only. Nothing is installed or pulled from here. The package list's age is not known here."),
-        h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, ${security} security`),
-        h("span", { class: "sm" }, row.listed_all ? "Security first. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}. Security first.`),
+        h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, security: not known`),
+        h("span", { class: "sm" }, originText(row.origins)),
+        h("span", { class: "sm" }, row.listed_all ? "In the order Proxmox lists them. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}, in the order Proxmox lists them.`),
         h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,40vh);overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
           h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
-            h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Kind"), h("th", {}, "Current"), h("th", {}, "New"))),
+            h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Origin"), h("th", {}, "Current"), h("th", {}, "New"))),
             h("tbody", {}, hostRows)))))
     : h("div", {}, h("h4", { style: "margin:6px 0 0;font-size:15px" }, "Proxmox host"),
         h("span", { class: "sm" }, row && !row.ok ? (row.error || "Can't check.") : "No updates listed. The age of the list is not known here."));
