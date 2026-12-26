@@ -2335,11 +2335,11 @@ function renderKpis() {
   };
   if (host) {
     const memP = pct(host.mem_used, host.mem_total), diskP = pct(host.disk_used, host.disk_total);
-    kpi("Host CPU (%)", `${host.cpu}`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), "host", "", true);
+    kpi("Host CPU", `${host.cpu}%`, `up ${fmtUptime(host.uptime)}`, Math.round(host.cpu), "host", "", true);
     kpi("Host memory", `${memP}%`, `${host.mem_used} / ${host.mem_total} GB`, memP, "host", "", true);
     kpi("System disk", `${diskP}%`, `${host.disk_used} / ${host.disk_total} GB`, diskP, "host", "", true);
   } else {
-    kpi("Host CPU (%)", "—", hostE && hostE.error ? (/not configured/i.test(hostE.error) ? "Not configured" : hostE.error) : "loading", null, "host");
+    kpi("Host CPU", "—", hostE && hostE.error ? (/not configured/i.test(hostE.error) ? "Not configured" : hostE.error) : "loading", null, "host");
     kpi("Host memory", "—", "loading", null, "host");
     kpi("System disk", "—", "loading", null, "host");
   }

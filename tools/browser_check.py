@@ -5098,7 +5098,7 @@ def overview_checks(browser, url):
     page.click("#history-pause")
     page.keyboard.press("Escape")
     check("history: Esc closes the pop-up", page.is_hidden("#history-modal"))
-    check("history: focus returns to the host card", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "Host CPU (%): open history")
+    check("history: focus returns to the host card", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "Host CPU: open history")
     check("history: no console errors on the desktop path", not errors, "; ".join(errors)[:200])
     ctx.close()
 
