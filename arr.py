@@ -13,11 +13,14 @@ are shown and marked old.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
+
+import job_logs
 
 log = logging.getLogger("homelab-dashboard")
 
@@ -97,7 +100,47 @@ async def _figures(client: httpx.AsyncClient, app: ArrApp) -> dict[str, Any]:
         raise ArrError("the health reply was not in the expected shape")
 
     return {"queued": total, "stuck": stuck, "imported_recent": len(history),
-            "missing": missing_total, "warnings": len(health)}
+            "missing": missing_total, "warnings": len(health), "warning_list": health_list(health)}
+
+
+MAX_WARNINGS = 50  # warnings kept for the pop-up; the count is always the full number
+MAX_MESSAGE = 300  # longest message shown, the rest is cut
+LEVELS = {"error": "error", "warning": "warning", "notice": "notice"}
+REMOVED = "[line removed: it may hold a secret]"
+# A private or local address in a message is replaced, never shown: the page may be seen by others.
+PRIVATE = re.compile(r"(?i)\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}"
+                     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)\b")
+ADDRESS = "[address removed]"
+
+
+def health_list(health: list[Any]) -> list[dict[str, str]]:
+    """The app's own health warnings, cleaned: level, message as plain text, and a help link only when it is http(s).
+    A message that looks like it holds a secret is replaced by a placeholder; a private address is removed."""
+    out = []
+    for item in health[:MAX_WARNINGS]:
+        if not isinstance(item, dict):
+            continue
+        out.append({"level": LEVELS.get(str(item.get("type", "")).lower(), "notice"),
+                    "message": clean_message(item.get("message")), "help": help_link(item.get("wikiUrl"))})
+    return out
+
+
+def clean_message(text: Any) -> str:
+    if not isinstance(text, str):
+        return ""
+    plain = "".join(ch for ch in text if ch.isprintable() or ch == " ")
+    if job_logs.SECRET.search(plain) or job_logs.KEY_BEGIN in plain:
+        return REMOVED
+    return PRIVATE.sub(ADDRESS, plain)[:MAX_MESSAGE]
+
+
+def help_link(url: Any) -> str:
+    """Only a plain http or https link with no login part, no secret words and no private address."""
+    if not isinstance(url, str) or not re.fullmatch(r"https?://[^\s\"'<>@]{1,300}", url):
+        return ""
+    if job_logs.SECRET.search(url) or PRIVATE.search(url):
+        return ""
+    return url
 
 
 def _records(queue: Any) -> list[Any]:

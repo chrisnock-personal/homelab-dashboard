@@ -118,3 +118,42 @@ def test_route_reads_through_the_injected_transport(monkeypatch, pve_routes, peo
     body = resp.json()
     assert resp.status_code == 200 and body["configured"] is True and len(body["rows"]) == 2
     assert KEY_S not in resp.text and KEY_R not in resp.text
+
+
+def test_health_warnings_keep_level_message_and_a_plain_help_link():
+    health = [
+        {"type": "error", "message": "Download client is unavailable.", "wikiUrl": "https://example.net/wiki/client"},
+        {"type": "warning", "message": "Indexer not reachable at 192.168.1.20.", "wikiUrl": "javascript:alert(1)"},
+        {"type": "weird", "message": "<img src=x onerror=alert(1)>", "wikiUrl": "http://user:pw@example.net/x"},
+    ]
+    row = read(ArrReader(apps(), transport=fake_arr(health=health)))[0]
+    assert row["warnings"] == 3
+    assert row["warning_list"] == [
+        {"level": "error", "message": "Download client is unavailable.", "help": "https://example.net/wiki/client"},
+        {"level": "warning", "message": "Indexer not reachable at [address removed].", "help": ""},
+        {"level": "notice", "message": "<img src=x onerror=alert(1)>", "help": ""},
+    ]
+
+
+def test_a_warning_that_looks_like_a_secret_is_replaced_not_shown():
+    health = [{"type": "warning", "message": "Sonarr API key abc123 was refused"},
+              {"type": "notice", "message": "password=VALUE in the download URL"}]
+    row = read(ArrReader(apps(), transport=fake_arr(health=health)))[0]
+    assert [w["message"] for w in row["warning_list"]] == ["[line removed: it may hold a secret]"] * 2
+    assert all("abc123" not in w["message"] and "VALUE" not in w["message"] for w in row["warning_list"])
+
+
+def test_help_links_must_be_plain_http_or_https_without_a_secret_or_private_address():
+    from arr import help_link
+    assert help_link("https://example.net/wiki/a") == "https://example.net/wiki/a"
+    assert help_link("http://example.net/wiki/a?x=1") == "http://example.net/wiki/a?x=1"
+    for bad in ["javascript:alert(1)", "ftp://example.net/a", "https://user:pw@example.net/", "https://example.net/?apikey=abc",
+                "http://192.168.1.5/wiki", "https://example.net/a b", None, 4]:
+        assert help_link(bad) == "", bad
+
+
+def test_warning_list_is_capped_and_the_count_is_full():
+    from arr import MAX_WARNINGS
+    health = [{"type": "notice", "message": f"note {n}"} for n in range(MAX_WARNINGS + 5)]
+    row = read(ArrReader(apps(), transport=fake_arr(health=health)))[0]
+    assert row["warnings"] == MAX_WARNINGS + 5 and len(row["warning_list"]) == MAX_WARNINGS
