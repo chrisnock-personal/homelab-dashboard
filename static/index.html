@@ -176,6 +176,7 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .svc-state{border:1px solid var(--border);border-radius:99px;padding:3px 10px;font-size:12.5px;overflow-wrap:anywhere}
 .svc-state.good{color:var(--ok);border-color:var(--ok)}
 .svc-state.bad{color:var(--bad);border-color:var(--bad)}
+.svc-state.warn{color:var(--warn);border-color:var(--warn)}
 @media (max-width:720px){.set-layout{grid-template-columns:minmax(0,1fr)}.set-nav{flex-direction:row;flex-wrap:wrap;overflow:visible;position:static}.set-nav .group{display:none}.set-nav button{white-space:nowrap;border-color:var(--border);border-radius:99px}.set-layout .cfg-row{grid-template-columns:minmax(0,1fr) auto}.set-layout .cfg-row>b{grid-column:1;grid-row:1}.set-layout .cfg-state{grid-column:2}.set-layout .cfg-field{grid-column:1/-1;grid-row:auto}.set-layout .cfg-state button{min-height:44px}.set-layout .card-acts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-layout .card-acts button{min-height:44px}.set-layout .card-acts:has(button:nth-child(3):last-child) .primary{grid-column:1/-1}.set-layout .card-acts button:only-child,.set-layout .card-acts:not(:has(button:nth-child(3):last-child)) button:last-child:nth-child(odd){grid-column:1/-1}}
 .notice b{color:var(--bad)}
 .old-badge{font-size:11px;font-weight:700;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
@@ -2201,8 +2202,9 @@ function openUpdatesPopup() {
     h("td", { "data-label": "Current" }, p.current || h("span", { class: "sm" }, "Not given by Proxmox")),
     h("td", { "data-label": "New" }, p.new || "")));
   const protoHead = row && row.ok && row.total > 0
-    ? h("div", {}, h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, ${security} security`),
-        h("span", { class: "sm" }, row.listed_all ? "Security first. Read only; nothing is installed from here." : `Showing the first ${pkgs.length} of ${row.total}. Read only.`),
+    ? h("div", {}, h("span", { class: "sm" }, "Read only. Nothing is installed or pulled from here. The package list's age is not known here."),
+        h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, ${security} security`),
+        h("span", { class: "sm" }, row.listed_all ? "Security first. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}. Security first.`),
         h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,40vh);overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
           h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
             h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Kind"), h("th", {}, "Current"), h("th", {}, "New"))),
@@ -2230,7 +2232,7 @@ function containerHostBlock(x) {
   const head = h("h4", { style: "margin:10px 0 4px;font-size:14px" }, x.host);
   if (x.ok === false) return h("div", {}, head, h("span", { class: "sm" }, "The container list could not be read."));
   const bodyRows = (x.rows || []).map(r => h("tr", {}, h("td", { "data-label": "Container" }, r.name), h("td", { "data-label": "Image" }, r.image),
-    h("td", { "data-label": "Result" }, h("span", { class: "svc-state" }, r.word))));
+    h("td", { "data-label": "Result" }, h("span", { class: r.state === "newer" ? "svc-state warn" : "svc-state" }, r.word))));
   const table = h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
     h("thead", {}, h("tr", {}, h("th", {}, "Container"), h("th", {}, "Image"), h("th", {}, "Result"))), h("tbody", {}, bodyRows)));
   return h("div", {}, head, table);
