@@ -235,14 +235,15 @@ body.signed-out .tools>:not(#person-button):not(#theme-btn),body.signed-out .tab
 .btn-restart{color:var(--warn)!important;border-color:rgba(242,154,84,.45)!important}
 .btn-stop{color:var(--bad)!important;border-color:rgba(240,113,120,.45)!important}
 .btn-logs{color:var(--accent)!important;border-color:rgba(106,168,245,.45)!important}
-/* Power off… takes a full row under Reboot and Shutdown; its hold button fills the pop-up width (#20). */
-.btns .btn-wide{flex-basis:100%}
+/* Open console and Power off… share one row, half width each (#287); a lone one takes the full row. Its hold button fills the pop-up width (#20). */
+.btns .btn-pair{flex-basis:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btns .btn-pair>:only-child{grid-column:1 / -1}
 .btns a.btn-console{display:flex;align-items:center;justify-content:center;min-height:36px;border:1px solid rgba(106,168,245,.45);border-radius:8px;color:var(--accent);text-decoration:none}
 /* Touch screens (#32): 44 px targets, and Shutdown sits on its own row, away from Start and Reboot. */
 @media (pointer:coarse){
   .acts button,.acts a,.btns button,.btns a.btn-console,.actions-cell button,.actions-cell a,button.primary,button[data-key],.empty button{min-height:44px}
   .btns{gap:10px}
-  .btns .btn-stop:not(.btn-wide){flex-basis:100%}
+  .btns>.btn-stop{flex-basis:100%}
 }
 .hold-wrap{margin:8px 0}
 .hold-wrap .hold-btn{width:100%;min-height:44px}
@@ -2595,8 +2596,7 @@ function renderVms() {
         isRunning ? null : act("Start", "btn-start", "start", true),
         isRunning ? act("Reboot", "btn-restart", "reboot", true) : null,
         isRunning ? act("Shutdown", "btn-stop", "shutdown", true) : null,
-        vm.console ? consoleLink(vm) : null,
-        isRunning ? powerOffControl(vm) : null));
+        vm.console || isRunning ? h("div", { class: "btn-pair" }, vm.console ? consoleLink(vm) : null, isRunning ? powerOffControl(vm) : null) : null));
   }));
 }
 
@@ -3247,10 +3247,10 @@ function powerOffDialog(vm, opener) {
 }
 // Opens the VM's own page in Proxmox in a new tab (#20). Proxmox asks the user to sign in there; the dashboard passes nothing on.
 function consoleLink(vm) {
-  return h("a", { href: vm.console, target: "_blank", rel: "noopener", class: "btn-console btn-wide", title: "Opens this VM in Proxmox, in a new tab. You sign in to Proxmox there." }, "Open console");
+  return h("a", { href: vm.console, target: "_blank", rel: "noopener", class: "btn-console", title: "Opens this VM in Proxmox, in a new tab. You sign in to Proxmox there." }, "Open console");
 }
 function powerOffControl(vm) {
-  return h("button", { type: "button", class: "btn-stop btn-wide", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");
+  return h("button", { type: "button", class: "btn-stop", onclick: (e) => powerOffDialog(vm, e.currentTarget) }, "Power off…");
 }
 async function vmAction(vm, action, btn) {
   btn.disabled = true;
