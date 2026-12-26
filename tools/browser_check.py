@@ -6429,6 +6429,91 @@ def when_words_checks(browser, url):
         ctx.close()
 
 
+def stopped_by_checks(browser, url):
+    """#22 stopped-by line: a stopped VM and container show who stopped it and when, with a View in log link, for admins only.
+    A member gets no line and no link. Long names, 1280 and 390 px. Sample names and 192.0.2.x only; mocked API."""
+    long_vm = "sample-vm-with-a-very-long-name-for-the-layout-check-home"
+    long_ct = "sample-container-with-a-very-long-name-for-the-layout-check"
+    now = time.time()
+    vms = [
+        {"vmid": 102, "type": "vm", "name": "sample-vm-2", "status": "stopped", "cpu": 0, "uptime": 0, "host": "default",
+         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
+         "stopped_by": {"who": "Example Person", "time": now - 3600}},
+        {"vmid": 103, "type": "vm", "name": long_vm, "status": "stopped", "cpu": 0, "uptime": 0, "host": "default",
+         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
+         "stopped_by": {"who": "Sample Admin With A Long Display Name", "time": now - 3 * 86400}},
+        {"vmid": 104, "type": "vm", "name": "sample-vm-3", "status": "stopped", "cpu": 0, "uptime": 0, "host": "default",
+         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0,
+         "stopped_by": {"outside": True, "time": now - 2 * 3600}},
+        {"vmid": 101, "type": "vm", "name": "sample-vm-1", "status": "running", "cpu": 1, "uptime": 500, "host": "default",
+         "mem_source": "proxmox", "mem_stale": False, "mem": 2.0, "maxmem": 4.0},
+    ]
+    cts = [
+        {"id": "c1", "name": "notes-sample", "host": "container-host-a", "host_ip": "192.0.2.10", "status": "exited",
+         "image": "example/notes:latest", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 1GB",
+         "stopped_by": {"who": "Example Person", "time": now - 3600}},
+        {"id": "c2", "name": long_ct, "host": "container-host-a", "host_ip": "192.0.2.10", "status": "exited",
+         "image": "example/very-long-image-name-for-the-layout-check:1.2.3", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 1GB",
+         "stopped_by": {"who": "Sample Admin With A Long Display Name", "time": now - 3 * 86400}},
+        {"id": "c4", "name": "db-sample", "host": "container-host-a", "host_ip": "192.0.2.10", "status": "exited",
+         "image": "postgres:16.2", "ports": [], "cpu": 0, "mem_pct": 0, "mem_usage": "0B / 1GB",
+         "stopped_by": {"outside": True, "time": now - 2 * 3600}},
+        {"id": "c3", "name": "web-sample", "host": "container-host-a", "host_ip": "192.0.2.10", "status": "running",
+         "image": "example/web:stable", "ports": [], "cpu": 1, "mem_pct": 1, "mem_usage": "10MB / 1GB"},
+    ]
+    hosts = {"hosts": [{"host": "container-host-a", "host_ip": "192.0.2.10", "ok": True, "error": None, "containers": cts}]}
+    admin = {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "role": "admin"}}
+    member = {"setup_needed": False, "person": {"id": "p2", "name": "Sam", "role": "member"}}
+    activity = {"items": [], "limit": 2000, "truncated": False}
+    for who, session in (("admin", admin), ("member", member)):
+        for width in (1280, 390):
+            ctx, page, errors = new_page(browser, width, 900, theme="dark")
+            # The server sends stopped_by only to admins (#22); a member's mocked reply carries no such field.
+            strip = (lambda rows: rows) if who == "admin" else (lambda rows: [{k: v for k, v in r.items() if k != "stopped_by"} for r in rows])
+            member_hosts = {"hosts": [{**hh, "containers": strip(hh["containers"])} for hh in hosts["hosts"]]}
+            install_routes(page, overrides={"/api/vms": strip(vms), "/api/containers": hosts if who == "admin" else member_hosts,
+                                            "/api/session": session, "/api/activity": activity})
+            tag = f"stopped-by {who} ({width}px)"
+            page.goto(url + "#vms")
+            page.wait_for_selector("#vms-body .card.vm", state="attached", timeout=10000)
+            vm_line = page.locator("#vms-body .stopped-by")
+            page.goto(url + "#infrastructure")
+            wait_containers(page)
+            ct_line = page.locator("#ct-body .stopped-by")
+            links = page.locator("#vms-body, #ct-body").locator("text=View in log")
+            if who == "admin":
+                check(f"{tag}: a stopped VM and a stopped container each show a line",
+                      vm_line.count() == 3 and ct_line.count() == 3, f"vm={vm_line.count()} ct={ct_line.count()}")
+                check(f"{tag}: a stop outside the dashboard shows the time, no name, no link",
+                      "Stopped outside this dashboard at" in page.locator("#vms-body .card.vm", has_text="sample-vm-3").locator(".stopped-by").inner_text()
+                      and "Stopped outside this dashboard at" in page.locator("#ct-body tr", has_text="db-sample").locator(".stopped-by").inner_text()
+                      and page.locator("#vms-body .card.vm", has_text="sample-vm-3").locator("text=View in log").count() == 0)
+                check(f"{tag}: the line names who stopped it and when",
+                      "Stopped by Example Person at" in vm_line.first.inner_text(), vm_line.first.inner_text())
+                check(f"{tag}: a date shows when it was not today", " on " in vm_line.nth(1).inner_text(), vm_line.nth(1).inner_text())
+                check(f"{tag}: a running container has no line",
+                      page.locator("#ct-body tr", has_text="web-sample").locator(".stopped-by").count() == 0)
+                check(f"{tag}: View in log is shown on each line", links.count() == 4, f"count={links.count()}")
+                m = page.evaluate("""() => {
+                    const card = [...document.querySelectorAll('#vms-body .card.vm')].find(c => c.textContent.includes('very-long-name'));
+                    const line = card.querySelector('.stopped-by').getBoundingClientRect();
+                    return { cardRight: card.getBoundingClientRect().right, lineRight: line.right,
+                             pageScroll: document.documentElement.scrollWidth, viewport: window.innerWidth };
+                }""")
+                check(f"{tag}: the long-name VM line stays inside its card", m["lineRight"] <= m["cardRight"] + 1, str(m))
+                check(f"{tag}: the page does not scroll sideways", m["pageScroll"] <= m["viewport"], str(m))
+                page.locator("#ct-body .stopped-by a", has_text="View in log").first.click()
+                page.wait_for_function("location.hash === '#settings' && typeof settingsPage !== 'undefined' && settingsPage === 'activity'", timeout=5000)
+                check(f"{tag}: View in log opens Settings on the Action log page", True)
+            else:
+                check(f"{tag}: no line and no link", vm_line.count() == 0 and ct_line.count() == 0 and links.count() == 0,
+                      f"vm={vm_line.count()} ct={ct_line.count()} links={links.count()}")
+                check(f"{tag}: no name of who stopped it", "Example Person" not in page.locator("body").inner_text()
+                      and "Sample Admin" not in page.locator("body").inner_text())
+            check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+            ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6477,6 +6562,7 @@ def main():
             "image-updates-card": lambda: image_updates_card_checks(browser, url),
             "image-updates-long-names": lambda: image_updates_long_names_checks(browser, url),
             "phone-card-buttons": lambda: phone_card_button_checks(browser, url),
+            "stopped-by": lambda: stopped_by_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
             "restore-test": lambda: restore_test_checks(browser, url),
