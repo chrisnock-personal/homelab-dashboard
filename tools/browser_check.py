@@ -6400,6 +6400,35 @@ def touch_buttons_checks(browser, url):
     ctx.close()
 
 
+def when_words_checks(browser, url):
+    """#154 finding 17: a moment shows the time alone when it is today, else the day and month with the time.
+    Alert history holds older sends, so one from three days ago must show its date. Sample data only."""
+    import datetime
+    site = RealApp()
+    site.file.write_text(json.dumps({"groups": [{"name": "Sample", "links": [
+        {"name": "Plex", "url": "http://127.0.0.1:9/plex", "check": True}]}], "services": []}), encoding="utf-8")
+    three_days = (datetime.datetime.now() - datetime.timedelta(days=3)).replace(hour=9, minute=12, second=0, microsecond=0)
+    old_entry = {"time": three_days.timestamp(), "service": "Sample Media Downloader With A Very Long Service Name", "event": "down", "sent": True, "reason": ""}
+    (pathlib.Path(site.folder.name) / "alert_history.jsonl").write_text(json.dumps(old_entry) + "\n", encoding="utf-8")
+    AlertHistory(pathlib.Path(site.folder.name) / "alert_history.jsonl").record("Pi-hole", "down", True)
+    month = three_days.strftime("%b")
+    for width, label in ((1100, "desktop"), (390, "phone")):
+        ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url + "#settings")
+        page.locator("nav.set-nav button[data-page=alerts]").click()
+        page.wait_for_selector(".alert-history tbody tr", state="visible")
+        whens = [r.locator("td").first.inner_text().strip() for r in page.locator(".alert-history tbody tr").all()]
+        today_cell = next((w for w in whens if month not in w), "")
+        old_cell = next((w for w in whens if month in w), "")
+        check(f"when words {label}: today's send shows the time alone", bool(today_cell) and ":" in today_cell and "," not in today_cell, str(whens))
+        check(f"when words {label}: a send from three days ago shows its day and month", bool(old_cell) and "," in old_cell and month in old_cell and ":" in old_cell, str(whens))
+        page.screenshot(path=str(SHOTS / f"when-words-{label}.png"), full_page=True)
+        check(f"when words {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        other = [e for e in errors if "503 (Service Unavailable)" not in e]
+        check(f"when words {label}: no console errors except the unset Proxmox reads", not other, "; ".join(other[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -6468,6 +6497,7 @@ def main():
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
+            "when-words": lambda: when_words_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
