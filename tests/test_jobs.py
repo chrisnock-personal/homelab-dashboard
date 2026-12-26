@@ -211,10 +211,22 @@ def test_off_and_waiting():
         assert jobs.entry_status(bad, NOW)["state"] == "not_checked"
     assert jobs.entry_status({**entry(), "state": "off"}, NOW)["state"] == "ok"
     job = {"name": "Checks", "items": [{"name": "a"}, {"name": "b"}]}
-    assert jobs.with_status(job, {"Checks/a": entry(), "Checks/b": off}, NOW)["words"] == "OK: 1 of 2"
+    assert jobs.with_status(job, {"Checks/a": entry(), "Checks/b": off}, NOW)["words"] == "OK: 1 of 1, 1 off"
     waiting = {"ok": None, "state": "waiting", "words": "First run due 27 Dec"}
     got = jobs.with_status(job, {"Checks/a": entry(), "Checks/b": waiting}, NOW)
     assert (got["state"], got["words"]) == ("waiting", "First run due 27 Dec")
+
+
+def test_an_item_turned_off_does_not_count_in_the_group(): # #289
+    off = {"ok": None, "state": "off", "words": "Turned off by owner"}
+    job = {"name": "Checks", "items": [{"name": "a"}, {"name": "b"}, {"name": "c"}, {"name": "d"}]}
+    got = jobs.with_status(job, {"Checks/a": entry(), "Checks/b": entry(), "Checks/c": entry(), "Checks/d": off}, NOW)
+    assert (got["state"], got["words"]) == ("ok", "OK: 3 of 3, 1 off")
+    everything_off = {f"Checks/{x}": off for x in "abcd"}
+    got = jobs.with_status(job, everything_off, NOW)
+    assert (got["state"], got["words"]) == ("off", "Off: 4 of 4")
+    unread = jobs.with_status(job, {"Checks/a": entry(), "Checks/d": off}, NOW)
+    assert unread["state"] == "not_checked" and unread["words"].endswith(", 1 off") and "OK" not in unread["words"]
 
 
 # Restore tests (#133, step 1): read from an optional restore_test on a job or item in job-status.json.

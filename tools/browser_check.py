@@ -6586,6 +6586,47 @@ def when_words_checks(browser, url):
         ctx.close()
 
 
+def backup_off_items_checks(browser, url):
+    """#289: an item the owner turned off does not keep its job grey. A group with every other item OK and fresh is green,
+    with the badge "OK: 2 of 2, 1 off". A group with no OK item (all off, or one not checked) stays grey.
+    The mocked API carries the states the server sends (jobs.py, pytest covers the words). Sample data; 1280 and 390 px."""
+    def item(name, state, words, age=None):
+        return {"name": name, "schedule": "Daily 03:50", "note": "", "state": state, "words": words, "result": "done" if state == "ok" else "",
+                "age": age}
+
+    def group(name, state, words, items):
+        return {"index": 0, "name": name, "kind": "backup", "source": None, "what": "Sample group.", "runs_on": "services host",
+                "schedule": "Daily 03:50", "destination": "NAS backup share", "note": "", "state": state, "words": words,
+                "age": 3600 if state == "ok" else None, "result": "", "items": items}
+
+    listed = [
+        group("Photo group", "ok", "OK: 2 of 2, 1 off", [item("Photos", "ok", "OK", 3600), item("Music", "ok", "OK", 3600), item("Old share", "off", "Turned off by owner")]),
+        group("All off group", "off", "Off: 2 of 2", [item("Share one", "off", "Turned off by owner"), item("Share two", "off", "Turned off by owner")]),
+        group("Unchecked group", "not_checked", "Not checked: 1 of 2, 1 off", [item("Fresh one", "not_checked", "Not checked"), item("Old one", "off", "Turned off by owner")]),
+    ]
+    for width, height, label in ((1280, 900, "desktop"), (390, 844, "phone")):
+        ctx, page, errors = new_page(browser, width, height, theme="dark")
+        install_routes(page, overrides={"/api/jobs": {"configured": True, "error": None, "jobs": listed}})
+        page.goto(url + "#backups")
+        page.wait_for_selector("article.job")
+        tag = f"off items ({label})"
+        green = page.locator("article.job.green")
+        check(f"{tag}: the group with every other item OK and fresh is green", green.count() == 1
+              and "Photo group" in green.first.inner_text(), str(green.count()))
+        badge = page.locator("article.job", has_text="Photo group").locator(".svc-state").inner_text().strip()
+        check(f"{tag}: the badge names the off item apart", badge == "OK: 2 of 2, 1 off", badge)
+        check(f"{tag}: a group with all items off stays grey", "green" not in (page.locator("article.job", has_text="All off group").get_attribute("class") or ""))
+        check(f"{tag}: a group with no OK item stays grey", "green" not in (page.locator("article.job", has_text="Unchecked group").get_attribute("class") or ""))
+        card = page.locator("article.job", has_text="Photo group")
+        card.scroll_into_view_if_needed()
+        shot = pathlib.Path(tempfile.gettempdir()) / f"issue-289-backups-{label}.png"
+        card.screenshot(path=str(shot))
+        check(f"{tag}: card screenshot saved", shot.exists(), str(shot))
+        check(f"{tag}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+
 def chore_done_checks(browser, url):
     """Issue #30: once a chore is done its line goes away by itself, the Family count drops, and no reminder
     outside the page is offered or allowed by default. Sample data only; the mock flips the chore on its POST."""
@@ -6762,6 +6803,7 @@ def main():
             "image-updates-long-names": lambda: image_updates_long_names_checks(browser, url),
             "phone-card-buttons": lambda: phone_card_button_checks(browser, url),
             "stopped-by": lambda: stopped_by_checks(browser, url),
+            "backup-off-items": lambda: backup_off_items_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
             "stop-hold": lambda: stop_hold_checks(browser, url),
             "phone-layout": lambda: phone_layout_checks(browser, url),
