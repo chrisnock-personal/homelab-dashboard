@@ -6708,10 +6708,9 @@ def chore_done_checks(browser, url):
 
 
 def trend_png_checks(browser, url):
-    """#31 (PNG for the trend charts): each of the five trend charts has Save PNG; it writes a PNG file with the
-    chart's name in the current theme. The Sonarr card (named exactly "Sonarr", as the app requires) carries the
-    longest chart label; desktop and phone. Sample data only."""
-    import struct
+    """#290: the service trend charts have no Save PNG button (the owner removed them from the cards). The five charts
+    still draw, the page does not scroll sideways, and there are no console errors. The over-time pop-up keeps its PNG
+    (chart-png group). Desktop and phone. Sample data only."""
     now = int(time.time())
     arr_rows = [
         {"name": "Sonarr", "ok": True, "stale": False, "error": None, "queued": 11, "stuck": 10, "imported_recent": 18, "missing": 534, "warnings": 0, "at": now},
@@ -6738,23 +6737,14 @@ def trend_png_checks(browser, url):
         install_routes(page, overrides={**normal, "/api/service-history": kept})
         page.goto(url + "#services")
         page.wait_for_selector("#nzbget polyline")
-        buttons = page.locator(".svc-trend-png")
-        check(f"trend PNG {label}: each trend chart has a Save PNG button", buttons.count() == 5,
-              f"{buttons.count()} buttons")
-        if width == 390:
-            heights = [b.bounding_box()["height"] for b in buttons.all() if b.bounding_box()]
-            check("trend PNG phone: Save PNG is at least 44 px high", heights and min(heights) >= 44, str(heights))
-        check(f"trend PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
-        with page.expect_download() as info:
-            page.locator("[aria-label^='Save PNG of Sonarr imports']").first.click()
-        download = info.value
-        path = download.path()
-        data = pathlib.Path(path).read_bytes()
-        width_px, height_px = struct.unpack(">II", data[16:24]) if data[:8] == b"\x89PNG\r\n\x1a\n" else (0, 0)
-        check(f"trend PNG {label}: the file is a PNG named after the chart", data[:8] == b"\x89PNG\r\n\x1a\n" and download.suggested_filename.startswith("trend-") and download.suggested_filename.endswith(".png"), download.suggested_filename)
-        check(f"trend PNG {label}: the picture is the full size (1296 x 576 px)", width_px == 1296 and height_px == 576, f"{width_px}x{height_px}")
-        check(f"trend PNG {label}: the long chart name is in the file name", "sonarr-imports-in-the-last-7-days" in download.suggested_filename, download.suggested_filename)
-        check(f"trend PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
+        check(f"trend no PNG {label}: the five trend charts still draw", page.locator("polyline.svc-trend-line").count() >= 5,
+              f"{page.locator('polyline.svc-trend-line').count()} lines")
+        check(f"trend no PNG {label}: no service card has a Save PNG button",
+              page.locator("#services button", has_text="Save PNG").count() == 0 and page.locator(".svc-trend-png").count() == 0,
+              f"{page.locator('#services button', has_text='Save PNG').count()} buttons")
+        check(f"trend no PNG {label}: the over-time pop-up keeps its Save PNG", page.locator("#history-png").count() == 1)
+        check(f"trend no PNG {label}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"trend no PNG {label}: no console errors", not errors, "; ".join(errors[:2]))
         ctx.close()
 
 

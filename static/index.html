@@ -522,7 +522,6 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 .svc-trend svg{display:block;width:100%;height:48px;color:var(--text2)}
 .svc-trend polyline{fill:none;stroke:currentColor;stroke-width:2;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .svc-trend-none{margin-top:8px;color:var(--text2)}
-.svc-trend-png{min-height:44px;margin-top:4px}
 .svc-sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
 .glance .k{display:flex;align-items:center;gap:6px}
 .legend-states{display:flex;gap:6px 14px;font-size:12px;color:var(--text2);flex-wrap:wrap;margin:0 0 10px}
@@ -1923,40 +1922,7 @@ function trendBlock(pts, label) {
   svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `${label}: ${pts.length} saved readings`);
   const line = document.createElementNS(ns, "polyline"); line.setAttribute("points", xy); line.setAttribute("class", "svc-trend-line");
   svg.append(line);
-  const png = h("button", { type: "button", class: "svc-trend-png", "aria-label": `Save PNG of ${label}`,
-    onclick: () => trendPng(svg, label, pts.length).catch(() => toast("Could not make the PNG. Try again.")) }, "Save PNG");
-  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg, png);
-}
-/* PNG of one service trend (#31): the line as drawn now, in the current theme, with its name, the count and the time
-   of the save. Drawn in the page from its own SVG: nothing is fetched. Same style as the history PNG. */
-async function trendPng(svg, label, count) {
-  const s = PNG_SCALE, W = 600 * s, pad = 24 * s, head = 84 * s, chartH = 180 * s;
-  const canvas = document.createElement("canvas");
-  canvas.width = W + pad * 2;
-  canvas.height = head + chartH + pad;
-  const ctx = canvas.getContext("2d");
-  const root = getComputedStyle(document.documentElement);
-  const colour = (name, fallback) => root.getPropertyValue(name).trim() || fallback;
-  ctx.fillStyle = colour("--surface", "#131E33");
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const font = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillStyle = colour("--text", "#EAF1FB");
-  ctx.font = `600 ${22 * s}px ${font}`;
-  ctx.fillText(label, pad, pad + 22 * s);
-  ctx.fillStyle = colour("--muted", "#8597B2");
-  ctx.font = `${16 * s}px ${font}`;
-  const made = new Date().toISOString();
-  ctx.fillText(`${count} saved readings · Saved ${pngSavedAt(made)}`, pad, pad + 50 * s);
-  ctx.drawImage(await pngSvgImage(svg), pad, head);
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-  const stamp = made.slice(0, 16).replace(/[-:T]/g, "");
-  const fileName = `trend-${safeFilePart(label)}-${stamp}.png`;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = fileName;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast(`Saved ${fileName}`);
+  return h("div", { class: "svc-trend" }, h("div", { class: "sm" }, `${label} (dashed line, ${pts.length} saved readings)`), svg);
 }
 /* How much a series grew over its kept readings (last minus first). Nothing is said until there are two readings. */
 function grownLine(series) {
