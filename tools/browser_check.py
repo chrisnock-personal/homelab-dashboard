@@ -1571,6 +1571,44 @@ def updates_card_checks(browser, url):
     ctx.close()
 
 
+def updates_popup_origin_checks(browser, url):
+    """#295 follow-up: the Proxmox updates pop-up puts the origin line and the "In the order Proxmox lists them" line
+    on their own lines (they were running together as "From Debian 12In the order"). Sample package names only."""
+    now = int(time.time())
+    row = {"ok": True, "error": None, "total": 3, "security": None, "security_known": False, "age_known": False,
+           "origins": [{"origin": "Debian", "count": 2}, {"origin": "Proxmox", "count": 1}],
+           "names": ["openssl", "pve-manager", "libc6"], "listed_all": True,
+           "packages": [{"name": "openssl", "origin": "Debian", "current": "3.0.1", "new": "3.0.2"},
+                        {"name": "pve-manager", "origin": "Proxmox", "current": "8.1.1", "new": "8.1.2"},
+                        {"name": "libc6", "origin": "Debian", "current": "2.36", "new": "2.37"}]}
+    for width in (1280, 390):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/updates": {"configured": True, "row": row}})
+        page.goto(url + "#services")
+        page.wait_for_selector("#updates:visible", timeout=10000)
+        page.locator("#updates-body .pihole-card").click()
+        page.wait_for_selector("#job-log-dialog[open]", timeout=10000)
+        geo = page.evaluate("""() => {
+            const d = document.getElementById('job-log-dialog');
+            const find = t => [...d.querySelectorAll('span.sm, div.sm')].find(e => e.textContent.includes(t));
+            const o = find('From Debian'), r = find('In the order Proxmox lists them');
+            if (!o || !r) return null;
+            const a = o.getBoundingClientRect(), b = r.getBoundingClientRect();
+            return { originDisplay: getComputedStyle(o).display, orderDisplay: getComputedStyle(r).display,
+                     originText: o.textContent, orderText: r.textContent, originBottom: a.bottom, orderTop: b.top };
+        }""")
+        tag = f"updates pop-up origin line ({width}px)"
+        check(f"{tag}: both lines are found", geo is not None)
+        if geo:
+            check(f"{tag}: the origin line is a block", geo["originDisplay"] == "block", geo["originDisplay"])
+            check(f"{tag}: the order line starts on its own line", geo["orderTop"] >= geo["originBottom"] - 1, f"{geo['originBottom']} vs {geo['orderTop']}")
+            check(f"{tag}: the origin text is not joined to the next sentence", "12In" not in geo["originText"] and geo["originText"].strip() == "From Debian 2, From Proxmox 1", geo["originText"])
+        check(f"{tag}: no console errors", not errors, "; ".join(errors[:2]))
+        if width == 390:
+            page.screenshot(path=os.path.join(os.environ.get("SHOT_DIR", "/tmp"), "updates-popup-origin-390.png"))
+        ctx.close()
+
+
 def image_updates_card_checks(browser, url):
     """#26 first slice: the container image card on the Services tab. Read-only; counts and image names only.
     States: newer image found, all current, pinned, built locally, registry needs sign-in, rate limit, no answer,
@@ -7326,6 +7364,7 @@ def main():
             "install-tab": lambda: installed_tab_checks(browser, url),
             "chart-png": lambda: chart_png_checks(browser, url),
             "updates-card": lambda: updates_card_checks(browser, url),
+            "updates-popup-origin": lambda: updates_popup_origin_checks(browser, url),
             "image-updates-card": lambda: image_updates_card_checks(browser, url),
             "image-updates-long-names": lambda: image_updates_long_names_checks(browser, url),
             "phone-card-buttons": lambda: phone_card_button_checks(browser, url),

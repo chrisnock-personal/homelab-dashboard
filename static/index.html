@@ -2259,8 +2259,8 @@ function openUpdatesPopup() {
   const protoHead = row && row.ok && row.total > 0
     ? h("div", {}, h("span", { class: "sm" }, "Read only. Nothing is installed or pulled from here. The package list's age is not known here."),
         h("h4", { style: "margin:6px 0 0;font-size:15px" }, `Proxmox host: ${row.total} to upgrade, security: not known`),
-        h("span", { class: "sm" }, originText(row.origins)),
-        h("span", { class: "sm" }, row.listed_all ? "In the order Proxmox lists them. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}, in the order Proxmox lists them.`),
+        h("div", { class: "sm" }, originText(row.origins)),
+        h("div", { class: "sm" }, row.listed_all ? "In the order Proxmox lists them. Scroll the list for all packages." : `Showing the first ${pkgs.length} of ${row.total}, in the order Proxmox lists them.`),
         h("div", { role: "region", "aria-label": "Package list, scrolls", tabindex: "0", style: "max-height:min(300px,40vh);overflow:auto;border:1px solid var(--border);border-radius:10px;margin-top:6px" },
           h("div", { class: "table-wrap" }, h("table", { class: "tbl" },
             h("thead", {}, h("tr", {}, h("th", {}, "Package"), h("th", {}, "Origin"), h("th", {}, "Current"), h("th", {}, "New"))),
