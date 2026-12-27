@@ -168,3 +168,26 @@ def test_an_exact_repeat_of_a_host_entry_is_refused():
         config_fields.validate("PIHOLE_HOSTS", "dns|https://192.0.2.3,dns|https://192.0.2.3")
     with pytest.raises(ValueError, match="listed twice"):
         config_fields.validate("PODMAN_HOSTS", "web:u@192.0.2.1,web:u@192.0.2.1")
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("HA_URL", "http://nas:abc"),
+    ("PLEX_URL", "nas:99999"),
+    ("PVE_HOST", "https://192.0.2.9:abc"),
+    ("PVE_HOST", "https://192.0.2.9:0"),
+    ("PIHOLE_HOSTS", "dns|https://"),
+    ("PIHOLE_HOSTS", "dns|https://192.0.2.3:99999"),
+    ("PVE_EXTRA_HOSTS", "lab-b|https://192.0.2.30:abc|pve-b|dashboard@pve!read"),
+    ("PVE_EXTRA_HOSTS", "lab-b|https://|pve-b|dashboard@pve!read"),
+])
+def test_an_address_with_a_bad_port_or_no_host_is_refused(key, bad):
+    # #305: the page said "saved" and the card failed later.
+    with pytest.raises(ValueError):
+        config_fields.validate(key, bad)
+
+
+def test_good_ports_and_no_port_are_still_accepted():
+    assert config_fields.validate("HA_URL", "http://192.0.2.30:8123") == "http://192.0.2.30:8123"
+    assert config_fields.validate("PLEX_URL", "192.0.2.40") == "http://192.0.2.40"
+    assert config_fields.validate("PVE_HOST", "https://pve.example.com:8006") == "https://pve.example.com:8006"
+    assert config_fields.validate("PIHOLE_HOSTS", "dns|https://192.0.2.3") == "dns|https://192.0.2.3"

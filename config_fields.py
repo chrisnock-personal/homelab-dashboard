@@ -52,7 +52,18 @@ def check_url(text: str, schemes: tuple[str, ...]) -> str:
     parts = urlsplit(text)
     if parts.scheme not in schemes or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment:
         raise ValueError(f"Use an address like {schemes[0]}://host:port, with no path")
+    check_port(parts, text)
     return text.rstrip("/")
+
+
+def check_port(parts, text: str) -> None:
+    """A port must be a number from 1 to 65535. Without this, a bad port is saved and the card fails later (#305)."""
+    try:
+        parts.port
+    except ValueError:
+        raise ValueError(f"The port in {text} is not a number from 1 to 65535")
+    if parts.port == 0:
+        raise ValueError(f"The port in {text} is not a number from 1 to 65535")
 
 
 HOST_PORT_RE = re.compile(r"^[A-Za-z0-9.-]+(:\d+)?(/\S*)?$")
@@ -254,6 +265,9 @@ def check_pihole_hosts(text: str) -> str:
             raise ValueError(f"Check the address for {name}: it must start with https:// or http://")
         if "@" in urlsplit(address).netloc:
             raise ValueError(f"Leave out the user name and password for {name}. Put a token in its own field instead")
+        if not urlsplit(address).hostname:
+            raise ValueError(f"Check the address for {name}: it needs a host name or address after https://")
+        check_port(urlsplit(address), address)
     return ",".join(items)
 
 
@@ -270,6 +284,9 @@ def check_pve_hosts(text: str) -> str:
             raise ValueError(f"Check the name {name}: lower-case letters, digits and dashes, not 'default'")
         if not address.startswith("https://") or any(c.isspace() for c in address):
             raise ValueError(f"Check the address for {name}: it must start with https://")
+        if not urlsplit(address).hostname:
+            raise ValueError(f"Check the address for {name}: it needs a host name or address after https://")
+        check_port(urlsplit(address), address)
         if name in pve_names:
             raise ValueError(f"Proxmox host {name} is listed twice. Keep one entry for each")
         pve_names.append(name)
