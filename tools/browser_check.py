@@ -830,8 +830,8 @@ def backups_checks(browser, url):
         page.wait_for_selector(".job")
         shown = page.inner_text("#backups-view")
         check(f"{name}: the file's words are plain text, with each item's result", "no space <b>left</b>" in shown and "Missed · done" in shown and "OK · fine" in shown)
-        check(f"{name}: a group with an item that is off is not green",
-              "green" not in page.locator(".job", has_text="Mixed checks").get_attribute("class"))
+        check(f"{name}: a group whose other items are OK, with one item off, is green (#289)",
+              "green" in page.locator(".job", has_text="Mixed checks").get_attribute("class"))
         check(f"{name}: a switched-off job has a neutral badge and is not under Needs attention",
               "Turned off by owner" in page.inner_text(".job.off .svc-state") and "Podman" not in strip)
         check(f"{name}: the page says when the file is old", ("Those jobs show Not checked" in shown) == bool(problem))
