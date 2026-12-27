@@ -4493,6 +4493,15 @@ def backup_checks(browser, url):
     check("backups phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
     ctx.close()
 
+    # Issue #312: a VM with a warned or unknown backup must not show "All good" in the VM heading.
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/backups": {"items": [{"vmid": 110, "state": "unknown", "age": 300000, "failed_age": None, "running": False}]}})
+    page.goto(url)
+    page.wait_for_selector(".backup.u", state="attached")
+    head = page.locator("#vms .head").inner_text()
+    check("vms heading: a VM backup that needs attention is not 'All good'", "All good" not in head and "need" in head, head.replace("\n", " | ")[:200])
+    ctx.close()
+
 
 def certificate_checks(browser, url):
     """Issue #24: days left in words and colour, self-signed as information, a change pointed out."""

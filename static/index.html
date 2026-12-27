@@ -2650,6 +2650,12 @@ function renderVms() {
   setDefaultOpen("vms", true); // open unless the viewer chose Hide (their saved choice wins)
   clear($("vms-notice"), errorNotice(entry, "VM list"), oldHostNote(), notes.map(n => h("div", { class: "notice" }, h("b", {}, `LXC containers not checked${n.host === "default" ? "" : ` on ${n.host}`}. `), n.detail)));
   const all = entry && entry.data || null;
+  // A VM whose backup is warned, failed or missing needs a look, so the heading must not say All good (#312).
+  const backupWarn = vm => {
+    if (!store.backups || store.backups.error) return false;
+    const b = backupOf(vm);
+    return !!b && (["warn", "bad", "none", "unknown"].includes(b.state) || b.failed_age != null);
+  };
   let vmState = entry && entry.error ? ["bad", "Could not be read"] : notes.length ? ["warn", `${notes.length} not checked`] : !all ? ["", ""] : all.length ? ["good", "All good"] : ["warn", "Nothing visible"];
   if (!all) { setFoldState("vms", vmState[0], vmState[1], ""); clear($("vms-body"), entry && entry.error ? h("div", { class: "empty" }, "VM list not available.") : h("div", { class: "empty" }, "Loading VMs…")); $("vm-sub").textContent = ""; return; }
   const anyLxc = all.some(v => v.type === "lxc");
@@ -2660,7 +2666,8 @@ function renderVms() {
   const M = hourlyMatch();
   // A VM that is fine on its own still needs attention when its hourly verdict or a linked machine says so (#217 review).
   const vmRanks = all.map(v => vmRank(v, M));
-  const vmAttn = vmRanks.filter(r => r >= 1).length;
+  // One count for the heading: a linked machine down, an hourly warning, or a backup that needs a look (#312).
+  const vmAttn = all.filter((v, i) => vmRanks[i] >= 1 || backupWarn(v)).length;
   if (vmState[0] === "good" && vmAttn) vmState = [Math.max(...vmRanks) >= 2 ? "bad" : "warn", needsAttention(vmAttn)];
   const vmWhyAll = all.flatMap(v => vmEntries(v, M));
   const running = all.filter(v => v.status === "running").length;
