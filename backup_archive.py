@@ -111,6 +111,9 @@ def count_of(name: str, raw: bytes) -> int:
         # restores cannot make a page fail later (#303).
         for entry in items:
             _check_entry(name, entry)
+        if name == "people.json" and not any(entry.get("admin") is True for entry in items):
+            # Without an admin nobody can sign in, and the dashboard asks for the setup code again (#304).
+            raise RestoreError("File damaged: people.json has no admin, so nobody could sign in. Nothing was changed.")
         return len(items)
     except RestoreError:
         raise
