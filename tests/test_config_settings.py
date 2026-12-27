@@ -147,3 +147,24 @@ def test_every_setting_on_the_page_can_be_saved():
     """A field missing from STORED_KEYS shows on the Settings tab but answers 500 on save."""
     assert [f.key for f in config_fields.FIELDS if f.key not in config_store.STORED_KEYS] == []
     assert len(config_store.STORED_KEYS) == len(set(config_store.STORED_KEYS))
+
+
+@pytest.mark.parametrize("key,bad", [
+    ("PODMAN_HOSTS", "web:u@192.0.2.1,web:u@192.0.2.2"),
+    ("PIHOLE_HOSTS", "dns|https://192.0.2.3,dns|https://192.0.2.4"),
+    ("PVE_EXTRA_HOSTS", "two|https://192.0.2.30:8006|pve-b|dashboard@pve!read,two|https://192.0.2.31:8006|pve-c|dashboard@pve!read"),
+    ("VM_MEMORY_HOSTS", "100:a,100:b"),
+    ("LINUX_VM_LINKS", "pi=a,pi=b"),
+    ("LINUX_WAKE_MACS", "pi=00:00:5E:00:53:01,pi=00:00:5E:00:53:02"),
+])
+def test_a_repeated_name_in_a_host_list_is_refused(key, bad):
+    # #306: the app used one of the two entries and ignored the other, with no message.
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate(key, bad)
+
+
+def test_an_exact_repeat_of_a_host_entry_is_refused():
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate("PIHOLE_HOSTS", "dns|https://192.0.2.3,dns|https://192.0.2.3")
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate("PODMAN_HOSTS", "web:u@192.0.2.1,web:u@192.0.2.1")
