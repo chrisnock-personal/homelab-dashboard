@@ -14,10 +14,13 @@ from conftest import SITE, PODMAN_OK, admin_client, fake_ssh, healthy_routes, ma
 
 SECRET = "sample-secret-value-0192-000000000009"
 FILES = {
-    "people.json": {"version": 1, "people": [{"id": "p1", "name": "Sample Parent", "admin": False}]},
+    "people.json": {"version": 1, "people": [{"id": "p1", "name": "Sample Parent", "colour": "#1f6fd1", "admin": False}]},
     "bookmarks.json": {"groups": [{"name": "Home", "links": [{"name": "Sample link", "url": "https://example.net"}]}], "services": []},
-    "chores.json": {"version": 1, "chores": [{"id": "c1", "title": "Sample chore"}, {"id": "c2", "title": "Second chore"}]},
-    "events.json": {"version": 1, "events": [{"id": "e1", "title": "Sample event"}]},
+    "chores.json": {"version": 1, "chores": [
+        {"id": "c1", "title": "Sample chore", "person_id": "p1", "points": 1, "due": None, "repeat": "once", "start": "2026-12-27"},
+        {"id": "c2", "title": "Second chore", "person_id": "p1", "points": 2, "due": None, "repeat": "weekly", "start": "2026-12-27"}]},
+    "events.json": {"version": 1, "events": [{"id": "e1", "title": "Sample event", "person_id": "p1", "date": "2026-12-27",
+                                             "end_date": "2026-12-27", "all_day": True, "start": None, "end": None}]},
     "smarthome.json": {"rooms": [{"id": "sample-room", "name": "Sample room"}], "items": [{"id": "lamp", "name": "Lamp", "room": "Sample room", "entity": "light.sample_lamp"}],
                        "people": [{"id": "alex", "name": "Alex", "entity": "person.sample_alex"}],
                        "whole_house": [{"id": "power", "name": "Using now", "entity": "sensor.sample_power", "unit": "W", "group": "Sample"}]},
@@ -68,7 +71,7 @@ def test_the_preview_shows_counts_now_and_changes_nothing(tmp_path, monkeypatch)
     archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
     target = tmp_path / "target"
     write_site(target)
-    (target / "chores.json").write_text(json.dumps({"version": 1, "chores": [{"id": "c9", "title": "Only one"}]}), encoding="utf-8")
+    (target / "chores.json").write_text(json.dumps({"version": 1, "chores": [{"id": "c9", "title": "Only one", "person_id": "p1", "points": 1, "due": None, "repeat": "once", "start": "2026-12-27"}]}), encoding="utf-8")
     admin = admin_client(target / "people.json", make_app(target))
     before = snapshot(target)
     rows = {row["file"]: row for row in admin.post("/api/backup/inspect", content=archive).json()["rows"]}
@@ -168,7 +171,7 @@ def test_counts_are_the_entries_in_the_real_store_format(tmp_path, monkeypatch):
     source = write_site(tmp_path / "source")
     archive = admin_client(source / "people.json", make_app(source)).get("/api/backup/download").content
     target = write_site(tmp_path / "target")
-    five = [{"id": f"c{i}", "title": f"Chore {i}"} for i in range(5)]
+    five = [{"id": f"c{i}", "title": f"Chore {i}", "person_id": "p1", "points": 1, "due": None, "repeat": "once", "start": "2026-12-27"} for i in range(5)]
     (target / "chores.json").write_text(json.dumps({"version": 1, "chores": five}), encoding="utf-8")
     (target / "people.json").write_text(json.dumps({"version": 1, "people": []}), encoding="utf-8")
     admin = admin_client(target / "people.json", make_app(target))
@@ -245,3 +248,20 @@ def test_a_damaged_restore_test_file_is_refused_before_anything_is_written():
         backup_archive.count_of("restore_tests.json", b'{"version": 1, "records": {"Proxy": {"at": "soon"}}}')
     with pytest.raises(backup_archive.RestoreError):
         backup_archive.count_of("restore_tests.json", b"not json")
+
+
+# --- #303 / #304: restore refuses entries that the stores cannot read ---
+
+BAD_FILES = {
+    "chores.json": {"version": 1, "chores": [{"id": "a"}]},
+    "events.json": {"version": 1, "events": [{"id": "a", "title": "x", "date": "2026-12-27"}]},
+    "people.json": {"version": 1, "people": [{"id": "a"}]},
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_FILES))
+def test_an_entry_missing_fields_the_store_reads_is_refused(name):
+    raw = json.dumps(BAD_FILES[name]).encode()
+    with pytest.raises(backup_archive.RestoreError, match="File damaged"):
+        backup_archive.count_of(name, raw)
+
