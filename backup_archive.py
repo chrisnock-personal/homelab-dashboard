@@ -85,6 +85,9 @@ def count_of(name: str, raw: bytes) -> int:
         items = data.get(key) if isinstance(data, dict) else None
         if not isinstance(items, list) or not all(isinstance(entry, dict) and "id" in entry for entry in items):
             raise ValueError("shape")
+        if name == "people.json" and not any(entry.get("admin") is True for entry in items):
+            # Without an admin nobody can sign in, and the dashboard asks for the setup code again (#304).
+            raise RestoreError("File damaged: people.json has no admin, so nobody could sign in. Nothing was changed.")
         return len(items)
     except RestoreError:
         raise

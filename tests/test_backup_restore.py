@@ -245,3 +245,15 @@ def test_a_damaged_restore_test_file_is_refused_before_anything_is_written():
         backup_archive.count_of("restore_tests.json", b'{"version": 1, "records": {"Proxy": {"at": "soon"}}}')
     with pytest.raises(backup_archive.RestoreError):
         backup_archive.count_of("restore_tests.json", b"not json")
+
+
+def test_a_people_file_with_no_admin_is_refused_on_restore(tmp_path, monkeypatch):
+    # #304: nobody could sign in afterwards, so an archive with no admin is refused before anything is written.
+    empty = json.dumps({"version": 1, "people": []}).encode()
+    not_admin = json.dumps({"version": 1, "people": [{"id": "p1", "name": "Sample", "colour": "#1f6fd1", "admin": False}]}).encode()
+    with pytest.raises(backup_archive.RestoreError, match="no admin"):
+        backup_archive.count_of("people.json", empty)
+    with pytest.raises(backup_archive.RestoreError, match="no admin"):
+        backup_archive.count_of("people.json", not_admin)
+    assert backup_archive.count_of("people.json", json.dumps({"version": 1, "people": [
+        {"id": "p1", "name": "Sample", "colour": "#1f6fd1", "admin": True}]}).encode()) == 1
