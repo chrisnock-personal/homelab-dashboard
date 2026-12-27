@@ -173,21 +173,28 @@ def test_one_host_down_does_not_blank_the_other(client_factory):
 
 
 def test_slow_host_times_out_while_the_other_answers(monkeypatch, client_factory):
+    import threading
     import time
     monkeypatch.setattr(app_module, "HOST_QUERY_TIMEOUT", 0.2)
+    # The slow host waits on this event, not on a fixed sleep, so the test does not race the timeout on a busy machine.
+    release = threading.Event()
 
     def ssh(target, command, timeout, merge_stderr=False):
         if target == "deploy@192.0.2.11":
-            time.sleep(1.5)
+            release.wait(timeout=30)
         return PODMAN_OK
 
-    started = time.monotonic()
-    body = client_factory(ssh=ssh).get("/api/containers").json()
-    elapsed = time.monotonic() - started
+    try:
+        started = time.monotonic()
+        body = client_factory(ssh=ssh).get("/api/containers").json()
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
     hosts = {h["host"]: h for h in body["hosts"]}
     assert hosts["container-host-a"]["ok"] is True
     assert hosts["container-host-b"]["ok"] is False and hosts["container-host-b"]["error"].startswith("The host did not answer in time. ")
-    assert elapsed < 1.5, "a slow host must not stall the whole response"
+    # The answer comes after the short wait (0.2 s + 1 s grace), far short of the 30 s the slow host is held for.
+    assert elapsed < 10, "a slow host must not stall the whole response"
 
 
 def test_container_query_error_is_isolated_to_its_host(monkeypatch, client_factory):
