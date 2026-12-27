@@ -154,6 +154,16 @@ def check_file(text: str) -> str:
     return text
 
 
+def _refuse_repeats(names: list[str], what: str) -> None:
+    """Refuses a value that names the same host, machine or VM twice. The app would use one and ignore the other,
+    with no message on the page (#306)."""
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            raise ValueError(f"{what} {name} is listed twice. Keep one entry for each")
+        seen.add(name)
+
+
 def check_hosts(text: str) -> str:
     items = _split(text)
     for item in items:
@@ -162,6 +172,7 @@ def check_hosts(text: str) -> str:
         name, target = (part.strip() for part in item.split(":", 1))
         if not NAME_RE.match(name) or not SSH_RE.match(target):
             raise ValueError(f"Check the entry for {name or 'a host'}: use name:user@address")
+    _refuse_repeats([part.split(":", 1)[0].strip() for part in items], "Container host")
     return ",".join(items)
 
 
@@ -204,6 +215,7 @@ def check_wake_macs(text: str) -> str:
     Whether a name is a Linux machine is checked by the card when it reads the value."""
     import linux_machines
     import wake
+    names: list[str] = []
     for part in (text or "").split(","):
         part = part.strip()
         if not part:
@@ -213,6 +225,8 @@ def check_wake_macs(text: str) -> str:
             raise ValueError(f"'{part}' is not name=MAC (for example lab-box-02=00:00:5E:00:53:01)")
         if wake.parse_mac(mac_text) is None:
             raise ValueError(f"'{mac_text.strip()}' is not a MAC address (six pairs, for example 00:00:5E:00:53:01)")
+        names.append(name.strip())
+    _refuse_repeats(names, "Wake-on-LAN machine")
     return text.strip()
 
 
@@ -220,6 +234,7 @@ def check_vm_links(text: str) -> str:
     """LINUX_VM_LINKS: machine=VM name, comma separated. Refuses the whole value if any entry has a bad form.
     Use it when a Linux machine and its VM have different names (#217)."""
     import linux_machines
+    machines: list[str] = []
     for part in (text or "").split(","):
         part = part.strip()
         if not part:
@@ -227,17 +242,23 @@ def check_vm_links(text: str) -> str:
         machine, sep, vm = part.partition("=")
         if not sep or not linux_machines.NAME_RE.match(machine.strip()) or not linux_machines.NAME_RE.match(vm.strip()):
             raise ValueError(f"'{part}' is not machine=VM name (for example pi-01=homelab-pi)")
+        machines.append(machine.strip())
+    _refuse_repeats(machines, "Linux machine")
     return text.strip()
 
 
 def check_pihole_hosts(text: str) -> str:
     """Pi-hole hosts: name|https://address. Each token is entered in its own field, never here."""
     items = _split(text)
+    pihole_names: list[str] = []
     for item in items:
         parts = [part.strip() for part in item.split("|")]
         if len(parts) != 2 or not all(parts):
             raise ValueError("Use name|https://address, comma separated")
         name, address = parts
+        if name in pihole_names:
+            raise ValueError(f"Pi-hole {name} is listed twice. Keep one entry for each")
+        pihole_names.append(name)
         if not PIHOLE_NAME_RE.match(name):
             raise ValueError(f"Check the name {name}: lower-case letters, digits and dashes")
         if not address.startswith(("https://", "http://")) or any(c.isspace() for c in address):
@@ -253,6 +274,7 @@ def check_pihole_hosts(text: str) -> str:
 def check_pve_hosts(text: str) -> str:
     """Other Proxmox hosts: name|https://address:8006|node|tokenid. The token secret is never typed here."""
     items = _split(text)
+    pve_names: list[str] = []
     for item in items:
         parts = [part.strip() for part in item.split("|")]
         if len(parts) != 4 or not all(parts):
@@ -265,6 +287,9 @@ def check_pve_hosts(text: str) -> str:
         if not urlsplit(address).hostname:
             raise ValueError(f"Check the address for {name}: it needs a host name or address after https://")
         check_port(urlsplit(address), address)
+        if name in pve_names:
+            raise ValueError(f"Proxmox host {name} is listed twice. Keep one entry for each")
+        pve_names.append(name)
     return ",".join(items)
 
 
@@ -276,6 +301,7 @@ def check_vm_memory(text: str) -> str:
         vmid, host = (part.strip() for part in item.split(":", 1))
         if not VMID_RE.match(vmid) or not NAME_RE.match(host):
             raise ValueError(f"Check the entry for VM {vmid or '?'}: use vmid:host-name")
+    _refuse_repeats([item.split(":", 1)[0].strip() for item in items], "VM")
     return ",".join(items)
 
 

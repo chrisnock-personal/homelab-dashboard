@@ -150,6 +150,27 @@ def test_every_setting_on_the_page_can_be_saved():
 
 
 @pytest.mark.parametrize("key,bad", [
+    ("PODMAN_HOSTS", "web:u@192.0.2.1,web:u@192.0.2.2"),
+    ("PIHOLE_HOSTS", "dns|https://192.0.2.3,dns|https://192.0.2.4"),
+    ("PVE_EXTRA_HOSTS", "two|https://192.0.2.30:8006|pve-b|dashboard@pve!read,two|https://192.0.2.31:8006|pve-c|dashboard@pve!read"),
+    ("VM_MEMORY_HOSTS", "100:a,100:b"),
+    ("LINUX_VM_LINKS", "pi=a,pi=b"),
+    ("LINUX_WAKE_MACS", "pi=00:00:5E:00:53:01,pi=00:00:5E:00:53:02"),
+])
+def test_a_repeated_name_in_a_host_list_is_refused(key, bad):
+    # #306: the app used one of the two entries and ignored the other, with no message.
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate(key, bad)
+
+
+def test_an_exact_repeat_of_a_host_entry_is_refused():
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate("PIHOLE_HOSTS", "dns|https://192.0.2.3,dns|https://192.0.2.3")
+    with pytest.raises(ValueError, match="listed twice"):
+        config_fields.validate("PODMAN_HOSTS", "web:u@192.0.2.1,web:u@192.0.2.1")
+
+
+@pytest.mark.parametrize("key,bad", [
     ("HA_URL", "http://nas:abc"),
     ("PLEX_URL", "nas:99999"),
     ("PVE_HOST", "https://192.0.2.9:abc"),
