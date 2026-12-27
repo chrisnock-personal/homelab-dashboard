@@ -18,7 +18,7 @@ import json
 import os
 import tempfile
 import zipfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +63,28 @@ def build(files: dict[str, bytes], settings: dict[str, str], now: datetime | Non
     return out.getvalue()
 
 
+def _check_entry(name: str, entry: dict[str, Any]) -> None:
+    """Runs the store's own field checks on one entry. Raises if any field is missing or wrong."""
+    if name == "people.json":
+        import people
+        people.clean_name(entry.get("name"))
+        people.clean_colour(entry.get("colour"))
+        if not isinstance(entry.get("admin"), bool):
+            raise ValueError("admin")
+    elif name == "chores.json":
+        import chores
+        chores.clean_title(entry.get("title"))
+        chores.clean_points(entry.get("points"))
+        chores.clean_due(entry.get("due"))
+        chores.clean_repeat(entry.get("repeat"))
+        if not isinstance(entry.get("person_id"), str):
+            raise ValueError("person_id")
+        date.fromisoformat(str(entry.get("start")))  # the chore's first day must be a real date
+    elif name == "events.json":
+        import events
+        events.normalise({k: entry.get(k) for k in ("title", "person_id", "date", "end_date", "all_day", "start", "end")})
+
+
 def count_of(name: str, raw: bytes) -> int:
     """How many entries a data file holds, after checking that it has the shape its store expects.
     Raises RestoreError for anything else, so a wrong-shaped file is refused before anything is written."""
@@ -85,6 +107,10 @@ def count_of(name: str, raw: bytes) -> int:
         items = data.get(key) if isinstance(data, dict) else None
         if not isinstance(items, list) or not all(isinstance(entry, dict) and "id" in entry for entry in items):
             raise ValueError("shape")
+        # Each entry must pass the same checks its store applies when it reads the file, so a file that
+        # restores cannot make a page fail later (#303).
+        for entry in items:
+            _check_entry(name, entry)
         if name == "people.json" and not any(entry.get("admin") is True for entry in items):
             # Without an admin nobody can sign in, and the dashboard asks for the setup code again (#304).
             raise RestoreError("File damaged: people.json has no admin, so nobody could sign in. Nothing was changed.")
