@@ -2458,6 +2458,16 @@ def create_app(
         """Read-only. Days left on the certificates of Proxmox and the https bookmarks, from the last daily check."""
         return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days), "checked_age": certs.checked_age()}
 
+    @app.get("/api/certificates/download")
+    async def download_certificate(address: str = Query(max_length=300), chain: bool = False):
+        """Read-only. The public certificate from the last daily check, as PEM. Only pages on the list are answered; nothing is connected to."""
+        found = certs.download(address, chain)
+        if found is None:
+            return JSONResponse({"detail": "No certificate was read for that page on the last check."}, status_code=404)
+        name, body = found
+        return Response(body, media_type="application/x-pem-file",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
     @app.get("/api/backups")
     def list_backups():
         """Read-only. How old each VM's last good backup is, from Proxmox's backup tasks and their logs."""

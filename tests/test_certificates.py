@@ -397,3 +397,69 @@ def test_limits_are_settings(warn, bad, expected):
 
 def test_memory_file_is_not_committed():
     assert "certificates.json" in (ct.Path(ct.__file__).parent / ".gitignore").read_text().splitlines()
+
+
+# ---------- details and downloads (#319) ----------
+
+
+def chain_file(maker, name, out):
+    """A server file with its own certificate and then the test authority, as a server sends its chain."""
+    path = maker.folder / out
+    path.write_text(maker.make(name, GOOD, signed=True).read_text() + maker.root.read_text())
+    return path
+
+
+def test_details_say_what_the_certificate_is(maker):
+    result, _ = read(maker, maker.make("page.example.com", GOOD, signed=True))
+    details = result["details"]
+    assert details["subject"] == "CN=page.example.com" and details["issuer"] == "CN=Example Lab CA"
+    assert details["key"] == "RSA 2048 bits" and details["names"] == ["127.0.0.1"]
+    assert len(details["fingerprint"].split(":")) == 32 and details["fingerprint"] == details["fingerprint"].upper()
+    assert details["chain_count"] == 1 and result["der"][0] == 0x30
+    assert ssl.DER_cert_to_PEM_cert(result["der"]).startswith("-----BEGIN CERTIFICATE-----")
+
+
+def test_the_chain_the_server_sent_is_kept(maker):
+    result, _ = read(maker, chain_file(maker, "chain.example.com", "chain.pem"))
+    assert result["details"]["chain_count"] == 2 and len(result["chain"]) == 2
+    assert result["chain"][0] == result["der"] and result["chain"][1] != result["der"]
+
+
+def test_download_is_only_for_pages_on_the_list(maker, tmp_path):
+    path = chain_file(maker, "dl.example.com", "dl.pem")
+
+    async def go():
+        async with serve(maker, path) as (port, _):
+            checker = ct.CertificateChecker(lambda: [("NAS", f"https://127.0.0.1:{port}")], tmp_path / "certificates.json")
+            await checker.check()
+            return f"127.0.0.1:{port}", checker
+    address, checker = asyncio.run(go())
+    name, body = checker.download(address, False)
+    assert name == f"certificate-{address.replace('.', '-').replace(':', '-')}.pem" and body.count(b"BEGIN CERTIFICATE") == 1
+    name, body = checker.download(address, True)
+    assert name.endswith("-with-chain.pem") and body.count(b"BEGIN CERTIFICATE") == 2
+    assert checker.download("evil.example:443", False) is None and checker.download("127.0.0.1:1", True) is None
+
+
+def test_the_app_gives_the_pem_only_to_a_signed_in_admin(maker, tmp_path):
+    der = ssl.PEM_cert_to_DER_cert(maker.make("app.example.com", GOOD, signed=True).read_text())
+
+    async def fetch(host, port):
+        return {"kind": "known", "signer": "Example Lab CA", "not_before": 0, "not_after": time.time() + 20.5 * DAY,
+                "name_ok": True, "fingerprint": "a", "der": der, "chain": [der], "details": {"names": ["127.0.0.1"]}}
+    checker = ct.CertificateChecker(lambda: [("Page", "https://nas.example.com")], tmp_path / "certificates.json", fetch=fetch)
+    app = create_app(pve_settings(pve_host="https://192.0.2.1:8006"), certificate_checker=checker,
+                     bookmarks_file=tmp_path / "bookmarks.json", people_file=tmp_path / "people.json")
+    params = {"address": "nas.example.com:443", "chain": "1"}
+    with TestClient(app, base_url=SITE) as client:
+        assert client.get("/api/certificates/download", params=params).status_code == 401
+        sign_in_admin(client)
+        for _ in range(100):
+            if client.get("/api/certificates").json()["items"][0]["state"] != "pending":
+                break
+            time.sleep(0.05)
+        got = client.get("/api/certificates/download", params=params)
+        missing = client.get("/api/certificates/download", params={"address": "192.0.2.99:443"})
+    assert got.status_code == 200 and got.headers["content-type"].startswith("application/x-pem-file")
+    assert "attachment" in got.headers["content-disposition"] and "nas-example-com-443-with-chain.pem" in got.headers["content-disposition"]
+    assert got.text.startswith("-----BEGIN CERTIFICATE-----") and missing.status_code == 404
