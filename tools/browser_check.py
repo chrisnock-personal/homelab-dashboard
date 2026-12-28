@@ -212,6 +212,40 @@ def smart_disk_checks(browser, url):
         ctx.close()
 
 
+def disk_limit_checks(browser, url):
+    """#19: the Temperature cell shows the limit for the disk type under the reading (SSD 70 °C, HDD 50 °C), the
+    drawer has a Temperature limit row, power-on hours and error counts, and a missing value says Not reported.
+    Sample data only; nothing is read from a host. Checked at phone and desktop widths."""
+    for width in (360, 390, 1280):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks h2").click()
+        rows = page.locator("#disks-body tbody tr")
+        temp = lambda dev: rows.filter(has_text=dev).locator("td[data-label='Temperature']").inner_text()
+        check(f"disk limits {width}: SSD card line shows its limit", "limit 70 °C (SSD)" in temp("/dev/sda"), temp("/dev/sda"))
+        check(f"disk limits {width}: HDD over its limit shows the limit and the state",
+              "54 °C, over limit" in temp("/dev/sdb") and "limit 50 °C (HDD)" in temp("/dev/sdb"), temp("/dev/sdb"))
+        check(f"disk limits {width}: unknown disk says no limit and Not reported",
+              "Not reported" in temp("/dev/sdc") and "no limit: not reported" in temp("/dev/sdc"), temp("/dev/sdc"))
+        rows.filter(has_text="/dev/sda").first.click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk limits {width}: drawer shows temperature limit, hours and errors",
+              "Temperature limit" in drawer and "70 °C (SSD)" in drawer and "18342 h" in drawer
+              and "reallocated sector ct: 0" in drawer, drawer[:300])
+        page.keyboard.press("Escape")
+        rows.filter(has_text="/dev/sdc").first.click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk limits {width}: drawer says Not reported for a disk with no limit",
+              "Temperature limit" in drawer and "Not reported" in drawer, drawer[:300])
+        page.keyboard.press("Escape")
+        check(f"disk limits {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        check(f"disk limits {width}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def disk_wording_checks(browser, url):
     """#318: "Wear" reads as life left (Proxmox wearout is life left), a boot partition is not shown as the main use,
     and a failed or empty SMART read says what happened. Sample data only; nothing is read from a host."""
@@ -7641,6 +7675,7 @@ def main():
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
             "disk-wording": lambda: disk_wording_checks(browser, url),
+            "disk-limits": lambda: disk_limit_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
             "vm-pair": lambda: vm_pair_checks(browser, url),
