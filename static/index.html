@@ -931,6 +931,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 <dialog id="restore-test-dialog" aria-labelledby="restore-test-title"></dialog>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
+<aside class="drawer" id="cert-drawer" role="dialog" aria-modal="false" aria-labelledby="cert-drawer-title" hidden></aside>
 
 <div class="modal-backdrop" id="confirm-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
@@ -1511,7 +1512,8 @@ function renderCerts() {
   const certWhy = items.filter(c => c.state === "bad" || c.state === "warn").map(c => ({ level: c.state, word: c.state === "bad" ? "Failing" : "Needs attention", text: `${c.names[0]} certificate: ${certDays(c)}`, hash: "#certificates", tab: "Certificates" }));
   setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "", certWhy, "Certificates");
   const sort = sortState("certs", CERT_COLS, true);
-  const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
+  certRows = items;
+  const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", certRowProps(c),
     h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono cert-addr" }, c.address))),
     h("td", { "data-label": "Time left" }, h("span", { class: `cert backup ${old || c.state === "unknown" || c.state === "pending" ? "u" : c.state}` }, certDays(c))),
     h("td", { "data-label": "Ends" }, c.not_after === null ? h("span", { class: "sm" }, "unknown") : h("span", { class: "cert-day" }, day(c.not_after))),
@@ -1525,6 +1527,10 @@ function renderCerts() {
       h("table", { class: "tbl" },
         h("thead", {}, h("tr", {}, sortHeaders("certs", CERT_COLS, sort, renderCerts), h("th", { scope: "col" }, "Good to know"))),
         h("tbody", {}, rows)))] : null);
+  if (certDrawer) {
+    // Keep the open details in step with the latest check; close them if the page is gone.
+    if (certRows.some(c => c.address === certDrawer)) openCert(certDrawer, true); else closeCert();
+  }
 }
 
 /* What the Services tab says when no card is on it. */
@@ -2449,6 +2455,8 @@ function renderKpis() {
 
 /* Disks */
 let diskRows = [];
+/* Certificate rows of the last render, and the page whose details are open (#319) */
+let certRows = [], certDrawer = null;
 /* "Full in about 40 days, from the last 14 days", or why there is no number. */
 function forecastText(f) {
   if (!f || f.state === "not_checked") return "Not checked";
@@ -2480,14 +2488,14 @@ function renderDisks() {
       h("td", { "data-label": "Model" }, diskNR(d.model)),
       h("td", { "data-label": "Connection" }, diskNR(d.type)),
       h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-      h("td", { "data-label": "Used for" }, diskNR(d.used)),
+      h("td", { "data-label": "Used for" }, usedText(d.used)),
       h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
-      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "Not reported") : `${d.wear}`),
+      h("td", { "data-label": "Life left" }, lifeLeft(d.wear) === null ? h("span", { class: "sm" }, "Not reported") : `${lifeLeft(d.wear)}%`),
       h("td", { "data-label": "Temperature" }, smartCell(d)));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
     h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Wear", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Life left", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
       h("tbody", {}, rows))));
   if (drawerDisk) {
     // Keep the open panel in step with the latest data; close it if the disk is gone.
@@ -2501,6 +2509,11 @@ function hasTemp(sm) { return !!sm && sm.temperature_c !== null && sm.temperatur
 /* Proxmox sends PASSED or FAILED in capitals; the panel uses sentence case, like "Not reported" (#19) */
 function healthText(v) { const t = String(v === null || v === undefined ? "" : v).trim(); return !t ? "Not reported" : /^(passed|failed|unknown)$/i.test(t) ? t[0].toUpperCase() + t.slice(1).toLowerCase() : t; }
 function diskNR(v) { return v === null || v === undefined || v === "" ? "Not reported" : `${v}`; }
+/* Proxmox "wearout" is the life left (100 = new), so it is shown as life left and the wear used (#318) */
+function lifeLeft(v) { return typeof v === "number" && v >= 0 && v <= 100 ? v : null; }
+function lifeText(v) { const n = lifeLeft(v); return n === null ? "Not reported" : `Life left ${n}% (wear used ${100 - n}%)`; }
+/* A boot partition is not the main use; say so rather than showing it as the disk's job (#318) */
+function usedText(v) { const t = diskNR(v); return t !== "Not reported" && /boot/i.test(t) ? `${t} (boot partition; main use not reported)` : t; }
 function smartCell(d) {
   const sm = smartFor(d);
   if (!hasTemp(sm)) return h("span", { class: "sm" }, "Not reported");
@@ -2516,7 +2529,9 @@ function smartNote(sm) {
   if (!sm) return "The SMART reading has not loaded yet.";
   if (sm.state === "ok") return "Read from Proxmox about every 30 minutes.";
   if (sm.access === "refused") return "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given.";
-  return "The SMART read failed. It will be tried again.";
+  if (sm.access === "no_value") return "The read worked, but Proxmox sent no temperature, power-on hours or error counts for this disk. It may not report them.";
+  const why = sm.reason ? `Proxmox said: ${sm.reason}.` : "Proxmox gave no reason.";
+  return `The SMART read failed on the last try. ${why} It will be tried again at the next read, about every 30 minutes. If it keeps failing, this disk may not report these values.`;
 }
 function openDisk(i, silent) {
   const d = diskRows[i];
@@ -2529,7 +2544,7 @@ function openDisk(i, silent) {
     h("div", { class: "sm" }, "Details come from Proxmox. Nothing here is changed."),
     kv("Device", diskNR(d.device)), kv("Model", diskNR(d.model)), kv("Serial", diskNR(d.serial)),
     kv("Connection", diskNR(d.type)), kv("Size", d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-    kv("Used for", diskNR(d.used)), kv("Health", healthText(d.health)), kv("Wear", d.wear === null ? "Not reported" : `${d.wear}`),
+    kv("Used for", usedText(d.used)), kv("Health", healthText(d.health)), kv("Life left", lifeText(d.wear)),
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
@@ -2538,6 +2553,42 @@ function openDisk(i, silent) {
   if (!silent) drawer.querySelector("button").focus();
 }
 function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
+
+/* Certificate details (#319): the public certificate the daily check read. No private key is read, stored or offered. */
+function certRowProps(c) {
+  const open = (ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openCert(c.address); } };
+  return { class: "clickable", tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${c.names.join(", ")}` };
+}
+function openCert(address, silent) {
+  const c = certRows.find(x => x.address === address);
+  if (!c) return;
+  certDrawer = address;
+  const d = c.details;
+  const when = (sec) => sec === null || sec === undefined ? "Not reported" : new Date(sec * 1000).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", { style: "overflow-wrap:anywhere" }, v));
+  const link = (text, chain) => h("a", { href: `/api/certificates/download?address=${encodeURIComponent(c.address)}&chain=${chain ? 1 : 0}`, download: "",
+    style: "display:inline-block;margin:4px 8px 4px 0;padding:6px 10px;border:1px solid var(--border);border-radius:6px" }, text);
+  const drawer = $("cert-drawer");
+  clear(drawer,
+    h("div", { class: "row" }, h("h2", { id: "cert-drawer-title" }, c.names.join(", ")), h("button", { type: "button", onclick: closeCert, "aria-label": "Close certificate details" }, "Close")),
+    h("div", { class: "sm" }, "Details come from the daily check. Nothing here is changed."),
+    kv("Address", c.address),
+    kv("Covers", d && d.names.length ? d.names.join(", ") : "Not reported"),
+    kv("Issuer", d && d.issuer ? d.issuer : "Not reported"),
+    kv("Subject", d && d.subject ? d.subject : "Not reported"),
+    kv("Valid from", d ? when(d.not_before) : "Not reported"),
+    kv("Valid to", when(c.not_after)),
+    kv("Days left", certDays(c)),
+    kv("SHA-256 fingerprint", d ? d.fingerprint : "Not reported"),
+    kv("Key", d ? d.key : "Not reported"),
+    kv("Chain sent by server", d ? plural(d.chain_count, "certificate") : "Not reported"),
+    c.downloads ? h("div", {}, link("Download PEM", false), link("Download PEM with chain", true))
+      : h("div", { class: "sm" }, c.problem || "No certificate was read, so there is nothing to download."),
+    h("div", { class: "drawer-note" }, "Public certificate only. No private key is read, stored or offered."));
+  drawer.hidden = false;
+  if (!silent) drawer.querySelector("button").focus();
+}
+function closeCert() { $("cert-drawer").hidden = true; certDrawer = null; }
 
 /* Storage */
 function renderStorage() {
@@ -3120,7 +3171,7 @@ function listCsv(key) {
 const DISK_EXPORT = [
   { label: "Device", get: d => d.device }, { label: "Model", get: d => d.model }, { label: "Connection", get: d => d.type },
   { label: "Size (GB)", get: d => d.size_gb }, { label: "Used for", get: d => d.used }, { label: "Health", get: d => d.health },
-  { label: "Wear", get: d => d.wear },
+  { label: "Life left (%)", get: d => lifeLeft(d.wear) },
 ];
 const STORAGE_EXPORT = [
   { label: "Storage", get: s => s.storage }, { label: "Type", get: s => s.type }, { label: "Content", get: s => s.content },
@@ -5952,6 +6003,7 @@ document.addEventListener("keydown", (e) => {
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
   else if (!$("disk-drawer").hidden) closeDisk();
+  else if (!$("cert-drawer").hidden) closeCert();
 });
 initTheme();
 $("person-button").addEventListener("click", personButton);

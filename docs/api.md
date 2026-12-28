@@ -64,6 +64,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/history/host` | Signed in | The host's CPU, memory, I/O wait and network over the chosen window. |
 | GET | `/api/history/vms/{vmid}` | Signed in | One VM's CPU, memory, disk and network over the chosen window. |
 | GET | `/api/certificates` | Signed in | Days left on the Proxmox and https bookmark certificates, from the last daily check. |
+| GET | `/api/certificates/download` | Signed in | The public certificate (PEM) read by the last daily check, for a page on the list. `chain=true` adds the certificates the server sent with it. |
 | GET | `/api/backups` | Signed in | How old each VM's last good backup is, from Proxmox's backup tasks and logs. |
 
 ## Backups and jobs

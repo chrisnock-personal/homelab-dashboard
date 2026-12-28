@@ -203,12 +203,61 @@ def smart_disk_checks(browser, url):
         words = [cells.nth(i).inner_text().strip() for i in range(cells.count())]
         check(f"disk health {width}: sentence case", words == ["Passed", "Failed", "Not reported"], str(words))
         check(f"disk health {width}: missing wear reads Not reported",
-              page.locator("#disks-body td[data-label='Wear']").nth(1).inner_text().strip() == "Not reported")
+              page.locator("#disks-body td[data-label='Life left']").nth(1).inner_text().strip() == "Not reported")
         page.locator("#disks-body tbody tr").nth(2).click()
         drawer = page.inner_text("#disk-drawer")
         check(f"disk health {width}: the panel uses the same words", "Not reported" in drawer and "not reported" not in drawer, drawer[:160])
         check(f"disk health {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         check(f"disk health {width}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def disk_wording_checks(browser, url):
+    """#318: "Wear" reads as life left (Proxmox wearout is life left), a boot partition is not shown as the main use,
+    and a failed or empty SMART read says what happened. Sample data only; nothing is read from a host."""
+    disks = [{**S.DISKS[0], "used": "BIOS boot", "wear": 97}, {**S.DISKS[1], "wear": 100}, S.DISKS[2]]
+    smart = copy.deepcopy(SMART_SAMPLE)
+    smart["items"][0].update(state="not_reported", access="no_value", temperature_c=None, power_on_hours=None,
+                             temperature_state="unknown", reason=None)
+    smart["items"][1].update(state="not_reported", access="failed", temperature_c=None, power_on_hours=None,
+                             temperature_state="unknown", reason=None)
+    for width in (360, 390, 1280):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": {"items": disks}, "/api/disks/smart": smart})
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks h2").click()
+        rows = page.locator("#disks-body tbody tr")
+        head = page.locator("#disks-body thead th").all_inner_texts()
+        check(f"disk wording {width}: column reads Life left, not Wear", "Life left" in head and "Wear" not in head, str(head))
+        check(f"disk wording {width}: life left values", [page.locator("#disks-body td[data-label='Life left']").nth(i).inner_text().strip() for i in range(3)]
+              == ["97%", "100%", "Not reported"])
+        check(f"disk wording {width}: boot partition is not shown as the main use",
+              "boot partition; main use not reported" in rows.nth(0).inner_text() and "ext4" in rows.nth(1).inner_text())
+        rows.nth(0).click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk wording {width}: panel shows life left and wear used", "Life left 97% (wear used 3%)" in drawer, drawer[:200])
+        check(f"disk wording {width}: a read that worked but had no values says so",
+              "The read worked, but Proxmox sent no temperature" in drawer and "tried again" not in drawer)
+        page.keyboard.press("Escape")
+        rows.nth(1).click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk wording {width}: panel shows full life at 100", "Life left 100% (wear used 0%)" in drawer)
+        check(f"disk wording {width}: a failed read says it will be tried again, and no reason was given",
+              "failed on the last try" in drawer and "Proxmox gave no reason" in drawer and "about every 30 minutes" in drawer, drawer[:300])
+        page.keyboard.press("Escape")
+        check(f"disk wording {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        check(f"disk wording {width}: no console errors", not errors, "; ".join(errors)[:200])
+        if width == 1280:
+            with page.expect_download() as dl:
+                page.locator("#disks").get_by_role("button", name="Export CSV").click()
+            text = pathlib.Path(dl.value.path()).read_text(encoding="utf-8")
+            lines = text.splitlines()
+            head = next((ln for ln in lines if ln.startswith('"Device"')), "")
+            row = next((ln for ln in lines if ln.startswith('"/dev/sda"')), "")
+            check("disk wording: CSV export header says Life left (%)", '"Life left (%)"' in head, text[:300])
+            check("disk wording: CSV export gives the life left value", row.split(",")[-1].strip(chr(34)) == "97", repr(row))
         ctx.close()
 
 
@@ -222,6 +271,10 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
+        # Settings tab loads these when it opens (View in log); without samples the mock 404s and the console-error check fails
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+        "/api/bookmarks/settings": {"revision": "sample-1", "data": BOOKMARKS, "view": BOOKMARKS, "has_previous": False, "error": None},
         "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
         "/api/alerts/history": {"keep_days": 30, "entries": [], "summary": {"sent_down": 0, "recovered": 0, "failed": 0, "still_down": [], "still_down_since": {}}},  # nothing sent, no red strip (#63)
         "/api/changes": {"since": 0, "now": 0, "total": 0, "lines": [], "items": []},  # nothing changed (#21)
@@ -4568,6 +4621,61 @@ def certificate_checks(browser, url):
         ctx.close()
 
 
+def cert_detail_checks(browser, url):
+    """Issue #319: a click or Enter on a certificate row opens its details; the downloads give the PEM the daily check read."""
+    details = {"subject": "CN=photos.example.com", "issuer": "CN=Example Public CA", "names": ["photos.example.com", "www.photos.example.com"],
+               "key": "RSA 2048 bits", "fingerprint": "AB:CD:EF:01", "not_before": S._NOW - 90 * S._DAY, "chain_count": 2}
+    rows = [{**S.cert("Photos", "photos.example.com:443", "warn", "known", 21, "Example Public CA"), "details": details, "downloads": True},
+            S.cert("New", "192.0.2.9:443", "pending", None, None, name_ok=None)]
+    pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    for theme, width in (("dark", 1280), ("light", 390)):
+        label = f"cert details {theme} {width}"
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
+        install_routes(page, overrides={"/api/certificates": {"items": rows}})
+        asked = []
+
+        def serve_pem(route):
+            asked.append(route.request.url)
+            route.fulfill(status=200, content_type="application/x-pem-file", body=pem,
+                          headers={"Content-Disposition": 'attachment; filename="certificate-photos-example-com-443-with-chain.pem"'})
+        page.route("**/api/certificates/download**", serve_pem)
+        page.goto(url)
+        page.wait_for_selector("tr[aria-label='Open details for Photos']")
+        page.click("tr[aria-label='Open details for Photos']")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        text = page.inner_text("#cert-drawer")
+        check(f"{label}: the panel shows covers, issuer, subject, dates, fingerprint, key and chain",
+              all(x in text for x in ("photos.example.com, www.photos.example.com", "CN=Example Public CA", "CN=photos.example.com",
+                                      "Valid from", "Valid to", "21 days left", "AB:CD:EF:01", "RSA 2048 bits", "2 certificates")), text[:400])
+        check(f"{label}: says no private key is read, stored or offered", "No private key is read, stored or offered." in text)
+        check(f"{label}: two download links", page.locator("#cert-drawer a").count() == 2)
+        check(f"{label}: the close button takes focus", page.evaluate("document.activeElement.getAttribute('aria-label')") == "Close certificate details")
+        check(f"{label}: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        page.locator("#cert-drawer").screenshot(path=str(SHOTS / f"cert-details-{theme}-{width}.png"))
+        link = page.evaluate("(() => { const a = document.querySelector(\"#cert-drawer a[href*='chain=1']\"); return a ? [a.getAttribute('href'), a.hasAttribute('download'), a.textContent] : null })()")
+        check(f"{label}: the chain download link names the listed page and has the download attribute",
+              link is not None and link[1] and "address=photos.example.com%3A443&chain=1" in link[0] and link[2] == "Download PEM with chain", str(link))
+        # The link itself is a plain download; the page's own request is read here, because the test server has no API.
+        got = page.evaluate("fetch(document.querySelector(\"#cert-drawer a[href*='chain=1']\").href).then(r => r.text().then(t => [r.status, r.headers.get('content-disposition'), t]))")
+        check(f"{label}: the download is the PEM with chain for the listed page", "address=photos.example.com%3A443&chain=1" in asked[-1] and got[2] == pem and got[0] == 200, str(asked[-1:]))
+        check(f"{label}: the file is named as the server sends it", "certificate-photos-example-com-443-with-chain.pem" in (got[1] or ""), str(got[1]))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#cert-drawer", state="hidden")
+        check(f"{label}: Escape closes it", page.locator("#cert-drawer").is_hidden())
+        page.focus("tr[aria-label='Open details for Photos']")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        check(f"{label}: Enter opens it", page.locator("#cert-drawer h2").inner_text() == "Photos")
+        page.click("#cert-drawer button:has-text('Close')")
+        page.wait_for_selector("#cert-drawer", state="hidden")
+        page.click("tr[aria-label='Open details for New']")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        text = page.inner_text("#cert-drawer")
+        check(f"{label}: a page not checked yet has no downloads", page.locator("#cert-drawer a").count() == 0 and "Not checked yet" in text and "nothing to download" in text, text[:200])
+        check(f"{label}: only the expected console message", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def chart_readout_checks(browser, url):
     """Issue #320: hover (mouse) or tap (touch) reads the nearest reading under the chart; the arrow keys, Home and End
     when the chart is focused; a gap says there is no reading and marks nothing; the peak is named where its dashed
@@ -7449,6 +7557,7 @@ def main():
             "updates-popup": lambda: updates_popup_checks(browser, url),
             "arr-warnings": lambda: arr_warnings_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
+            "cert-details": lambda: cert_detail_checks(browser, metrics_url),
             "chart-readout": lambda: chart_readout_checks(browser, url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),
@@ -7510,6 +7619,7 @@ def main():
             "touch-targets": lambda: touch_buttons_checks(browser, url),
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
+            "disk-wording": lambda: disk_wording_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
             "vm-pair": lambda: vm_pair_checks(browser, url),

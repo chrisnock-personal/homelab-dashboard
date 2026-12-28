@@ -589,6 +589,19 @@ def _run_ssh_capped(target: str, command: str, timeout: float, limit: int) -> st
     return data.decode("utf-8", "replace")
 
 
+def proxmox_reason(r: httpx.Response) -> str:
+    """The reason Proxmox gave for an error reply, for the log only. Serial numbers are hidden and the text is short."""
+    message: Any = None
+    try:
+        body = r.json()
+        message = body.get("message") if isinstance(body, dict) else None
+    except ValueError:
+        message = None
+    text = str(message or r.reason_phrase or "no reason given")
+    text = re.sub(r"(?i)(serial[\w ]*?[:=]\s*)\S+", r"\1[hidden]", text)
+    return text[:200]
+
+
 def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
     size = d.get("size")
     wear = d.get("wearout")
@@ -1170,7 +1183,7 @@ def create_app(
                 detail = "Proxmox did not answer in time. The action may still have gone through, so check the VM before you try again"
             raise HTTPException(status_code=504 if cause.code == "timeout" else 502, detail=detail)
         if r.status_code >= 300:
-            log.warning("Proxmox answered HTTP %s (%s %s)", r.status_code, method, path)
+            log.warning("Proxmox answered HTTP %s (%s %s): %s", r.status_code, method, path, proxmox_reason(r))
         if r.status_code == 401:
             # Sent on as 403: a 401 from this server means that nobody is signed in to the dashboard.
             raise HTTPException(status_code=403, detail=causes.token_refused(causes.PROXMOX).text)
@@ -2457,6 +2470,16 @@ def create_app(
     async def list_certificates():
         """Read-only. Days left on the certificates of Proxmox and the https bookmarks, from the last daily check."""
         return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days), "checked_age": certs.checked_age()}
+
+    @app.get("/api/certificates/download")
+    async def download_certificate(address: str = Query(max_length=300), chain: bool = False):
+        """Read-only. The public certificate from the last daily check, as PEM. Only pages on the list are answered; nothing is connected to."""
+        found = certs.download(address, chain)
+        if found is None:
+            return JSONResponse({"detail": "No certificate was read for that page on the last check."}, status_code=404)
+        name, body = found
+        return Response(body, media_type="application/x-pem-file",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
     @app.get("/api/backups")
     def list_backups():
