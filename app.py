@@ -2710,11 +2710,12 @@ def create_app(
 
     smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any], float]] = {}
 
-    def smart_of(disk: str) -> dict[str, Any]:
+    def smart_of(device: str) -> dict[str, Any]:
         """One disk's SMART reading. "access" says why there is no value: refused (403, a permission), failed (any other
-        error, such as a timeout), or no_value (the read worked but had no temperature or hours). Never a guess."""
+        error, such as a timeout), or no_value (the read worked but had no temperature or hours). Never a guess.
+        `device` is the full path (/dev/sda); Proxmox answers HTTP 400 to a bare name (#19)."""
         try:
-            payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(disk, safe='')}", HINT_SYS_AUDIT)
+            payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(device, safe='/')}", HINT_SYS_AUDIT)
         except HTTPException as exc:
             access = "refused" if exc.status_code == 403 else "failed"
             return {**smart_health.not_reported(str(exc.detail)), "access": access}
@@ -2735,14 +2736,14 @@ def create_app(
         for d in listed:
             if not isinstance(d, dict) or d.get("type") == "partition":
                 continue
-            name = str(d.get("devpath") or "").rsplit("/", 1)[-1]
             device = d.get("devpath") or None
             kind = smart_health.disk_kind(d.get("type"), d.get("model"))
             limit = smart_health.limit_for(kind)
-            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
-                reading = {**smart_health.not_reported("Disk name is not usable"), "access": "unusable"}
+            # Proxmox's own rule for the disk parameter of disks/smart (pve-storage API2/Disks.pm)
+            if not (isinstance(device, str) and re.fullmatch(r"/dev/[a-zA-Z0-9/]+", device)):
+                reading = {**smart_health.not_reported("Disk path is not usable"), "access": "unusable"}
             else:
-                reading = smart_of(name)
+                reading = smart_of(device)
             items.append({"device": device, "kind": kind, "limit_c": limit,
                           "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
                           **reading})
