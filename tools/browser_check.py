@@ -4621,6 +4621,61 @@ def certificate_checks(browser, url):
         ctx.close()
 
 
+def cert_detail_checks(browser, url):
+    """Issue #319: a click or Enter on a certificate row opens its details; the downloads give the PEM the daily check read."""
+    details = {"subject": "CN=photos.example.com", "issuer": "CN=Example Public CA", "names": ["photos.example.com", "www.photos.example.com"],
+               "key": "RSA 2048 bits", "fingerprint": "AB:CD:EF:01", "not_before": S._NOW - 90 * S._DAY, "chain_count": 2}
+    rows = [{**S.cert("Photos", "photos.example.com:443", "warn", "known", 21, "Example Public CA"), "details": details, "downloads": True},
+            S.cert("New", "192.0.2.9:443", "pending", None, None, name_ok=None)]
+    pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+    for theme, width in (("dark", 1280), ("light", 390)):
+        label = f"cert details {theme} {width}"
+        ctx, page, errors = new_page(browser, width, 900, theme=theme)
+        install_routes(page, overrides={"/api/certificates": {"items": rows}})
+        asked = []
+
+        def serve_pem(route):
+            asked.append(route.request.url)
+            route.fulfill(status=200, content_type="application/x-pem-file", body=pem,
+                          headers={"Content-Disposition": 'attachment; filename="certificate-photos-example-com-443-with-chain.pem"'})
+        page.route("**/api/certificates/download**", serve_pem)
+        page.goto(url)
+        page.wait_for_selector("tr[aria-label='Open details for Photos']")
+        page.click("tr[aria-label='Open details for Photos']")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        text = page.inner_text("#cert-drawer")
+        check(f"{label}: the panel shows covers, issuer, subject, dates, fingerprint, key and chain",
+              all(x in text for x in ("photos.example.com, www.photos.example.com", "CN=Example Public CA", "CN=photos.example.com",
+                                      "Valid from", "Valid to", "21 days left", "AB:CD:EF:01", "RSA 2048 bits", "2 certificates")), text[:400])
+        check(f"{label}: says no private key is read, stored or offered", "No private key is read, stored or offered." in text)
+        check(f"{label}: two download links", page.locator("#cert-drawer a").count() == 2)
+        check(f"{label}: the close button takes focus", page.evaluate("document.activeElement.getAttribute('aria-label')") == "Close certificate details")
+        check(f"{label}: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        page.locator("#cert-drawer").screenshot(path=str(SHOTS / f"cert-details-{theme}-{width}.png"))
+        link = page.evaluate("(() => { const a = document.querySelector(\"#cert-drawer a[href*='chain=1']\"); return a ? [a.getAttribute('href'), a.hasAttribute('download'), a.textContent] : null })()")
+        check(f"{label}: the chain download link names the listed page and has the download attribute",
+              link is not None and link[1] and "address=photos.example.com%3A443&chain=1" in link[0] and link[2] == "Download PEM with chain", str(link))
+        # The link itself is a plain download; the page's own request is read here, because the test server has no API.
+        got = page.evaluate("fetch(document.querySelector(\"#cert-drawer a[href*='chain=1']\").href).then(r => r.text().then(t => [r.status, r.headers.get('content-disposition'), t]))")
+        check(f"{label}: the download is the PEM with chain for the listed page", "address=photos.example.com%3A443&chain=1" in asked[-1] and got[2] == pem and got[0] == 200, str(asked[-1:]))
+        check(f"{label}: the file is named as the server sends it", "certificate-photos-example-com-443-with-chain.pem" in (got[1] or ""), str(got[1]))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#cert-drawer", state="hidden")
+        check(f"{label}: Escape closes it", page.locator("#cert-drawer").is_hidden())
+        page.focus("tr[aria-label='Open details for Photos']")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        check(f"{label}: Enter opens it", page.locator("#cert-drawer h2").inner_text() == "Photos")
+        page.click("#cert-drawer button:has-text('Close')")
+        page.wait_for_selector("#cert-drawer", state="hidden")
+        page.click("tr[aria-label='Open details for New']")
+        page.wait_for_selector("#cert-drawer:not([hidden])")
+        text = page.inner_text("#cert-drawer")
+        check(f"{label}: a page not checked yet has no downloads", page.locator("#cert-drawer a").count() == 0 and "Not checked yet" in text and "nothing to download" in text, text[:200])
+        check(f"{label}: only the expected console message", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def section_age_checks(browser, url):
     """Issue #28: each section has its own age and refresh button. The page's clock is set by the test."""
     ages = lambda page: {i: page.inner_text(f"#{i}-age") for i in ("overview", "disks", "storage", "certificates", "vms", "containers")}
@@ -7412,6 +7467,7 @@ def main():
             "updates-popup": lambda: updates_popup_checks(browser, url),
             "arr-warnings": lambda: arr_warnings_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
+            "cert-details": lambda: cert_detail_checks(browser, metrics_url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),
             "bookmarks": lambda: bookmarks_checks(browser, url),

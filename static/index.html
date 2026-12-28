@@ -926,6 +926,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
 <dialog id="restore-test-dialog" aria-labelledby="restore-test-title"></dialog>
 
 <aside class="drawer" id="disk-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden></aside>
+<aside class="drawer" id="cert-drawer" role="dialog" aria-modal="false" aria-labelledby="cert-drawer-title" hidden></aside>
 
 <div class="modal-backdrop" id="confirm-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
@@ -1506,7 +1507,8 @@ function renderCerts() {
   const certWhy = items.filter(c => c.state === "bad" || c.state === "warn").map(c => ({ level: c.state, word: c.state === "bad" ? "Failing" : "Needs attention", text: `${c.names[0]} certificate: ${certDays(c)}`, hash: "#certificates", tab: "Certificates" }));
   setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "", certWhy, "Certificates");
   const sort = sortState("certs", CERT_COLS, true);
-  const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", {},
+  certRows = items;
+  const rows = sortedBy(items, CERT_COLS, sort).map(c => h("tr", certRowProps(c),
     h("td", { "data-label": "Page" }, h("div", {}, c.names.join(", "), h("div", { class: "sm mono cert-addr" }, c.address))),
     h("td", { "data-label": "Time left" }, h("span", { class: `cert backup ${old || c.state === "unknown" || c.state === "pending" ? "u" : c.state}` }, certDays(c))),
     h("td", { "data-label": "Ends" }, c.not_after === null ? h("span", { class: "sm" }, "unknown") : h("span", { class: "cert-day" }, day(c.not_after))),
@@ -1520,6 +1522,10 @@ function renderCerts() {
       h("table", { class: "tbl" },
         h("thead", {}, h("tr", {}, sortHeaders("certs", CERT_COLS, sort, renderCerts), h("th", { scope: "col" }, "Good to know"))),
         h("tbody", {}, rows)))] : null);
+  if (certDrawer) {
+    // Keep the open details in step with the latest check; close them if the page is gone.
+    if (certRows.some(c => c.address === certDrawer)) openCert(certDrawer, true); else closeCert();
+  }
 }
 
 /* What the Services tab says when no card is on it. */
@@ -2441,6 +2447,8 @@ function renderKpis() {
 
 /* Disks */
 let diskRows = [];
+/* Certificate rows of the last render, and the page whose details are open (#319) */
+let certRows = [], certDrawer = null;
 /* "Full in about 40 days, from the last 14 days", or why there is no number. */
 function forecastText(f) {
   if (!f || f.state === "not_checked") return "Not checked";
@@ -2537,6 +2545,42 @@ function openDisk(i, silent) {
   if (!silent) drawer.querySelector("button").focus();
 }
 function closeDisk() { $("disk-drawer").hidden = true; drawerDisk = null; }
+
+/* Certificate details (#319): the public certificate the daily check read. No private key is read, stored or offered. */
+function certRowProps(c) {
+  const open = (ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openCert(c.address); } };
+  return { class: "clickable", tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${c.names.join(", ")}` };
+}
+function openCert(address, silent) {
+  const c = certRows.find(x => x.address === address);
+  if (!c) return;
+  certDrawer = address;
+  const d = c.details;
+  const when = (sec) => sec === null || sec === undefined ? "Not reported" : new Date(sec * 1000).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", { style: "overflow-wrap:anywhere" }, v));
+  const link = (text, chain) => h("a", { href: `/api/certificates/download?address=${encodeURIComponent(c.address)}&chain=${chain ? 1 : 0}`, download: "",
+    style: "display:inline-block;margin:4px 8px 4px 0;padding:6px 10px;border:1px solid var(--border);border-radius:6px" }, text);
+  const drawer = $("cert-drawer");
+  clear(drawer,
+    h("div", { class: "row" }, h("h2", { id: "cert-drawer-title" }, c.names.join(", ")), h("button", { type: "button", onclick: closeCert, "aria-label": "Close certificate details" }, "Close")),
+    h("div", { class: "sm" }, "Details come from the daily check. Nothing here is changed."),
+    kv("Address", c.address),
+    kv("Covers", d && d.names.length ? d.names.join(", ") : "Not reported"),
+    kv("Issuer", d && d.issuer ? d.issuer : "Not reported"),
+    kv("Subject", d && d.subject ? d.subject : "Not reported"),
+    kv("Valid from", d ? when(d.not_before) : "Not reported"),
+    kv("Valid to", when(c.not_after)),
+    kv("Days left", certDays(c)),
+    kv("SHA-256 fingerprint", d ? d.fingerprint : "Not reported"),
+    kv("Key", d ? d.key : "Not reported"),
+    kv("Chain sent by server", d ? plural(d.chain_count, "certificate") : "Not reported"),
+    c.downloads ? h("div", {}, link("Download PEM", false), link("Download PEM with chain", true))
+      : h("div", { class: "sm" }, c.problem || "No certificate was read, so there is nothing to download."),
+    h("div", { class: "drawer-note" }, "Public certificate only. No private key is read, stored or offered."));
+  drawer.hidden = false;
+  if (!silent) drawer.querySelector("button").focus();
+}
+function closeCert() { $("cert-drawer").hidden = true; certDrawer = null; }
 
 /* Storage */
 function renderStorage() {
@@ -5889,6 +5933,7 @@ document.addEventListener("keydown", (e) => {
   if (!$("confirm-modal").hidden) closeConfirm();
   else if (!$("logs-modal").hidden) closeLogs();
   else if (!$("disk-drawer").hidden) closeDisk();
+  else if (!$("cert-drawer").hidden) closeCert();
 });
 initTheme();
 $("person-button").addEventListener("click", personButton);
