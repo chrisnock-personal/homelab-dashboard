@@ -190,6 +190,26 @@ def smart_disk_checks(browser, url):
     page.keyboard.press("Escape")
     check("smart: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
+    disks = [{**S.DISKS[0], "health": "PASSED"}, {**S.DISKS[1], "health": "FAILED", "wear": None},
+             {**S.DISKS[2], "health": None}]
+    for width in (360, 390, 1280):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": {"items": disks}})
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks h2").click()
+        cells = page.locator("#disks-body td[data-label='Health']")
+        words = [cells.nth(i).inner_text().strip() for i in range(cells.count())]
+        check(f"disk health {width}: sentence case", words == ["Passed", "Failed", "Not reported"], str(words))
+        check(f"disk health {width}: missing wear reads Not reported",
+              page.locator("#disks-body td[data-label='Wear']").nth(1).inner_text().strip() == "Not reported")
+        page.locator("#disks-body tbody tr").nth(2).click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk health {width}: the panel uses the same words", "Not reported" in drawer and "not reported" not in drawer, drawer[:160])
+        check(f"disk health {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        check(f"disk health {width}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
 
 
 def install_routes(page, overrides=None, actions=None, action_delay=0):
@@ -5162,7 +5182,7 @@ def overview_checks(browser, url):
     page.screenshot(path=str(SHOTS / "disk-detail-dark.png"))
     page.keyboard.press("Escape")
     check("disk drawer closes with Escape", not page.is_visible("#disk-drawer"))
-    check("missing disk values say not reported", "not reported" in page.inner_text("#disks-body"))
+    check("missing disk values say Not reported", "Not reported" in page.inner_text("#disks-body"))
     ctx.close()
 
     # 5. Confirm dialog and VM action

@@ -2467,14 +2467,14 @@ function renderDisks() {
     const bad = health && /fail|bad|critical/i.test(health);
     const good = health && /^(passed|ok)$/i.test(health.trim());
     const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
-    return h("tr", { class: `clickable${foundClass(`disk:${d.device}`)}`, "data-find": `disk:${d.device}`, tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${orNR(d.device)}` },
-      h("td", { "data-label": "Device", class: "mono" }, orNR(d.device)),
-      h("td", { "data-label": "Model" }, orNR(d.model)),
-      h("td", { "data-label": "Connection" }, orNR(d.type)),
-      h("td", { "data-label": "Size" }, d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
-      h("td", { "data-label": "Used for" }, orNR(d.used)),
-      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, health || "not reported")),
-      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "not reported") : `${d.wear}`),
+    return h("tr", { class: `clickable${foundClass(`disk:${d.device}`)}`, "data-find": `disk:${d.device}`, tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${diskNR(d.device)}` },
+      h("td", { "data-label": "Device", class: "mono" }, diskNR(d.device)),
+      h("td", { "data-label": "Model" }, diskNR(d.model)),
+      h("td", { "data-label": "Connection" }, diskNR(d.type)),
+      h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
+      h("td", { "data-label": "Used for" }, diskNR(d.used)),
+      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
+      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "Not reported") : `${d.wear}`),
       h("td", { "data-label": "Temperature" }, smartCell(d)));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
@@ -2490,6 +2490,9 @@ function renderDisks() {
 /* SMART (#19): read every 30 minutes by the server; "Not reported" whenever Proxmox refuses or leaves a value out */
 function smartFor(d) { const s = store.smart && store.smart.data; return s && s.items ? s.items.find(x => x.device === d.device) || null : null; }
 function hasTemp(sm) { return !!sm && sm.temperature_c !== null && sm.temperature_c !== undefined; }
+/* Proxmox sends PASSED or FAILED in capitals; the panel uses sentence case, like "Not reported" (#19) */
+function healthText(v) { const t = String(v === null || v === undefined ? "" : v).trim(); return !t ? "Not reported" : /^(passed|failed|unknown)$/i.test(t) ? t[0].toUpperCase() + t.slice(1).toLowerCase() : t; }
+function diskNR(v) { return v === null || v === undefined || v === "" ? "Not reported" : `${v}`; }
 function smartCell(d) {
   const sm = smartFor(d);
   if (!hasTemp(sm)) return h("span", { class: "sm" }, "Not reported");
@@ -2514,11 +2517,11 @@ function openDisk(i, silent) {
   const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", {}, v));
   const drawer = $("disk-drawer");
   clear(drawer,
-    h("div", { class: "row" }, h("h2", { id: "drawer-title" }, orNR(d.device)), h("button", { type: "button", onclick: closeDisk, "aria-label": "Close disk details" }, "Close")),
+    h("div", { class: "row" }, h("h2", { id: "drawer-title" }, diskNR(d.device)), h("button", { type: "button", onclick: closeDisk, "aria-label": "Close disk details" }, "Close")),
     h("div", { class: "sm" }, "Details come from Proxmox. Nothing here is changed."),
-    kv("Device", orNR(d.device)), kv("Model", orNR(d.model)), kv("Serial", orNR(d.serial)),
-    kv("Connection", orNR(d.type)), kv("Size", d.size_gb === null ? "not reported" : `${d.size_gb} GB`),
-    kv("Used for", orNR(d.used)), kv("Health", orNR(d.health)), kv("Wear", orNR(d.wear)),
+    kv("Device", diskNR(d.device)), kv("Model", diskNR(d.model)), kv("Serial", diskNR(d.serial)),
+    kv("Connection", diskNR(d.type)), kv("Size", d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
+    kv("Used for", diskNR(d.used)), kv("Health", healthText(d.health)), kv("Wear", d.wear === null ? "Not reported" : `${d.wear}`),
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
