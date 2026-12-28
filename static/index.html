@@ -2488,7 +2488,7 @@ function renderDisks() {
       h("td", { "data-label": "Model" }, diskNR(d.model)),
       h("td", { "data-label": "Connection" }, diskNR(d.type)),
       h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-      h("td", { "data-label": "Used for" }, usedText(d.used)),
+      h("td", { "data-label": "Used for" }, usedForText(d)),
       h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
       h("td", { "data-label": "Life left" }, lifeLeft(d.wear) === null ? h("span", { class: "sm" }, "Not reported") : `${lifeLeft(d.wear)}%`),
       h("td", { "data-label": "Temperature" }, smartCell(d)));
@@ -2513,6 +2513,11 @@ function diskNR(v) { return v === null || v === undefined || v === "" ? "Not rep
 function lifeLeft(v) { return typeof v === "number" && v >= 0 && v <= 100 ? v : null; }
 function lifeText(v) { const n = lifeLeft(v); return n === null ? "Not reported" : `Life left ${n}% (wear used ${100 - n}%)`; }
 /* A boot partition is not the main use; say so rather than showing it as the disk's job (#318) */
+function usedForText(d) {
+  const main = usedText(d.main_use || d.used);
+  const boots = Array.isArray(d.boot_partitions) ? d.boot_partitions.filter(Boolean) : [];
+  return boots.length ? `${main} (boot partition: ${boots.join(", ")})` : main;
+}
 function usedText(v) { const t = diskNR(v); return t !== "Not reported" && /boot/i.test(t) ? `${t} (boot partition; main use not reported)` : t; }
 function smartCell(d) {
   const sm = smartFor(d);
@@ -2544,7 +2549,7 @@ function openDisk(i, silent) {
     h("div", { class: "sm" }, "Details come from Proxmox. Nothing here is changed."),
     kv("Device", diskNR(d.device)), kv("Model", diskNR(d.model)), kv("Serial", diskNR(d.serial)),
     kv("Connection", diskNR(d.type)), kv("Size", d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-    kv("Used for", usedText(d.used)), kv("Health", healthText(d.health)), kv("Life left", lifeText(d.wear)),
+    kv("Used for", usedForText(d)), kv("Health", healthText(d.health)), kv("Life left", lifeText(d.wear)),
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),

@@ -87,7 +87,10 @@ def healthy_routes():
         ],
         f"/api2/json/nodes/{NODE}/disks/list": [
             {"devpath": "/dev/sda", "model": "EXAMPLE SSD 1000", "type": "ssd", "size": 1000204886016,
-             "used": "LVM", "health": "PASSED", "wearout": 97, "serial": "EX-0001"},
+             "used": "partitions", "health": "PASSED", "wearout": 97, "serial": "EX-0001"},
+            {"type": "partition", "parent": "/dev/sda", "size": 1031168, "used": "BIOS boot"},
+            {"type": "partition", "parent": "/dev/sda", "size": 1073741824, "used": "EFI"},
+            {"type": "partition", "parent": "/dev/sda", "size": 998000000000, "used": "LVM"},
         ],
         f"/api2/json/nodes/{NODE}/storage": [
             {"storage": "local", "type": "dir", "content": "iso,vztmpl", "active": 1,

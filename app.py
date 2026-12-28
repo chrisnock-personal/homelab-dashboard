@@ -602,15 +602,35 @@ def proxmox_reason(r: httpx.Response) -> str:
     return text[:200]
 
 
-def normalize_disk(d: dict[str, Any]) -> dict[str, Any]:
+BOOT_USES = ("BIOS boot", "EFI")
+
+
+def main_use(disk: dict[str, Any], partitions: list[dict[str, Any]]) -> tuple[Optional[str], list[str]]:
+    """The main use of a disk and its boot partitions, from Proxmox's own "used" labels. With no partitions, the
+    disk's own label is the main use. Otherwise the largest non-boot partition's label is; boot partitions are
+    listed apart. Nothing is guessed: no usable label gives None."""
+    if not partitions:
+        return (disk.get("used") or None), []
+    boots = [str(p.get("used")) for p in partitions if p.get("used") in BOOT_USES]
+    others = [p for p in partitions if p.get("used") and p.get("used") not in BOOT_USES]
+    if not others:
+        return (disk.get("used") or None), boots
+    biggest = max(others, key=lambda p: p.get("size") if isinstance(p.get("size"), (int, float)) else 0)
+    return str(biggest["used"]), boots
+
+
+def normalize_disk(d: dict[str, Any], partitions: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
     size = d.get("size")
     wear = d.get("wearout")
+    use, boots = main_use(d, partitions or [])
     return {
         "device": d.get("devpath") or None,
         "model": d.get("model") or None,
         "type": d.get("type") or None,
         "size_gb": round(size / GIB, 1) if isinstance(size, (int, float)) and size > 0 else None,
         "used": d.get("used") or None,
+        "main_use": use,
+        "boot_partitions": boots,
         "health": d.get("health") or None,
         "wear": wear if isinstance(wear, (int, float)) and not isinstance(wear, bool) else None,
         "serial": d.get("serial") or None,
@@ -2678,8 +2698,15 @@ def create_app(
     @app.get("/api/disks")
     def list_disks():
         """Read-only. Lists every disk Proxmox returns; nothing is hard-coded."""
-        data = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
-        return {"items": [normalize_disk(d) for d in data if isinstance(d, dict)]}
+        # include-partitions=1 adds each partition as its own entry (type "partition", parent = disk path).
+        data = pve_call("GET", "/nodes/{node}/disks/list?include-partitions=1", HINT_SYS_AUDIT) or []
+        rows = [d for d in data if isinstance(d, dict)]
+        parts: dict[str, list[dict[str, Any]]] = {}
+        for d in rows:
+            if d.get("type") == "partition" and d.get("parent"):
+                parts.setdefault(str(d["parent"]), []).append(d)
+        disks = [d for d in rows if d.get("type") != "partition"]
+        return {"items": [normalize_disk(d, parts.get(str(d.get("devpath")), [])) for d in disks]}
 
     smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any], float]] = {}
 
@@ -2706,7 +2733,7 @@ def create_app(
         listed = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
         items: list[dict[str, Any]] = []
         for d in listed:
-            if not isinstance(d, dict):
+            if not isinstance(d, dict) or d.get("type") == "partition":
                 continue
             name = str(d.get("devpath") or "").rsplit("/", 1)[-1]
             device = d.get("devpath") or None
