@@ -4568,6 +4568,96 @@ def certificate_checks(browser, url):
         ctx.close()
 
 
+def chart_readout_checks(browser, url):
+    """Issue #320: hover (mouse) or tap (touch) reads the nearest reading under the chart; the arrow keys, Home and End
+    when the chart is focused; a gap says there is no reading and marks nothing; the peak is named where its dashed
+    line is; the service trend lines read the same way. Sample data only."""
+    def frac(i):  # where reading i of the 288 sits across the chart, as a share of its width (plot runs from x 46 to 590 of 600)
+        return (46 + i / 287 * 544) / 600
+
+    def mark(page, fraction):
+        box = page.locator("#history-body .hchart svg").first.bounding_box()
+        return box["x"] + box["width"] * fraction, box["y"] + box["height"] * 0.5
+
+    def readout(page):
+        return page.locator("#history-body .hchart .hread").first.inner_text()
+
+    def shown_marks(page):
+        return page.evaluate("[...document.querySelectorAll('#history-body .hchart')[0].querySelectorAll('.hmark')].filter(e => e.getAttribute('visibility') === 'visible').length")
+
+    def open_history(page):
+        install_routes(page)
+        page.goto(url + "#infrastructure")
+        wait_containers(page)
+        page.locator("#ct-body tr.clickable").first.locator("td.name-cell").click()
+        page.wait_for_selector("#history-modal:not([hidden]) .hchart")
+
+    # Desktop: hover, gap, leave, keys
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    open_history(page)
+    hint = "Hover or tap the chart to read a value"
+    check("readout desktop: the hint is there before any hover", hint in readout(page))
+    page.mouse.move(*mark(page, frac(200)))
+    text = readout(page)
+    check("readout desktop: hover names the time in UTC, the value and the unit", "UTC" in text and "% of a core" in text, text)
+    check("readout desktop: the peak is named where the dashed peak line is", ", peak " in text, text)
+    check("readout desktop: the marker and the peak dot show on hover", shown_marks(page) == 2, str(shown_marks(page)))
+    page.mouse.move(*mark(page, frac(115)))
+    text = readout(page)
+    check("readout desktop: a gap says there is no reading and shows no value", "no reading at this time" in text and "% of a core" not in text, text)
+    check("readout desktop: no marker in a gap", shown_marks(page) == 0, str(shown_marks(page)))
+    page.mouse.move(2, 2)
+    check("readout desktop: leaving the chart puts the hint back", hint in readout(page), readout(page))
+    page.focus("#history-body .hchart svg")
+    page.keyboard.press("ArrowRight")
+    first = readout(page)  # the sample's first reading is 12 % (the 12 + i % 7 pattern at i = 0)
+    check("readout keys: the first arrow press reads the first reading", "12 % of a core" in first, first)
+    page.keyboard.press("End")
+    last = readout(page)
+    check("readout keys: End reads the last reading, a later time", "12 % of a core" in last and last != first, last)
+    page.keyboard.press("Home")
+    check("readout keys: Home reads the first reading again", readout(page) == first, readout(page))
+    page.keyboard.press("ArrowLeft")
+    check("readout keys: Left at the first reading stays on it", readout(page) == first, readout(page))
+    page.keyboard.press("ArrowRight")
+    check("readout keys: Right moves to the next reading", readout(page) != first and "% of a core" in readout(page), readout(page))
+    check("readout desktop: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+    check("readout desktop: only the expected console message", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Phone: a tap reads the nearest reading
+    ctx, page, errors = new_page(browser, 390, 900, theme="light", touch=True)
+    open_history(page)
+    x, y = mark(page, frac(200))
+    page.touchscreen.tap(x, y)
+    text = readout(page)
+    check("readout phone: a tap reads the nearest reading with its time and value", "UTC" in text and "% of a core" in text, text)
+    check("readout phone: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+    check("readout phone: only the expected console message", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+    # Service card trend lines (#144): the same readout
+    now = int(time.time())
+    speed = {"configured": True, "url": "https://192.0.2.70", "plan": {"down_mbps": 100, "up_mbps": None},
+             "row": {"ok": True, "stale": False, "error": None, "state": "ok", "download_mbps": 32.75, "upload_mbps": 105.39,
+                     "ping_ms": 29, "ran_at": "2026-12-23 10:00", "status": "completed", "old": False, "at": now}}
+    kept = {"keep_days": 30, "sample_minutes": 5, "series": {
+        "speed_down_mbps": {"label": "Download speed tests", "points": [[now - 86400, 180], [now - 43200, 240], [now - 3600, 32.75]]}}}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/speedtest-tracker": speed, "/api/service-history": kept})
+    page.goto(url + "#services")
+    page.wait_for_selector("#speedtracker .svc-trend svg")
+    box = page.locator("#speedtracker .svc-trend svg").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+    text = page.locator("#speedtracker .hread").inner_text()
+    check("readout trend: hover reads a saved reading with its time", "UTC" in text and "no reading" not in text, text)
+    page.focus("#speedtracker .svc-trend svg")
+    page.keyboard.press("End")
+    check("readout trend: End reads the newest saved reading", "32.75" in page.locator("#speedtracker .hread").inner_text(), page.locator("#speedtracker .hread").inner_text())
+    check("readout trend: only the expected console message", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def section_age_checks(browser, url):
     """Issue #28: each section has its own age and refresh button. The page's clock is set by the test."""
     ages = lambda page: {i: page.inner_text(f"#{i}-age") for i in ("overview", "disks", "storage", "certificates", "vms", "containers")}
@@ -7359,6 +7449,7 @@ def main():
             "updates-popup": lambda: updates_popup_checks(browser, url),
             "arr-warnings": lambda: arr_warnings_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
+            "chart-readout": lambda: chart_readout_checks(browser, url),
             "ages": lambda: section_age_checks(browser, metrics_url),
             "dropdowns": lambda: select_checks(browser),
             "bookmarks": lambda: bookmarks_checks(browser, url),
