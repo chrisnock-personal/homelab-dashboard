@@ -7542,6 +7542,27 @@ def arr_warnings_checks(browser, url):
         ctx.close()
 
 
+def tab_width_checks(browser, url):
+    """Every top-level tab at 360, 390 and 1280 px, with the default sample data: no page-wide sideways scroll and no
+    console or page errors. The per-screen checks above cover single screens; this one catches a tab that only breaks
+    on a phone."""
+    for tab in ("bookmarks", "metrics", "backups", "services", "family", "settings"):
+        for width in (360, 390, 1280):
+            ctx, page, errors = new_page(browser, width, 800, theme="dark")
+            overrides = {}
+            if tab == "family":
+                chores, calendar = family_sample()
+                overrides = {"/api/chores": chores, "/api/calendar": calendar}
+            install_routes(page, overrides=overrides)
+            page.goto(url)
+            page.wait_for_selector(f"#tab-{tab}")
+            page.click(f"#tab-{tab}")
+            page.wait_for_timeout(400)
+            check(f"tabs {width}: {tab} has no sideways scroll", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+            check(f"tabs {width}: {tab} raises no console errors", not errors, "; ".join(errors)[:200])
+            ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -7653,6 +7674,7 @@ def main():
             "185-review": lambda: issue185_review_checks(browser, url),
             "header-row": lambda: header_one_row_checks(browser, url),
             "session-retry": lambda: session_retry_checks(browser, url),
+            "tab-widths": lambda: tab_width_checks(browser, url),
         }
         unknown = set(sys.argv[1:]) - groups.keys()
         if unknown:
