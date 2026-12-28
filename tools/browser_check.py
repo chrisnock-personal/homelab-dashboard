@@ -222,6 +222,10 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         "/api/bookmarks": BOOKMARKS,
         "/api/smarthome": {"configured": False},
         "/api/config/status": {"ok": True, "error": ""},
+        # Settings tab loads these when it opens (View in log); without samples the mock 404s and the console-error check fails
+        "/api/config/settings": {"store_ok": True, "error": "", "items": []},
+        "/api/config/secrets": {"store_ok": True, "error": "", "items": []},
+        "/api/bookmarks/settings": {"revision": "sample-1", "data": BOOKMARKS, "view": BOOKMARKS, "has_previous": False, "error": None},
         "/api/thresholds": {"storage_warn_pct": 80, "storage_bad_pct": 90, "memory_warn_pct": 90, "storage_silent": [], "cert_changed_notice": "all", "cert_silent": []},
         "/api/alerts/history": {"keep_days": 30, "entries": [], "summary": {"sent_down": 0, "recovered": 0, "failed": 0, "still_down": [], "still_down_since": {}}},  # nothing sent, no red strip (#63)
         "/api/changes": {"since": 0, "now": 0, "total": 0, "lines": [], "items": []},  # nothing changed (#21)
