@@ -44,7 +44,8 @@ def test_disks_missing_fields_are_none_not_invented(pve_routes, client_factory):
     pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = [{"devpath": "/dev/sdz"}]
     item = client_factory().get("/api/disks").json()["items"][0]
     assert item == {"device": "/dev/sdz", "model": None, "type": None, "size_gb": None,
-                    "used": None, "health": None, "wear": None, "serial": None}
+                    "used": None, "main_use": None, "boot_partitions": [],
+                    "health": None, "wear": None, "serial": None}
 
 
 def test_disk_wear_bool_is_not_treated_as_a_number(pve_routes, client_factory):
@@ -298,3 +299,37 @@ def test_each_vm_links_to_its_own_proxmox_page_and_containers_get_no_link(client
     vm = next(r for r in rows if r["vmid"] == 111)
     assert vm["console"] == "https://pve.example.com:8006/?console=kvm&novnc=1&vmid=111&node=pve-node"
     assert all("console" not in r for r in rows if r.get("type") != "vm")
+
+
+# ---------- disks: main use from partitions (#318) ----------
+
+def test_disk_main_use_is_the_largest_non_boot_partition(pve_routes, client_factory):
+    pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = [
+        {"devpath": "/dev/sda", "type": "ssd", "used": "partitions", "size": 512110190592},
+        {"type": "partition", "parent": "/dev/sda", "size": 1031168, "used": "BIOS boot"},
+        {"type": "partition", "parent": "/dev/sda", "size": 1073741824, "used": "EFI"},
+        {"type": "partition", "parent": "/dev/sda", "size": 511035383296, "used": "LVM"},
+    ]
+    items = client_factory().get("/api/disks").json()["items"]
+    assert len(items) == 1, "partition entries must not be listed as disks"
+    assert items[0]["main_use"] == "LVM"
+    assert items[0]["boot_partitions"] == ["BIOS boot", "EFI"]
+
+
+def test_disk_without_partitions_keeps_its_own_label(pve_routes, client_factory):
+    pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = [
+        {"devpath": "/dev/sdb", "type": "unknown", "used": "ext4", "size": 500107862016},
+    ]
+    item = client_factory().get("/api/disks").json()["items"][0]
+    assert item["main_use"] == "ext4"
+    assert item["boot_partitions"] == []
+
+
+def test_disk_with_only_boot_partitions_reports_the_disk_label(pve_routes, client_factory):
+    pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = [
+        {"devpath": "/dev/sdc", "type": "ssd", "used": "partitions"},
+        {"type": "partition", "parent": "/dev/sdc", "size": 1031168, "used": "BIOS boot"},
+    ]
+    item = client_factory().get("/api/disks").json()["items"][0]
+    assert item["main_use"] == "partitions"
+    assert item["boot_partitions"] == ["BIOS boot"]
