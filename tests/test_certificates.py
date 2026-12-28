@@ -419,6 +419,13 @@ def test_details_say_what_the_certificate_is(maker):
     assert ssl.DER_cert_to_PEM_cert(result["der"]).startswith("-----BEGIN CERTIFICATE-----")
 
 
+# The chain is read with SSLObject.get_unverified_chain, which Python 3.13 added. Older Pythons
+# report an empty chain (see certificates._handshake), so chain assertions only run where it exists.
+CHAIN_READABLE = hasattr(ssl.SSLObject, "get_unverified_chain")
+needs_chain = pytest.mark.skipif(not CHAIN_READABLE, reason="Python 3.13+ is needed to read the server's chain")
+
+
+@needs_chain
 def test_the_chain_the_server_sent_is_kept(maker):
     result, _ = read(maker, chain_file(maker, "chain.example.com", "chain.pem"))
     assert result["details"]["chain_count"] == 2 and len(result["chain"]) == 2
@@ -436,9 +443,11 @@ def test_download_is_only_for_pages_on_the_list(maker, tmp_path):
     address, checker = asyncio.run(go())
     name, body = checker.download(address, False)
     assert name == f"certificate-{address.replace('.', '-').replace(':', '-')}.pem" and body.count(b"BEGIN CERTIFICATE") == 1
-    name, body = checker.download(address, True)
-    assert name.endswith("-with-chain.pem") and body.count(b"BEGIN CERTIFICATE") == 2
-    assert checker.download("evil.example:443", False) is None and checker.download("127.0.0.1:1", True) is None
+    if CHAIN_READABLE:
+        name, body = checker.download(address, True)
+        assert name.endswith("-with-chain.pem") and body.count(b"BEGIN CERTIFICATE") == 2
+    assert checker.download("evil.example:443", False) is None
+    assert checker.download("127.0.0.1:1", True) is None
 
 
 def test_the_app_gives_the_pem_only_to_a_signed_in_admin(maker, tmp_path):
