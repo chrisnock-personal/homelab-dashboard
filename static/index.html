@@ -2519,11 +2519,19 @@ function usedForText(d) {
   return boots.length ? `${main} (boot partition: ${boots.join(", ")})` : main;
 }
 function usedText(v) { const t = diskNR(v); return t !== "Not reported" && /boot/i.test(t) ? `${t} (boot partition; main use not reported)` : t; }
+/* The limit depends on the disk type (#19): SSD and NVMe 70 °C, HDD 50 °C. Shown as "70 °C (SSD)", or "Not reported" */
+const KIND_NAMES = { ssd: "SSD", nvme: "NVMe", hdd: "HDD" };
+function limitText(sm) {
+  if (!sm || sm.limit_c === null || sm.limit_c === undefined) return "Not reported";
+  return `${sm.limit_c} °C${sm.kind && KIND_NAMES[sm.kind] ? ` (${KIND_NAMES[sm.kind]})` : ""}`;
+}
 function smartCell(d) {
   const sm = smartFor(d);
-  if (!hasTemp(sm)) return h("span", { class: "sm" }, "Not reported");
+  const limit = sm && sm.limit_c !== null && sm.limit_c !== undefined ? h("span", { class: "sm" }, `limit ${limitText(sm)}`)
+    : h("span", { class: "sm" }, "no limit: not reported");
+  if (!hasTemp(sm)) return h("div", {}, h("span", { class: "sm" }, "Not reported"), h("div", {}, limit));
   const over = sm.temperature_state === "over";
-  return h("span", { class: `badge ${over ? "bad" : ""}` }, `${sm.temperature_c} °C${over ? ", over limit" : ""}`);
+  return h("div", {}, h("span", { class: `badge ${over ? "bad" : ""}` }, `${sm.temperature_c} °C${over ? ", over limit" : ""}`), h("div", {}, limit));
 }
 function smartHours(sm) { return sm && sm.power_on_hours !== null && sm.power_on_hours !== undefined ? `${sm.power_on_hours} h` : "Not reported"; }
 function smartErrors(sm) {
@@ -2551,6 +2559,7 @@ function openDisk(i, silent) {
     kv("Connection", diskNR(d.type)), kv("Size", d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
     kv("Used for", usedForText(d)), kv("Health", healthText(d.health)), kv("Life left", lifeText(d.wear)),
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
+    kv("Temperature limit", limitText(smartFor(d))),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
       smartNote(smartFor(d))));
