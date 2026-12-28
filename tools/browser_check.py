@@ -203,12 +203,61 @@ def smart_disk_checks(browser, url):
         words = [cells.nth(i).inner_text().strip() for i in range(cells.count())]
         check(f"disk health {width}: sentence case", words == ["Passed", "Failed", "Not reported"], str(words))
         check(f"disk health {width}: missing wear reads Not reported",
-              page.locator("#disks-body td[data-label='Wear']").nth(1).inner_text().strip() == "Not reported")
+              page.locator("#disks-body td[data-label='Life left']").nth(1).inner_text().strip() == "Not reported")
         page.locator("#disks-body tbody tr").nth(2).click()
         drawer = page.inner_text("#disk-drawer")
         check(f"disk health {width}: the panel uses the same words", "Not reported" in drawer and "not reported" not in drawer, drawer[:160])
         check(f"disk health {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         check(f"disk health {width}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def disk_wording_checks(browser, url):
+    """#318: "Wear" reads as life left (Proxmox wearout is life left), a boot partition is not shown as the main use,
+    and a failed or empty SMART read says what happened. Sample data only; nothing is read from a host."""
+    disks = [{**S.DISKS[0], "used": "BIOS boot", "wear": 97}, {**S.DISKS[1], "wear": 100}, S.DISKS[2]]
+    smart = copy.deepcopy(SMART_SAMPLE)
+    smart["items"][0].update(state="not_reported", access="no_value", temperature_c=None, power_on_hours=None,
+                             temperature_state="unknown", reason=None)
+    smart["items"][1].update(state="not_reported", access="failed", temperature_c=None, power_on_hours=None,
+                             temperature_state="unknown", reason=None)
+    for width in (360, 390, 1280):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": {"items": disks}, "/api/disks/smart": smart})
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks h2").click()
+        rows = page.locator("#disks-body tbody tr")
+        head = page.locator("#disks-body thead th").all_inner_texts()
+        check(f"disk wording {width}: column reads Life left, not Wear", "Life left" in head and "Wear" not in head, str(head))
+        check(f"disk wording {width}: life left values", [page.locator("#disks-body td[data-label='Life left']").nth(i).inner_text().strip() for i in range(3)]
+              == ["97%", "100%", "Not reported"])
+        check(f"disk wording {width}: boot partition is not shown as the main use",
+              "boot partition; main use not reported" in rows.nth(0).inner_text() and "ext4" in rows.nth(1).inner_text())
+        rows.nth(0).click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk wording {width}: panel shows life left and wear used", "Life left 97% (wear used 3%)" in drawer, drawer[:200])
+        check(f"disk wording {width}: a read that worked but had no values says so",
+              "The read worked, but Proxmox sent no temperature" in drawer and "tried again" not in drawer)
+        page.keyboard.press("Escape")
+        rows.nth(1).click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"disk wording {width}: panel shows full life at 100", "Life left 100% (wear used 0%)" in drawer)
+        check(f"disk wording {width}: a failed read says it will be tried again, and no reason was given",
+              "failed on the last try" in drawer and "Proxmox gave no reason" in drawer and "about every 30 minutes" in drawer, drawer[:300])
+        page.keyboard.press("Escape")
+        check(f"disk wording {width}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        check(f"disk wording {width}: no console errors", not errors, "; ".join(errors)[:200])
+        if width == 1280:
+            with page.expect_download() as dl:
+                page.locator("#disks").get_by_role("button", name="Export CSV").click()
+            text = pathlib.Path(dl.value.path()).read_text(encoding="utf-8")
+            lines = text.splitlines()
+            head = next((ln for ln in lines if ln.startswith('"Device"')), "")
+            row = next((ln for ln in lines if ln.startswith('"/dev/sda"')), "")
+            check("disk wording: CSV export header says Life left (%)", '"Life left (%)"' in head, text[:300])
+            check("disk wording: CSV export gives the life left value", row.split(",")[-1].strip(chr(34)) == "97", repr(row))
         ctx.close()
 
 
@@ -7423,6 +7472,7 @@ def main():
             "touch-targets": lambda: touch_buttons_checks(browser, url),
             "header-one": lambda: header_one_checks(browser, url),
             "smart-disks": lambda: smart_disk_checks(browser, url),
+            "disk-wording": lambda: disk_wording_checks(browser, url),
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
             "vm-pair": lambda: vm_pair_checks(browser, url),

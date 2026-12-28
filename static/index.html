@@ -2472,14 +2472,14 @@ function renderDisks() {
       h("td", { "data-label": "Model" }, diskNR(d.model)),
       h("td", { "data-label": "Connection" }, diskNR(d.type)),
       h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-      h("td", { "data-label": "Used for" }, diskNR(d.used)),
+      h("td", { "data-label": "Used for" }, usedText(d.used)),
       h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
-      h("td", { "data-label": "Wear" }, d.wear === null ? h("span", { class: "sm" }, "Not reported") : `${d.wear}`),
+      h("td", { "data-label": "Life left" }, lifeLeft(d.wear) === null ? h("span", { class: "sm" }, "Not reported") : `${lifeLeft(d.wear)}%`),
       h("td", { "data-label": "Temperature" }, smartCell(d)));
   });
   clear($("disks-body"), h("div", { class: "table-wrap" },
     h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Wear", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Life left", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
       h("tbody", {}, rows))));
   if (drawerDisk) {
     // Keep the open panel in step with the latest data; close it if the disk is gone.
@@ -2493,6 +2493,11 @@ function hasTemp(sm) { return !!sm && sm.temperature_c !== null && sm.temperatur
 /* Proxmox sends PASSED or FAILED in capitals; the panel uses sentence case, like "Not reported" (#19) */
 function healthText(v) { const t = String(v === null || v === undefined ? "" : v).trim(); return !t ? "Not reported" : /^(passed|failed|unknown)$/i.test(t) ? t[0].toUpperCase() + t.slice(1).toLowerCase() : t; }
 function diskNR(v) { return v === null || v === undefined || v === "" ? "Not reported" : `${v}`; }
+/* Proxmox "wearout" is the life left (100 = new), so it is shown as life left and the wear used (#318) */
+function lifeLeft(v) { return typeof v === "number" && v >= 0 && v <= 100 ? v : null; }
+function lifeText(v) { const n = lifeLeft(v); return n === null ? "Not reported" : `Life left ${n}% (wear used ${100 - n}%)`; }
+/* A boot partition is not the main use; say so rather than showing it as the disk's job (#318) */
+function usedText(v) { const t = diskNR(v); return t !== "Not reported" && /boot/i.test(t) ? `${t} (boot partition; main use not reported)` : t; }
 function smartCell(d) {
   const sm = smartFor(d);
   if (!hasTemp(sm)) return h("span", { class: "sm" }, "Not reported");
@@ -2508,7 +2513,9 @@ function smartNote(sm) {
   if (!sm) return "The SMART reading has not loaded yet.";
   if (sm.state === "ok") return "Read from Proxmox about every 30 minutes.";
   if (sm.access === "refused") return "Temperature, power-on hours and error counts are not read. Proxmox needs a wider permission for them than this dashboard has been given.";
-  return "The SMART read failed. It will be tried again.";
+  if (sm.access === "no_value") return "The read worked, but Proxmox sent no temperature, power-on hours or error counts for this disk. It may not report them.";
+  const why = sm.reason ? `Proxmox said: ${sm.reason}.` : "Proxmox gave no reason.";
+  return `The SMART read failed on the last try. ${why} It will be tried again at the next read, about every 30 minutes. If it keeps failing, this disk may not report these values.`;
 }
 function openDisk(i, silent) {
   const d = diskRows[i];
@@ -2521,7 +2528,7 @@ function openDisk(i, silent) {
     h("div", { class: "sm" }, "Details come from Proxmox. Nothing here is changed."),
     kv("Device", diskNR(d.device)), kv("Model", diskNR(d.model)), kv("Serial", diskNR(d.serial)),
     kv("Connection", diskNR(d.type)), kv("Size", d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-    kv("Used for", diskNR(d.used)), kv("Health", healthText(d.health)), kv("Wear", d.wear === null ? "Not reported" : `${d.wear}`),
+    kv("Used for", usedText(d.used)), kv("Health", healthText(d.health)), kv("Life left", lifeText(d.wear)),
     kv("Temperature", hasTemp(smartFor(d)) ? `${smartFor(d).temperature_c} °C` : "Not reported"),
     kv("Power-on hours", smartHours(smartFor(d))), kv("Error counts", smartErrors(smartFor(d))),
     h("div", { class: "drawer-note" }, h("div", { class: "row", style: "margin-bottom:6px" }, h("b", {}, "SMART details")),
@@ -3050,7 +3057,7 @@ function listCsv(key) {
 const DISK_EXPORT = [
   { label: "Device", get: d => d.device }, { label: "Model", get: d => d.model }, { label: "Connection", get: d => d.type },
   { label: "Size (GB)", get: d => d.size_gb }, { label: "Used for", get: d => d.used }, { label: "Health", get: d => d.health },
-  { label: "Wear", get: d => d.wear },
+  { label: "Life left (%)", get: d => lifeLeft(d.wear) },
 ];
 const STORAGE_EXPORT = [
   { label: "Storage", get: s => s.storage }, { label: "Type", get: s => s.type }, { label: "Content", get: s => s.content },
