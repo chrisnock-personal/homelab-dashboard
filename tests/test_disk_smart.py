@@ -142,7 +142,7 @@ def test_a_partly_failed_read_is_tried_again_within_a_minute(tmp_path, monkeypat
 
     def handler(request: httpx.Request) -> httpx.Response:
         record.append((request.method, request.url.path, None))
-        if request.url.path.endswith("/disks/smart") and request.url.params.get("disk") == "sda":
+        if request.url.path.endswith("/disks/smart") and request.url.params.get("disk") == "/dev/sda":
             return httpx.Response(500, text="timeout")
         return inner.handle_request(request)
 
