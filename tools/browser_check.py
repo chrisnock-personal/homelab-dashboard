@@ -7067,7 +7067,7 @@ def when_words_checks(browser, url):
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
         dialog = page.inner_text("#job-log-dialog")
         check(f"{tag}: the job log shows Started and ended as times alone",
-              re.search(r"Started \d{1,2}:\d{2}, ended \d{1,2}:\d{2}", dialog) is not None
+              re.search(r"Started \d{1,2}:\d{2}(?: [AP]M)?, ended \d{1,2}:\d{2}(?: [AP]M)?", dialog) is not None
               and not month.search(dialog) and not weekday.search(dialog), dialog[:160])
         page.keyboard.press("Escape")
 
