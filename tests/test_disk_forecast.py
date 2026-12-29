@@ -89,3 +89,37 @@ def test_page_shows_temperature_as_not_reported_and_never_reads_smart(tmp_path):
     assert "Not reported" in web.get("/").text
     assert not [path for _, path, _ in record if "smart" in path]
     assert all(method == "GET" for method, _, _ in record)
+
+
+def test_two_readings_eight_days_apart_are_not_enough():
+    rows = [(1_700_000_000, 20 * GB, 100 * GB), (1_700_000_000 + 8 * DAY, 28 * GB, 100 * GB)]
+    assert diskforecast.forecast(rows)["state"] == "short"
+
+
+def test_seven_days_of_history_on_fewer_than_five_days_is_not_enough():
+    days = [0, 1, 2, 7]  # the span is 7 days, but only four separate days have a reading
+    rows = [(1_700_000_000 + d * DAY, (20 + d) * GB, 100 * GB) for d in days]
+    assert diskforecast.forecast(rows)["state"] == "short"
+
+
+def test_readings_on_five_separate_days_give_a_forecast():
+    days = [0, 2, 4, 6, 8, 10, 12, 14]  # 14 days, eight separate days, 1 GB a day
+    rows = [(1_700_000_000 + d * DAY, (20 + d) * GB, 100 * GB) for d in days]
+    assert diskforecast.forecast(rows) == {"state": "full_in", "days": 66, "basis_days": 14}
+
+
+def test_refused_pool_history_is_read_again_next_time(tmp_path):
+    record = []
+    web = client(tmp_path, with_history(), status_overrides={"/storage/local/rrddata": 403}, record=record)
+    web.get("/api/disks/forecast")
+    web.get("/api/disks/forecast")
+    assert len([p for _, p, _ in record if p.endswith("/storage/local/rrddata")]) == 2
+
+
+def test_complete_forecast_is_cached(tmp_path):
+    record = []
+    web = client(tmp_path, with_history(), record=record)
+    web.get("/api/disks/forecast")
+    first = len(record)
+    web.get("/api/disks/forecast")
+    assert len(record) == first
