@@ -1056,6 +1056,7 @@ def changes_checks(browser, url):
     for width, label in ((1100, "desktop"), (390, "phone")):
         ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
         page.goto(site.url + "#metrics")
+        page.wait_for_function("() => typeof session !== 'undefined' && session && session.person && session.person.id", timeout=10000)  # the session loads after the page
         page.evaluate("localStorage.setItem('homelab_last_visit_v1:' + session.person.id, String(Date.now() - 3600000))")
         page.reload()
         page.wait_for_selector("#changes", state="visible")
