@@ -1134,10 +1134,10 @@ def create_app(
         """True only while the one-time code is still usable and no admin exists (an admin may be added while running)."""
         return setup is not None and setup.code is not None and not people.has_admin()
 
-    def set_session(response: JSONResponse, token: str, stay: bool = False) -> JSONResponse:
-        """"Stay logged in" keeps the cookie past the browser session (and the sign-in past a restart); otherwise the cookie ends with the browser."""
+    def set_session(response: JSONResponse, token: str, stay: bool = False, secure: bool = False) -> JSONResponse:
+        """"Stay logged in" keeps the cookie past the browser session (and the sign-in past a restart); otherwise the cookie ends with the browser. Secure is set only when the request came over HTTPS, so plain LAN HTTP keeps working."""
         kwargs = {"max_age": SESSION_DAYS * 86400} if stay else {}
-        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", **kwargs)
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", secure=secure, **kwargs)
         return response
 
     # Enforced here, on the server, for every /api/ route not in PUBLIC_API (issues #108 and #118).
@@ -1163,7 +1163,16 @@ def create_app(
         response = await call_next(request)
         token = request.cookies.get(SESSION_COOKIE)
         if token and sessions.renew(token):  # a kept sign-in gets its days again on use (#218)
-            response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", max_age=SESSION_DAYS * 86400)
+            response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="strict", path="/", secure=request.url.scheme == "https", max_age=SESSION_DAYS * 86400)
+        return response
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        # setdefault: a route that already sets its own header (for example the host report's CSP) keeps it.
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
         return response
     # Added last so it is the outermost: a request from another web site is refused (403) before any sign-in check.
     app.add_middleware(SiteGuard, allowed_hosts=settings.allowed_hosts)
@@ -3079,7 +3088,7 @@ def create_app(
         if person is None:
             raise PeopleError(401, "Wrong PIN.")
         stay = body.get("stay") is True
-        return set_session(JSONResponse({"person": person}), sessions.create(person_id, stay=stay), stay=stay)
+        return set_session(JSONResponse({"person": person}), sessions.create(person_id, stay=stay), stay=stay, secure=request.url.scheme == "https")
 
     @app.delete("/api/session")
     def sign_out(request: Request):
@@ -3100,7 +3109,7 @@ def create_app(
         person = await run_in_threadpool(people.add, body.get("name"), body.get("colour"), body.get("pin"), True)
         setup.used()
         stay = body.get("stay") is True
-        return set_session(JSONResponse({"person": person}), sessions.create(person["id"], stay=stay), stay=stay)
+        return set_session(JSONResponse({"person": person}), sessions.create(person["id"], stay=stay), stay=stay, secure=request.url.scheme == "https")
 
     @app.get("/api/people")
     def list_people(request: Request):
