@@ -184,7 +184,8 @@ def test_odd_task_lists_are_refused(rows):
 
 def test_settings():
     s = load_settings({"BACKUP_WARN_DAYS": "1.5", "BACKUP_BAD_DAYS": "4", "BACKUP_SKIP_VMS": "101, x, 112"})
-    assert (s.backup_warn_days, s.backup_bad_days, s.backup_skip_vms) == (1.5, 4.0, {101, 112})
+    assert (s.backup_warn_days, s.backup_bad_days, s.backup_skip_vms) == (1.5, 4.0, {(None, 101), (None, 112)})
+    assert app_module.parse_backup_skip("pve2:101, default:103, 104") == {("pve2", 101), (None, 103), (None, 104)}
     assert load_settings({}).backup_warn_days == 2
 
 
@@ -235,3 +236,70 @@ def test_api_refused_access_is_an_error_with_the_permission_named(monkeypatch, d
 
 def test_api_strange_reply_is_an_error(monkeypatch):
     assert api(monkeypatch, {"x": 1}).get("/api/backups").status_code == 502
+
+
+# ---------- several hosts: the same VM ID on two hosts is two VMs ----------
+
+TWO = app_module.PveHost("pve2", "https://pve2.example.com:8006", "pve2node", "dashboard@pve!two", "secret-two")
+TWO_NODE = "pve2node"
+
+
+def two_host_api(monkeypatch, host2_tasks, host2_logs=None, host2_refused=False, skip=""):
+    monkeypatch.setattr(app_module.time, "time", lambda: NOW)
+    routes = healthy_routes()
+
+    def handler(request):
+        path = request.url.path
+        if path.startswith(f"/api2/json/nodes/{TWO_NODE}/"):
+            if host2_refused and path.endswith("/tasks"):
+                return httpx.Response(403, text="denied")
+            if path.endswith("/qemu"):
+                data = [{"vmid": 101, "name": "two-101"}]
+            elif path.endswith("/status"):
+                data = {}
+            elif path.endswith("/tasks"):
+                data = host2_tasks
+            else:
+                data = host2_logs or []
+            return httpx.Response(200, json={"data": data})
+        if path.endswith("/tasks"):
+            return httpx.Response(200, json={"data": []})  # the main host has no backup tasks here
+        return httpx.Response(200, json={"data": routes.get(path)})
+
+    settings = pve_settings(extra_pve_hosts=(TWO,), backup_skip_vms=app_module.parse_backup_skip(skip))
+    client = TestClient(create_app(settings=settings, pve_transport=httpx.MockTransport(handler), ssh_runner=fake_ssh({})), base_url=SITE)
+    return sign_in_admin(client)
+
+
+def rows_by_host(client):
+    return {(r["host"], r["vmid"]): r for r in client.get("/api/backups").json()["items"]}
+
+
+def test_same_vm_id_on_two_hosts_is_read_apart(monkeypatch):
+    client = two_host_api(monkeypatch, host2_tasks=[job(7, 1, vmid=101)])
+    rows = rows_by_host(client)
+    assert rows[("pve2", 101)]["state"] == "ok"
+    assert rows[(None, 101)]["state"] == "none"  # the main host has its own 101, with no backup of its own
+
+
+def test_skip_names_the_host_it_is_for(monkeypatch):
+    client = two_host_api(monkeypatch, host2_tasks=[job(7, 1, vmid=101)], skip="pve2:101")
+    rows = rows_by_host(client)
+    assert rows[("pve2", 101)]["state"] == "skipped"
+    assert rows[(None, 101)]["state"] == "none"
+
+
+def test_bare_skip_id_is_only_the_main_host(monkeypatch):
+    client = two_host_api(monkeypatch, host2_tasks=[job(7, 1, vmid=101)], skip="101")
+    rows = rows_by_host(client)
+    assert rows[(None, 101)]["state"] == "skipped"
+    assert rows[("pve2", 101)]["state"] == "ok"
+
+
+def test_unreadable_extra_host_is_unknown_never_ok(monkeypatch):
+    client = two_host_api(monkeypatch, host2_tasks=[], host2_refused=True)
+    response = client.get("/api/backups")
+    assert response.status_code == 200  # the main host still answers
+    host_rows = [r for r in response.json()["items"] if r["host"] == "pve2"]
+    assert host_rows == [{"vmid": None, "state": "unknown", "age": None, "failed_age": None, "running": False, "host": "pve2"}]
+    assert not any(r["state"] == "ok" for r in host_rows)
