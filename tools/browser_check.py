@@ -4480,7 +4480,9 @@ def job_log_checks(browser, url):
               job("Proxy config backup", "backup", "not_checked", "Not checked"),
               job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00"),
               job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
-              job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200)]
+              job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200),
+              job("Lab checks", "automation", "not_checked", "Not checked", items=[{"name": n} for n in
+                  ("dns-check", "ssh-reachable", "disk-smart", "vm-inventory")])]
     listed = [{**entry, "index": n} for n, entry in enumerate(listed)]  # the list route numbers each job
     short = {"name": "VM backups", "log": ["INFO: starting backup: VM 101 (sample)", "[line removed: it may hold a secret]",
                                             "INFO: 101: OK", "INFO: Backup finished"],
@@ -4489,10 +4491,18 @@ def job_log_checks(browser, url):
     long_log = {"name": "Photo library backup", "log": [f"INFO: line {n}" for n in range(1, 501)], "truncated": True,
                 "task": {"started": 1798333200, "ended": 1798333500, "status": "OK", "running": False}, "message": None}
     nolog = {"name": "Weekly tidy-up", "log": None, "truncated": False, "task": None,
-             "message": "This job does not keep a log yet. Only its status is read."}
+             "message": "This job has not run yet. First run due 27 Dec 2026 01:00 UTC."}
     saved = {"name": "Health checks", "log": ["INFO: saved log line"], "truncated": False, "message": None,
              "task": {"started": None, "ended": None, "status": "OK", "running": False}}  # a saved log with no start time
-    replies = {0: saved, 2: short, 3: long_log, 4: nolog}
+    def group_item(name, state, status, message, age=None, result=""):
+        return {"name": name, "log": None, "truncated": False, "task": None, "message": message,
+                "status": status, "state": state, "age": age, "result": result}
+    lab_checks = {"name": "Lab checks", "log": None, "truncated": False, "task": None, "message": None, "items": [
+        group_item("dns-check", "ok", "OK", "The last run finished OK and wrote no output.", age=3600, result="12 of 12 names"),
+        group_item("ssh-reachable", "off", "Turned off", "This job is turned off."),
+        group_item("disk-smart", "not_checked", "Not checked", "This job has not run yet. First run due 27 Dec 2026 01:00 UTC."),
+        group_item("vm-inventory", "not_checked", "Not checked", "The log has not been collected yet.")]}
+    replies = {0: saved, 2: short, 3: long_log, 4: nolog, 5: lab_checks}
     for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark"),
                                       ("job logs light", 1280, 900, "light"), ("job logs phone light", 390, 844, "light")):
         ctx, page, errors = new_page(browser, width, height, theme=theme)
@@ -4533,7 +4543,7 @@ def job_log_checks(browser, url):
         page.locator(".job", has_text="Weekly tidy-up").click()
         page.wait_for_selector("[data-testid=job-log-missing]")
         check(f"{name}: a job without a log says so, and shows no log box",
-              "does not keep a log yet" in page.locator("[data-testid=job-log-missing]").inner_text()
+              "has not run yet. First run due 27 Dec 2026 01:00 UTC" in page.locator("[data-testid=job-log-missing]").inner_text()
               and page.locator("[data-testid=job-log-text]").count() == 0)
         page.keyboard.press("Escape")
         # The whole card is the control: labelled, focusable, Enter and Space open it, and it holds no button.
@@ -4556,6 +4566,17 @@ def job_log_checks(browser, url):
         saved_text = page.locator("#job-log-dialog").inner_text()
         check(f"{name}: a saved log with no start time shows its lines and no made-up date",
               "INFO: saved log line" in saved_text and "1970" not in saved_text and "Started" not in saved_text, saved_text[:120])
+        page.keyboard.press("Escape")
+        page.locator(".job", has_text="Lab checks").click()
+        page.wait_for_selector("[data-testid=job-log-missing]")
+        reasons = " | ".join(page.locator("[data-testid=job-log-missing]").all_inner_texts())
+        check(f"{name}: a group pop-up says why each item has no log",
+              all(words in reasons for words in ("wrote no output", "This job is turned off", "First run due 27 Dec 2026 01:00 UTC",
+                                                  "has not been collected yet")),
+              reasons[:200])
+        box = page.locator("#job-log-dialog").bounding_box()
+        check(f"{name}: the group pop-up fits the screen width without sideways scrolling",
+              box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"] + 1, f"x {box['x']:.0f} width {box['width']:.0f}")
         page.keyboard.press("Escape")
         page.locator(".job", has_text="Photo library backup").click()
         page.wait_for_selector("[data-testid=job-log-text]")
