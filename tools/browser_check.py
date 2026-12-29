@@ -432,13 +432,12 @@ def bookmarks_checks(browser, url):
               and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
               and page.is_visible("#settings-view") == (tab == "settings"))
         if tail in ("#disks", "#containers"):
-            try:  # the section scrolls once its read is back, which can take longer than the page's first paint
-                page.wait_for_function("() => scrollY > 0", timeout=5000)
+            try:  # the app retries the scroll until the section is in view (up to 30 s); wait for that position, not the first scroll
+                page.wait_for_function("id => { const t = document.querySelector(id + ' h2').getBoundingClientRect().top; return t >= 100 && t < 800 && scrollY > 0; }", arg=tail, timeout=32000)
             except Exception:
                 pass
-            page.wait_for_timeout(200)
             seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
-            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
+            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px, scrollY {seen[1]:.0f}, doc {page.evaluate('document.documentElement.scrollHeight')}px, innerHeight {page.evaluate('innerHeight')}")
         if tab != "settings":  # the sample server has no Settings data; settings_checks uses a real one
             check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
@@ -7065,10 +7064,10 @@ def when_words_checks(browser, url):
               month.search(later_next) is not None and not weekday.search(later_next), later_next)
         page.locator(".job", has_text="Photo library backup").click()
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
-        dialog = page.inner_text("#job-log-dialog")
+        started = page.locator("#job-log-dialog .sm", has_text="Started").first.inner_text()  # only the Started line, not the log text
         check(f"{tag}: the job log shows Started and ended as times alone",
-              re.search(r"Started \d{1,2}:\d{2}, ended \d{1,2}:\d{2}", dialog) is not None
-              and not month.search(dialog) and not weekday.search(dialog), dialog[:160])
+              re.search(r"Started \d{1,2}:\d{2}(?: [AP]M)?, ended \d{1,2}:\d{2}(?: [AP]M)?", started) is not None
+              and not month.search(started) and not weekday.search(started), started[:160])
         page.keyboard.press("Escape")
 
         page.goto(url + "#services")

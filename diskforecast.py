@@ -12,6 +12,7 @@ from typing import Any, Iterable, Optional
 
 WINDOW_DAYS = 14
 MIN_DAYS = 7
+MIN_READING_DAYS = 5  # readings must fall on at least this many separate days, not just span MIN_DAYS
 DAY = 86400
 RESIZE = 0.01  # total changing by more than this starts again
 DROP = 0.05  # used falling by more than this share of the total starts again
@@ -56,6 +57,8 @@ def forecast(series: list[tuple[float, float, float]]) -> dict[str, Any]:
     by_day: dict[int, list[tuple[float, float]]] = {}
     for at, used, _ in recent:
         by_day.setdefault(int((at - recent[0][0]) // DAY), []).append((at, used))
+    if len(by_day) < MIN_READING_DAYS:
+        return {"state": "short", "days": None, "basis_days": basis}
     daily = [(median(p[0] for p in group), median(p[1] for p in group)) for _, group in sorted(by_day.items())]
     # A one-off large write (a big step, far above the usual daily change) is taken out of the trend.
     total = recent[-1][2]

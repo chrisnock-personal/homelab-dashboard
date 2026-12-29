@@ -2851,15 +2851,18 @@ def create_app(
         pools: dict[str, dict[str, Any]] = {}
         try:
             listed = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
+            listed_ok = True
         except HTTPException:
-            listed = []
+            listed, listed_ok = [], False  # pools are unknown, not empty
         for item in listed:
             name = str(item.get("storage") or "") if isinstance(item, dict) else ""
             if name and item.get("active"):
                 pools[name] = forecast_of(f"/nodes/{{node}}/storage/{quote(name, safe='')}/rrddata",
                                           HINT_DATASTORE, "used", "total")
-        result = {"system": system, "pools": pools}
-        if system["state"] != "not_checked":  # a failed read is tried again next time
+        result = {"system": system, "pools": pools, "pools_listed": listed_ok}
+        failed = (not listed_ok or system["state"] == "not_checked"
+                  or any(p["state"] == "not_checked" for p in pools.values()))
+        if not failed:  # a result with any failed read is tried again next time
             forecast_cache[target] = (time.monotonic(), result)
         return result
 
