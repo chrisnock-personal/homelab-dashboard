@@ -2483,7 +2483,7 @@ def infra_layout_checks(browser, url):
         check(f"infra {label}: all running means the section stays folded with its summary", "collapsed" in (page.locator("#containers").get_attribute("class") or "") and page.locator("#ct-sub").is_visible())
         check(f"infra {label}: a folded section says nothing needs attention", page.locator("#ct-sub").inner_text() == "1 running · 0 restarting · nothing needs attention", page.locator("#ct-sub").inner_text())
         page.locator("#containers .collapse-btn").click()
-        check(f"infra {label}: opening the folded section shows the running count and Show all", page.get_by_role("button", name="Show all 1").is_visible())
+        check(f"infra {label}: opening the folded section shows the full list directly, with no Show all button (#343)", page.get_by_role("button", name="Show all 1").count() == 0 and "Show all" not in page.locator("#containers").inner_text())
         page.fill("#filter", "web")
         page.wait_for_function("document.querySelectorAll('#ct-body tbody tr td.name-cell b').length === 1")
         check(f"infra {label}: search shows the matching running container", names(page) == ["web"], str(names(page)))
@@ -2845,6 +2845,50 @@ def host_report_checks(browser, url):
     check("hourly old: an old verdict is not shown as current", page.locator("#vms .card.vm:has-text('vm_example_b') .badge", has_text="(old)").count() == 1)
     check("hourly old: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
+
+
+def containers_one_press_checks(browser, url):
+    """Issue #343: with every container running, one press on the Containers heading opens the full table (no empty
+    panel, no second Show all) and Hide closes it in one press; with a problem, the problems come first with Show all
+    for the rest. Desktop and phone widths. Sample data only."""
+    healthy = copy.deepcopy(S.HOSTS)
+    for host in healthy["hosts"]:
+        for c in host["containers"]:
+            c["status"] = "running"
+    problems = copy.deepcopy(S.HOSTS)
+    total = sum(len(host["containers"]) for host in S.HOSTS["hosts"])
+    for width, tag in [(1280, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": healthy})
+        page.goto(url + "#containers")
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+        check(f"containers one press {tag}: with all running, the section starts folded", "collapsed" in (page.locator("#containers").get_attribute("class") or ""))
+        page.locator("#containers .collapse-btn").click()
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+        body = page.inner_text("#ct-body")
+        check(f"containers one press {tag}: one press opens the full table", page.locator("#ct-body tbody tr:not(.group-row)").count() > 0)
+        check(f"containers one press {tag}: no empty panel and no second Show all button",
+              "Nothing needs attention" not in body and page.locator("#ct-body button", has_text="Show all").count() == 0, body[:80])
+        check(f"containers one press {tag}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.locator("#containers .collapse-btn").click()
+        page.wait_for_function("document.querySelector('#containers').classList.contains('collapsed')")
+        check(f"containers one press {tag}: Hide closes the list in one press", "collapsed" in (page.locator("#containers").get_attribute("class") or ""))
+        check(f"containers one press {tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": problems})
+        page.goto(url + "#containers")
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+        if "collapsed" in (page.locator("#containers").get_attribute("class") or ""):
+            page.locator("#containers .collapse-btn").click()
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+        check(f"containers one press {tag}: with a problem, Show all is still offered for the rest",
+              page.locator("#ct-body button", has_text="Show all").count() == 1)
+        check(f"containers one press {tag}: with a problem, the rest stay hidden until Show all",
+              0 < page.locator("#ct-body tbody tr:not(.group-row)").count() < total)
+        check(f"containers one press {tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
 
 
 def containers_attention_checks(browser, url):
@@ -7776,6 +7820,7 @@ def main():
             "hosthealth-frame": lambda: host_report_frame_checks(browser),
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
+            "containers-one-press": lambda: containers_one_press_checks(browser, url),
             "heading-items": lambda: heading_items_checks(browser, url),
             "attention-summary": lambda: attention_summary_checks(browser, url),
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
