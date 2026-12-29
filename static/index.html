@@ -1358,7 +1358,16 @@ function agoWords(sec) {
   if (sec < 48 * 3600) return `${Math.floor(sec / 3600)} h ago`;
   return `${Math.floor(sec / 86400)} days ago`;
 }
-function backupOf(vm) { return (store.backups && store.backups.data && store.backups.data.items || []).find(b => b.vmid === vm.vmid) || null; }
+/* A backup row belongs to a host: the main host's rows have no host, an extra host's say its name (#54). */
+function backupOf(vm) {
+  const items = store.backups && store.backups.data && store.backups.data.items || [];
+  const host = vmIsMainHost(vm) ? null : vm.host;
+  const hit = items.find(b => b.vmid === vm.vmid && (b.host || null) === host);
+  if (hit) return hit;
+  // A host whose backups could not be read makes each of its VMs unknown, never OK.
+  if (host && items.some(b => b.vmid === null && b.host === host)) return { vmid: vm.vmid, host, state: "unknown", age: null, failed_age: null, running: false };
+  return null;
+}
 /* [words, class]. Anything that could not be read is "unknown", never green. */
 function backupWords(vm) {
   if (!store.backups) return ["Checking…", ""];
