@@ -1037,8 +1037,9 @@ def create_app(
         containers, host_sources = change_inputs(container_cache.read(settings.podman_hosts, wait_all=True)["hosts"])
         sources.update(host_sources)
         try:
-            backup_rows = [{"vmid": b["vmid"], "state": b["state"], "failed": b.get("failed_age") is not None}
-                           for b in list_backups()["items"] if b["host"] is None]
+            backup_rows = [{"host": b["host"], "vmid": b["vmid"], "state": b["state"],
+                            "failed": b.get("failed_age") is not None}
+                           for b in list_backups()["items"]]
         except HTTPException:
             backup_rows = None  # the backup list could not be read this time: keep the last known
         # Finished VM power tasks (start, stop, reboot) from each Proxmox host that answered for VMs (#21). Read only.

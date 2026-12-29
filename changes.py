@@ -75,7 +75,20 @@ def build_snapshot(prev: Optional[dict[str, Any]], vms: Iterable[dict[str, Any]]
     if backups is None:
         bk_now = dict(prev.get("backups", {}))
     else:
-        bk_now = {str(b["vmid"]): {"state": b["state"], "failed": bool(b.get("failed"))} for b in backups}
+        # The main host keeps the bare VM id as its key (older snapshots use it); an extra host is host/VM id,
+        # because two hosts can use the same VM id. A host that could not be read has no VM id: its last rows stay.
+        bk_now = {}
+        unreadable = set()
+        for b in backups:
+            if b.get("vmid") is None:
+                if b.get("host"):
+                    unreadable.add(b["host"])
+                continue
+            key = backup_key(b.get("host"), b["vmid"])
+            bk_now[key] = {"state": b["state"], "failed": bool(b.get("failed")), "host": b.get("host"), "vmid": b["vmid"]}
+        for key, item in prev.get("backups", {}).items():
+            if item.get("host") in unreadable and key not in bk_now:
+                bk_now[key] = item
     # Items of a source that could not be read keep their last known state.
     for key, src_state in (("vms", vm_now), ("containers", ct_now)):
         for k, item in prev.get(key, {}).items():
@@ -90,6 +103,15 @@ def _read_before(snapshot: dict[str, Any]) -> set[str]:
     if "read" in snapshot:
         return set(snapshot["read"])
     return {src for src, ok in (snapshot.get("sources") or {}).items() if ok}
+
+
+def backup_key(host: Optional[str], vmid: Any) -> str:
+    """Snapshot key of a backup row: the bare VM id on the main host, host/VM id on an extra host."""
+    return str(vmid) if not host else f"{host}/{vmid}"
+
+
+def backup_label(host: Optional[str], vmid: Any) -> str:
+    return f"VM {vmid}" if not host else f"VM {vmid} on {host}"
 
 
 def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, Any]]:
@@ -145,14 +167,15 @@ def diff(prev: dict[str, Any], now: dict[str, Any], t: float) -> list[dict[str, 
         if key not in now["containers"] and now["sources"].get(item["src"], True):
             add("removed", "container", item["name"])
 
-    for vmid, item in now["backups"].items():
-        before = prev["backups"].get(vmid)
+    for key, item in now["backups"].items():
+        before = prev["backups"].get(key)
         if before is None:
             continue
+        label = backup_label(item.get("host"), item.get("vmid", key))
         if before["state"] == "ok" and item["state"] in ("warn", "bad"):
-            add("backup_old", "backup", f"VM {vmid}")
+            add("backup_old", "backup", label)
         if not before["failed"] and item["failed"]:
-            add("backup_failed", "backup", f"VM {vmid}")
+            add("backup_failed", "backup", label)
     return out
 
 

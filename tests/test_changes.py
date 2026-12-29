@@ -164,6 +164,33 @@ def test_backup_going_out_of_date_and_failing():
     assert sorted(kinds(diff(prev, now, 1))) == [("backup_failed", "VM 101"), ("backup_old", "VM 101")]
 
 
+def bk_on(host, vmid, state="ok", failed=False):
+    return {"host": host, "vmid": vmid, "state": state, "failed": failed}
+
+
+def test_same_vm_id_on_two_hosts_is_tracked_apart():
+    # Two hosts can both have a VM 101. Only the one on pve2 goes bad.
+    prev = snap(backups=[bk(101, "ok"), bk_on("pve2", 101, "ok")])
+    now = snap(prev, backups=[bk(101, "ok"), bk_on("pve2", 101, "bad", failed=True)])
+    assert sorted(kinds(diff(prev, now, 1))) == [("backup_failed", "VM 101 on pve2"), ("backup_old", "VM 101 on pve2")]
+    assert set(now["backups"]) == {"101", "pve2/101"}
+
+
+def test_unreadable_extra_host_keeps_its_last_backups_and_writes_nothing():
+    prev = snap(backups=[bk(101, "ok"), bk_on("pve2", 101, "ok")])
+    unknown = {"host": "pve2", "vmid": None, "state": "unknown", "failed": False}
+    now = snap(prev, backups=[bk(101, "ok"), unknown])
+    assert diff(prev, now, 1) == []
+    assert now["backups"]["pve2/101"]["state"] == "ok"
+
+
+def test_main_host_keys_and_labels_are_unchanged():
+    prev = snap(backups=[bk(101, "ok")])
+    now = snap(prev, backups=[bk(101, "bad", failed=True)])
+    assert "101" in now["backups"]
+    assert sorted(kinds(diff(prev, now, 1))) == [("backup_failed", "VM 101"), ("backup_old", "VM 101")]
+
+
 def test_an_unknown_backup_state_writes_nothing():
     prev = snap(backups=[bk(101, "ok")])
     now = snap(prev, backups=[bk(101, "unknown")])
