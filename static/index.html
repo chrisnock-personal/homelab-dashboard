@@ -726,7 +726,7 @@ dialog label.check{flex-direction:row;align-items:center;gap:8px;color:var(--tex
     <svg width="32" height="32" viewBox="0 0 64 64"><circle cx="32" cy="32" r="25" fill="none" stroke="#6AA8F5" stroke-width="4"/><g fill="#6AA8F5"><rect x="19" y="20" width="26" height="7" rx="2"/><rect x="19" y="29" width="26" height="7" rx="2"/><rect x="19" y="38" width="26" height="7" rx="2"/></g><circle cx="40" cy="23.5" r="3.5" fill="#F29A54"/></svg>
     <h1>Homelab</h1>
   </div>
-  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Backups</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
+  <nav class="tabs" aria-label="Views"><a href="#bookmarks" id="tab-bookmarks">Bookmarks</a><a href="#infrastructure" id="tab-metrics">Infrastructure</a><a href="#backups" id="tab-backups">Jobs</a><a href="#services" id="tab-services">Services</a><a href="#home" id="tab-home" hidden>Smart home</a><a href="#family" id="tab-family">Family</a><a href="#settings" id="tab-settings">Settings</a></nav>
   <nav class="sections" aria-label="Sections" data-view="metrics" hidden>
     <span class="jump">Jump to</span><a href="#top">Overview</a><a href="#disks">Disks</a><a href="#storage">Storage</a><a href="#certificates" id="jump-certs" hidden>Certificates</a><a href="#vms">VMs</a><a href="#linux" id="jump-linux" hidden>Physical machines</a><a href="#containers">Containers</a><a href="#cleanup">Clean-up</a>
     <input type="search" id="filter" class="filter-in-row" data-view="metrics" placeholder="Filter VMs and containers" aria-label="Filter VMs and containers" hidden>
@@ -1284,7 +1284,7 @@ function updateStatus() {
 
 /* ---------- rendering ---------- */
 /* Each item says its level (bad: Failing, warn: Needs attention), its text and the section that holds it (#286). */
-const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines", "#backups": "Backups" };
+const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines", "#backups": "Jobs" };
 function attentionItems() {
   const items = [];
   const add = (level, text, hash) => items.push({ level, word: level === "bad" ? "Failing" : "Needs attention", text, hash, tab: ATTN_TABS[hash] || "Overview" });
@@ -5693,7 +5693,7 @@ function renderJobs() {
   const view = $("backups-view");
   const focused = view.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const data = store.jobs && store.jobs.data, jobsError = store.jobs && store.jobs.error;
-  const head = [h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Backups and automations")),
+  const head = [h("div", { class: "head" }, h("div", { class: "head-l" }, h("h2", {}, "Backups, automations and tests")),
       h("div", { class: "acts" }, h("button", { type: "button", "data-key": "jobs-refresh", onclick: loadJobs }, "Refresh"))),
     jobsError ? h("div", { class: "notice err", role: "alert" }, `Old data: the list could not be read. ${jobsError}`) : null,
     data && data.status_problem ? h("div", { class: "notice warn", role: "status" }, `${data.status_problem}. Those jobs show Not checked.`) : null];
