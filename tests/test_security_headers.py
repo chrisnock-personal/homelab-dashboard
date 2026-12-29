@@ -5,7 +5,7 @@ from conftest import SITE, healthy_routes, make_pve_transport, pve_settings, fak
 from people import PeopleStore
 from app import SESSION_COOKIE, create_app
 
-HTTPS_SITE = "https://dashboard.example.test"
+HTTPS_SITE = "https://192.0.2.80"  # same test address as SITE; the host guard always accepts an IP address
 
 
 def make_app(tmp_path):
