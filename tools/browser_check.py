@@ -343,7 +343,7 @@ def install_routes(page, overrides=None, actions=None, action_delay=0):
         if path.startswith("/api/history/"):
             window = (parse_qs(urlparse(request.url).query).get("range") or ["hour"])[0]
             if path == "/api/history/host":
-                return route.fulfill(json=S.history("host", "pve-node", "online", window))
+                return route.fulfill(json=S.history("host", "node-host", "online", window))
             vmid = int(path.rsplit("/", 1)[1])
             vm = next((v for v in S.VMS if v["vmid"] == vmid), None)
             if vm is None:
@@ -872,7 +872,7 @@ def backups_checks(browser, url):
                 "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
     listed = [job("Health checks", "automation", "not_checked", "Not checked", items=[{"name": "Image clean-up", "schedule": "Sunday 04:00", "note": ""}]),
               job("Proxy config backup", "backup", "not_checked", "Not checked"),
-              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00",
+              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "sample-vm-backups", age=7200, schedule="sun 01:00",
                   retention="Keep 1 weekly", next_run=1798333200, last_run={"age": 90000, "words": "failed"}),
               job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
               job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200, items=[
@@ -963,13 +963,13 @@ def vm_host_backup_checks(browser, url):
     def backup(vmid, state, host=None, age=None):
         return {"vmid": vmid, "host": host, "state": state, "age": age, "failed_age": None, "running": False}
 
-    vms = [vm(101, "vm_main"), vm(101, "vm_two", "pve2"), vm(205, "vm_pve2_b", "pve2"), vm(301, "vm_pve3", "pve3")]
+    vms = [vm(101, "vm_main"), vm(101, "vm_two", "node-a"), vm(205, "vm_node_a_b", "node-a"), vm(301, "vm_node_b", "node-b")]
     backups = {"items": [
         backup(101, "ok", None, 3600),            # main host's 101: OK
-        backup(101, "none", "pve2"),              # pve2's 101 has no backup: must not borrow the main host's OK
-        backup(205, "ok", "pve2", 7200),
+        backup(101, "none", "node-a"),              # node-a's 101 has no backup: must not borrow the main host's OK
+        backup(205, "ok", "node-a", 7200),
         backup(301, "ok", None, 3600),            # main host's 301 is OK
-        backup(None, "unknown", "pve3"),          # pve3 cannot be read: its 301 is unknown, not the main host's OK
+        backup(None, "unknown", "node-b"),          # node-b cannot be read: its 301 is unknown, not the main host's OK
     ]}
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/vms": vms, "/api/backups": backups})
@@ -982,7 +982,7 @@ def vm_host_backup_checks(browser, url):
         return els.length ? els[0].querySelector('.backup').textContent : null;
     }""", "vm_main")
     check("vm-host-backups: the main host's VM shows its own backup", words is not None and "old" in words, str(words))
-    for name, want, bad in (("vm_two", "No backup found", "old"), ("vm_pve2_b", "old", "unknown"), ("vm_pve3", "Backup state unknown", " old")):
+    for name, want, bad in (("vm_two", "No backup found", "old"), ("vm_node_a_b", "old", "unknown"), ("vm_node_b", "Backup state unknown", " old")):
         shown = page.evaluate("""(name) => {
             const els = [...document.querySelectorAll('#vms-body *')].filter(el => el.innerText && el.innerText.includes(name)
                 && el.querySelectorAll('.backup').length === 1);
@@ -1335,7 +1335,7 @@ def csv_export_checks(browser, url):
     """Issue #31: Export CSV for the VM, container, disk and storage lists. The file holds what is on screen (the
     filter applies), units in the headings, the read time, an empty cell for a missing value (never 0), names with
     commas, quotes and line breaks, a formula-like name guarded, and the old-data column. The notice sits next to
-    the VM and container buttons only. Sample data only (vm_example, lab-vm-b, 192.0.2.x)."""
+    the VM and container buttons only. Sample data only (vm_example, vm-sample-b, 192.0.2.x)."""
     import csv
     import io
 
@@ -1350,7 +1350,7 @@ def csv_export_checks(browser, url):
     vms = [
         {"vmid": 201, "name": 'vm_example "quoted", a', "status": "running", "cpu": 2.5, "mem": 1.2, "maxmem": 4, "uptime": 900, "mem_source": "proxmox", "mem_stale": False, "mem_age": None, "type": "vm"},
         {"vmid": 202, "name": '=HYPERLINK("http://192.0.2.1")', "status": "stopped", "cpu": 0, "mem": None, "maxmem": 2, "uptime": 0, "mem_source": "proxmox", "mem_stale": False, "mem_age": None, "type": "vm"},
-        {"vmid": 203, "name": "lab-vm-b\nline two", "status": "running", "cpu": 1, "mem": 0.5, "maxmem": 1, "uptime": 50, "mem_source": "guest", "mem_stale": True, "mem_age": 900, "type": "lxc"},
+        {"vmid": 203, "name": "vm-sample-b\nline two", "status": "running", "cpu": 1, "mem": 0.5, "maxmem": 1, "uptime": 50, "mem_source": "guest", "mem_stale": True, "mem_age": 900, "type": "lxc"},
     ]
     ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
     install_routes(page, overrides={"/api/vms": vms})
@@ -1360,7 +1360,7 @@ def csv_export_checks(browser, url):
     check("csv export: the notice about real names and addresses sits next to the VM button", "real names and addresses" in page.inner_text("#vms .export"))
 
     # Filter: only the matching row is exported, in the on-screen order.
-    page.fill("#filter", "lab-vm")
+    page.fill("#filter", "vm-sample")
     page.wait_for_function("document.querySelectorAll('#vms-body .vm').length === 1")
     with page.expect_download() as info:
         page.click("#export-vms")
@@ -1370,7 +1370,7 @@ def csv_export_checks(browser, url):
     header, data = table_from(rows)
     check("csv export: units are in the headings", "CPU (%)" in header and "Memory used (GB)" in header and "Memory total (GB)" in header, str(header))
     check("csv export: the filter applies (one row)", len(data) == 1, str(data))
-    check("csv export: a name with a line break and a comma stays one cell", data and data[0][header.index("Name")] == "lab-vm-b\nline two", str(data[:1]))
+    check("csv export: a name with a line break and a comma stays one cell", data and data[0][header.index("Name")] == "vm-sample-b\nline two", str(data[:1]))
     check("csv export: old memory is marked as old", data and data[0][header.index("Old data")] == "yes", str(data[:1]))
 
     # No filter: a quoted name and a formula-like name; a missing memory value is an empty cell, not 0.
@@ -1631,7 +1631,7 @@ def github_card_checks(browser, url):
 def chart_png_checks(browser, url):
     """Issue #31 (PNG part): "Save PNG" in the over-time pop-up writes the charts as a PNG, in the current theme,
     with a title, the range and the time of the save. The file is made in the page: the save makes no request to
-    any other address. Sample data only (the host pop-up of pve-node)."""
+    any other address. Sample data only (the host pop-up of node-host)."""
     import hashlib
     import struct
 
@@ -1652,7 +1652,7 @@ def chart_png_checks(browser, url):
         dl = info.value
         data = pathlib.Path(dl.path()).read_bytes()
         name = dl.suggested_filename
-        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-pve-node-hour-\d{12}\.png", name) is not None, name)
+        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-node-host-hour-\d{12}\.png", name) is not None, name)
         check(f"chart PNG {theme}: a real PNG file", data[:8] == b"\x89PNG\r\n\x1a\n", repr(data[:8]))
         width, height = struct.unpack(">II", data[16:24])
         check(f"chart PNG {theme}: four charts at 2x, with a title area", width == 1296 and height > 800, f"{width}x{height}")
@@ -1852,7 +1852,7 @@ def phone_card_button_checks(browser, url):
 
 
 def image_updates_long_names_checks(browser, url):
-    """#26 layout (Bob's review of #274): real-length names in the Containers table. The Status column must stay
+    """#26 layout (review of #274): real-length names in the Containers table. The Status column must stay
     on screen inside the card, and the page must not scroll sideways, at 1280 and 390 px. Sample names only."""
     now = int(time.time())
     rows = [
@@ -2068,12 +2068,12 @@ def stop_hold_checks(browser, url):
 def activity_log_checks(browser, url):
     """Issue #22: the action log is an admin-only Settings page. Admins see the table, the filters narrow it, the
     period asks the server for the matching days, and a failed or unfinished action says so. Members do not see it.
-    Sample data only (Ann, Sam, vm_example_a, lab-vm-b, 192.0.2.x)."""
+    Sample data only (Ann, Sam, vm_example_a, vm-sample-b, 192.0.2.x)."""
     now = time.time()
     entries = [
-        {"id": "a1", "time": now - 600, "who": "Ann", "target": "VM 201 on pve-01", "action": "start", "ok": True, "result": ""},
-        {"id": "a2", "time": now - 300, "who": "Sam", "target": "VM 202 on pve-01", "action": "stop", "ok": False, "result": "Proxmox returned HTTP 500"},
-        {"id": "a3", "time": now - 60, "who": "Sam", "target": "lab-vm-b on pve-02", "action": "reboot", "ok": None, "result": "Unknown: the dashboard stopped before the result was written"},
+        {"id": "a1", "time": now - 600, "who": "Ann", "target": "VM 201 on node-1", "action": "start", "ok": True, "result": ""},
+        {"id": "a2", "time": now - 300, "who": "Sam", "target": "VM 202 on node-1", "action": "stop", "ok": False, "result": "Proxmox returned HTTP 500"},
+        {"id": "a3", "time": now - 60, "who": "Sam", "target": "vm-sample-b on node-2", "action": "reboot", "ok": None, "result": "Unknown: the dashboard stopped before the result was written"},
     ]
     admin = {"/api/session": {"setup_needed": False, "person": {"id": "p1", "name": "Ann", "admin": True}}, "/api/activity": {"items": entries},
              "/api/calendar/sources": {"calendars": [], "available": [], "available_error": "", "people": [], "saved": True},
@@ -2096,7 +2096,7 @@ def activity_log_checks(browser, url):
     page.select_option('#activity select[aria-label="Person"]', "Sam")
     page.wait_for_function("document.querySelectorAll('#activity .activity-log tbody tr').length === 2")
     check("activity log: the Person filter narrows the rows", page.locator("#activity .activity-log tbody tr").count() == 2)
-    page.select_option('#activity select[aria-label="Target"]', "VM 202 on pve-01")
+    page.select_option('#activity select[aria-label="Target"]', "VM 202 on node-1")
     page.wait_for_function("document.querySelectorAll('#activity .activity-log tbody tr').length === 1")
     check("activity log: both filters together leave one row", page.locator("#activity .activity-log tbody tr").count() == 1)
     page.select_option('#activity select[aria-label="Person"]', "")
@@ -2717,15 +2717,15 @@ def host_report_checks(browser, url):
     """Hourly checks (#217), folded into the cards: a VM, a Physical machine and a Linux machine inside a VM each get one badge
     (the worse of live and hourly) with the reasons under it; a row that names no card goes to Other machines; an old copy is said so;
     the Linux readings of a VM sit in a collapsed "Inside the VM" block that stays open across refreshes; a Physical machine opens a
-    24 h history pop-up. Desktop, 900 px and phone, plus an old copy. Sample data only (vm_example_*, pi-01, lab-vm-b)."""
+    24 h history pop-up. Desktop, 900 px and phone, plus an old copy. Sample data only (vm_example_*, pi-01, vm-sample-b)."""
     now = int(time.time())
     figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
             "security": 0, "lists_stale": False, "os": "debian 12"}
     linux = {"machines": [
         {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
-        {"name": "lab-vm-b", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
+        {"name": "vm-sample-b", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
         {"name": "vm_example_d", "status": "warning", "reasons": ["disk /srv 94% full"], "figures": figs, "at": now - 60, "stale": False, "error": None},
-    ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+    ], "problems": [], "wakeable": [], "links": {"vm-sample-b": "vm_example_c"}}
     history = {"window_hours": 24, "sample_minutes": 5, "machines": {"pi-01": {
         "cpu": [[now - 1800 * k, 10 + 3 * (6 - k)] for k in range(6, -1, -1)],
         "mem": [[now - 1800 * k, 50 + 2 * (6 - k)] for k in range(6, -1, -1)]}}}
@@ -2765,7 +2765,7 @@ def host_report_checks(browser, url):
         page.keyboard.press("Escape")
         check(f"{name}: a Linux machine linked to a VM by name in Settings shows inside that VM",
               page.locator("#vms .card.vm:has-text('vm_example_c') .inside-vm").count() == 1
-              and page.locator("#linux .linux-card[aria-label='lab-vm-b']").count() == 0)
+              and page.locator("#linux .linux-card[aria-label='vm-sample-b']").count() == 0)
         check(f"{name}: the Inside the VM block starts collapsed", page.evaluate("document.querySelector('#vms .inside-vm').open") is False)
         page.click("#vms .inside-vm > summary")
         page.wait_for_timeout(150)  # the toggle event records the open state
@@ -2854,7 +2854,7 @@ def heading_items_checks(browser, url):
     Sample data only, at 1100 and 390 px."""
     storage = {"items": [dict(i, used_pct=92) if n == 0 else dict(i, used_pct=96) if n == 1 else i for n, i in enumerate(S.STORAGE["items"])]}
     machines = {"machines": [
-        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": None, "at": int(time.time()) - 7200, "stale": True, "error": "not answering; last values"},
+        {"name": "vm-sample-b", "status": "unreachable", "reasons": [], "figures": None, "at": int(time.time()) - 7200, "stale": True, "error": "not answering; last values"},
     ], "problems": [], "wakeable": [], "links": {}}
     for width, tag in [(1100, "desktop"), (390, "phone")]:
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
@@ -2882,7 +2882,7 @@ def heading_items_checks(browser, url):
         page.wait_for_selector("#attention-modal:not([hidden])")
         page.locator("#attention-list .attn-link").first.click()
         page.wait_for_selector("#linux:visible")
-        check(f"heading items {tag}: a physical machine line opens its card", page.evaluate("document.activeElement && document.activeElement.dataset.find") == "linux:lab-vm-b",
+        check(f"heading items {tag}: a physical machine line opens its card", page.evaluate("document.activeElement && document.activeElement.dataset.find") == "linux:vm-sample-b",
               str(page.evaluate("document.activeElement && document.activeElement.dataset.find")))
         check(f"heading items {tag}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
@@ -2901,15 +2901,15 @@ def box_items(page):
 def attention_summary_checks(browser, url):
     """Overview Needs attention box (#286): a short summary with a count, the i button opens one line per item, most urgent
     first, each with a link to its section; a linked machine with the VM's own name is not written twice; no page overflow
-    at 1100 and 390 px. Sample data only (vm_example_c, lab-vm-b)."""
+    at 1100 and 390 px. Sample data only (vm_example_c, vm-sample-b)."""
     now = int(time.time())
     figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
             "security": 0, "lists_stale": False, "os": "debian 12"}
     # A machine with the same name as its VM (needs a reboot), and a second machine that is not answering.
     linux = {"machines": [
         {"name": "vm_example_c", "status": "unreachable", "reasons": ["reboot needed"], "figures": figs, "at": now - 60, "stale": False, "error": None},
-        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
-    ], "problems": [], "wakeable": [], "links": {"vm_example_c": "vm_example_c", "lab-vm-b": "vm_example_c"}}
+        {"name": "vm-sample-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {"vm_example_c": "vm_example_c", "vm-sample-b": "vm_example_c"}}
     hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": [
         {"name": "vm_example_a", "status": "warning", "reasons": ["disk /srv 94% full"]},  # a warning collected before the failing one (#299 review)
     ]}
@@ -2962,8 +2962,8 @@ def attention_checks(browser, url):
     linux = {"machines": [
         {"name": "pi-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
         {"name": "nas-01", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
-        {"name": "lab-vm-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
-    ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+        {"name": "vm-sample-b", "status": "unreachable", "reasons": [], "figures": figs, "at": now - 7200, "stale": True, "error": "not answering; last values"},
+    ], "problems": [], "wakeable": [], "links": {"vm-sample-b": "vm_example_c"}}
     history = {"window_hours": 24, "sample_minutes": 5, "machines": {"pi-01": {
         "cpu": [[now - 1800 * k, 10 + 3 * (6 - k)] for k in range(6, -1, -1)],
         "mem": [[now - 1800 * k, 50 + 2 * (6 - k)] for k in range(6, -1, -1)]}}}
@@ -2983,7 +2983,7 @@ def attention_checks(browser, url):
     page.wait_for_selector("#attention-modal:not([hidden])")
     check("attention: a VM with an unreachable linked machine is Needs attention, and its i button says why",
           page.locator("#vms .card.vm:has-text('vm_example_c') .badge", has_text="Needs attention").count() == 1
-          and "lab-vm-b" in page.inner_text("#attention-list") and "not answering" in page.inner_text("#attention-list"))
+          and "vm-sample-b" in page.inner_text("#attention-list") and "not answering" in page.inner_text("#attention-list"))
     page.keyboard.press("Escape")
     check("attention: the VM heading counts the VM with an unreachable machine and the hourly warning",
           "2 need attention" in vms_pill, vms_pill)
@@ -3023,7 +3023,7 @@ def attention_reasons_checks(browser, url):
     """Issue #226: every "Needs attention" or "Failing" badge (VM and physical cards, section headings and the top line)
     has a small i button. It opens a pop-up that lists each item needing attention: the machine, the reason in plain
     words, and a jump to its card where there is one. Keyboard, Escape, Close, phone width, and the card's history
-    pop-up stays shut. Sample data only (vm_example_a, vm_example_c, lab-vm-b, pi-01, vm_example_d)."""
+    pop-up stays shut. Sample data only (vm_example_a, vm_example_c, vm-sample-b, pi-01, vm_example_d)."""
     now = int(time.time())
     figs = {"cpu_pct": 12.5, "mem_pct": 62.0, "disk_pct": 38, "temp_c": 51.0, "uptime_s": 90061, "failed": 0, "updates": 3,
             "security": 2, "lists_stale": False, "os": "debian 12"}
@@ -3031,9 +3031,9 @@ def attention_reasons_checks(browser, url):
     def machines(lab_status, lab_reasons, lab_error=None, pi=("up", [])):
         return {"machines": [
             {"name": "pi-01", "status": pi[0], "reasons": pi[1], "figures": figs, "at": now - 60, "stale": False, "error": None},
-            {"name": "lab-vm-b", "status": lab_status, "reasons": lab_reasons, "figures": figs, "at": now - 60, "stale": False, "error": lab_error},
+            {"name": "vm-sample-b", "status": lab_status, "reasons": lab_reasons, "figures": figs, "at": now - 60, "stale": False, "error": lab_error},
             {"name": "vm_example_d", "status": "up", "reasons": [], "figures": figs, "at": now - 60, "stale": False, "error": None},
-        ], "problems": [], "wakeable": [], "links": {"lab-vm-b": "vm_example_c"}}
+        ], "problems": [], "wakeable": [], "links": {"vm-sample-b": "vm_example_c"}}
 
     quiet_hourly = {"available": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "hosts": []}
     flagged_hourly = {**quiet_hourly, "hosts": [{"name": "vm_example_c", "status": "warning", "reasons": ["backup late"]}]}
@@ -3059,7 +3059,7 @@ def attention_reasons_checks(browser, url):
     check("attention tip: the VM card has an i button beside its badge", vm_tip(page, "vm_example_c").count() == 1)
     check("attention tip: the card itself does not list the reason", "2 security updates" not in card_text, card_text[:200])
     items = open_pop(page, vm_tip(page, "vm_example_c"))
-    check("attention tip: the pop-up names the linked machine and its reason", "lab-vm-b" in items and "2 security updates" in items, items[:300])
+    check("attention tip: the pop-up names the linked machine and its reason", "vm-sample-b" in items and "2 security updates" in items, items[:300])
     check("attention tip: the pop-up says which VM the machine sits on", "vm_example_c" in items, items[:300])
     check("attention tip: the pop-up has a jump to the VM card", page.locator("#attention-list .btn-jump").count() >= 1)
     check("attention tip: opening it does not open the VM history pop-up", page.is_hidden("#history-modal"))
@@ -3093,7 +3093,7 @@ def attention_reasons_checks(browser, url):
     page.goto(url + "#infrastructure")
     page.wait_for_selector("#vms .card.vm")
     items = open_pop(page, vm_tip(page, "vm_example_c"))
-    check("attention tip: an unreachable linked machine shows its error in the pop-up", "not answering; last values" in items and "lab-vm-b" in items, items[:300])
+    check("attention tip: an unreachable linked machine shows its error in the pop-up", "not answering; last values" in items and "vm-sample-b" in items, items[:300])
     page.keyboard.press("Escape")
     ctx.close()
 
@@ -4478,7 +4478,7 @@ def job_log_checks(browser, url):
                 "destination": "NAS backup share", "note": "", "items": [], "state": state, "words": words, "age": None, **more}
     listed = [job("Health checks", "automation", "not_checked", "Not checked"),
               job("Proxy config backup", "backup", "not_checked", "Not checked"),
-              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00"),
+              job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "sample-vm-backups", age=7200, schedule="sun 01:00"),
               job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
               job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200)]
     listed = [{**entry, "index": n} for n, entry in enumerate(listed)]  # the list route numbers each job
@@ -5583,7 +5583,7 @@ def overview_checks(browser, url):
     dl = info.value
     name = dl.suggested_filename
     text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
-    check("history CSV: safe dated file name", re.fullmatch(r"history-pve-node-day-\d{12}\.csv", name) is not None, name)
+    check("history CSV: safe dated file name", re.fullmatch(r"history-node-host-day-\d{12}\.csv", name) is not None, name)
     check("history CSV: units and time zone in the header", '"Time zone","UTC (times are ISO 8601)"' in text and '"CPU (%)"' in text and '"Network (MB/s)"' in text)
     check("history CSV: times in ISO UTC", re.search(r'(?m)^"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z"', text) is not None)
     check("history CSV: a gap is an empty cell", re.search(r'(?m)^"[^"]+",.*"",""\r?$', text) is not None)
@@ -6392,7 +6392,7 @@ def review_fault_checks(browser, url):
           "outages": [{"started": now - 167 * 3600 - 400, "ended": now - 167 * 3600, "seconds": 400},
                       {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 400, "seconds": 400}]}
     hosts = {"configured": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "available": True, "hosts": [
-        {"name": "lab-services-with-a-long-name", "status": "warning", "reasons": ["disk /srv 94% full"]},
+        {"name": "sample-services-with-a-long-name", "status": "warning", "reasons": ["disk /srv 94% full"]},
         {"name": "dev-services", "status": "good", "reasons": []}]}
     for width in (1280, 390):
         ctx, page, console = new_page(browser, width, 900, theme="dark")
@@ -7024,7 +7024,7 @@ def when_words_checks(browser, url):
                 "stopped_by": {"who": "Example Person", "time": when}}
 
     def job(name, next_run, index):
-        return {"index": index, "name": name, "kind": "backup", "source": "proxmox-vm-backups", "what": "Sample job.", "runs_on": "services host",
+        return {"index": index, "name": name, "kind": "backup", "source": "sample-vm-backups", "what": "Sample job.", "runs_on": "services host",
                 "schedule": "Daily 03:50", "destination": "NAS backup share", "note": "", "items": [], "state": "ok", "words": "OK",
                 "age": 3600, "result": "1.2 GB copied", "next_run": next_run}
 
