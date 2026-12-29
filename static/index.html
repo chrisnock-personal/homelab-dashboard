@@ -5544,9 +5544,13 @@ function settleOnSection(firstLoad) {
   const ready = CARD_SOURCES.includes(key) ? firstLoad.then(() => refresh(key)) : start.id === "speed" ? firstLoad.then(() => loadSmartHome()) : firstLoad;
   ready.then(() => { if (!moved) start.scrollIntoView(); });
   const tried = Date.now();
+  let height = -1, stableSince = Date.now();
   const retry = setInterval(() => {
     const top = start.getBoundingClientRect().top;
-    if (moved || Date.now() - tried > 30000 || (top >= 0 && top < innerHeight * 0.8 && scrollY > 0)) { clearInterval(retry); return; }
+    // Stop once the section is in view and the page has stopped growing for a second; sections above can still load late.
+    if (document.documentElement.scrollHeight !== height) { height = document.documentElement.scrollHeight; stableSince = Date.now(); }
+    const inView = top >= 0 && top < innerHeight * 0.8 && scrollY > 0;
+    if (moved || Date.now() - tried > 30000 || (inView && Date.now() - stableSince > 1000)) { clearInterval(retry); return; }
     start.scrollIntoView();
   }, 150);
 }
