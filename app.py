@@ -222,7 +222,7 @@ class Settings:
     vm_memory_hosts: dict[int, str] = field(default_factory=dict)
     backup_warn_days: float = 2.0
     backup_bad_days: float = 7.0
-    backup_skip_vms: frozenset[int] = frozenset()
+    backup_skip_vms: frozenset[tuple[Optional[str], int]] = frozenset()  # (host or None for main, VM ID)
     cert_warn_days: float = 30.0
     cert_bad_days: float = 7.0
     storage_warn_pct: float = 90.0
@@ -403,13 +403,22 @@ def parse_cert_days(warn: str, bad: str) -> tuple[float, float]:
     return 30.0, 7.0
 
 
-def parse_vm_ids(raw: str) -> frozenset[int]:
-    """BACKUP_SKIP_VMS: comma-separated VM IDs."""
-    parts = [p.strip() for p in raw.split(",") if p.strip()]
-    good = [p for p in parts if VM_MEM_ID_RE.match(p)]
-    if len(good) != len(parts):
+def parse_backup_skip(raw: str) -> frozenset[tuple[Optional[str], int]]:
+    """BACKUP_SKIP_VMS: VM IDs, or host:VM ID for a PVE_EXTRA_HOSTS host. A bare ID is on the main host."""
+    out: set[tuple[Optional[str], int]] = set()
+    bad = False
+    for part in (p.strip() for p in raw.split(",")):
+        if not part:
+            continue
+        m = config_fields.BACKUP_SKIP_RE.match(part)
+        if not m:
+            bad = True
+            continue
+        host = m.group(1)
+        out.add((None if host in (None, DEFAULT_PVE_HOST) else host, int(m.group(2))))
+    if bad:
         log.warning("Skipping BACKUP_SKIP_VMS entries that are not VM IDs")
-    return frozenset(int(p) for p in good)
+    return frozenset(out)
 
 
 def parse_cleanup_days(raw: str) -> int:
@@ -475,7 +484,7 @@ def settings_from_env(env: dict[str, str], store_error: str = "") -> Settings:
         vm_memory_hosts=parse_vm_memory_hosts(env.get("VM_MEMORY_HOSTS", ""), podman_hosts),
         backup_warn_days=warn_days,
         backup_bad_days=bad_days,
-        backup_skip_vms=parse_vm_ids(env.get("BACKUP_SKIP_VMS", "")),
+        backup_skip_vms=parse_backup_skip(env.get("BACKUP_SKIP_VMS", "")),
         cert_warn_days=cert_warn,
         cert_bad_days=cert_bad,
         storage_warn_pct=storage_warn,
@@ -1029,7 +1038,7 @@ def create_app(
         sources.update(host_sources)
         try:
             backup_rows = [{"vmid": b["vmid"], "state": b["state"], "failed": b.get("failed_age") is not None}
-                           for b in list_backups()["items"]]
+                           for b in list_backups()["items"] if b["host"] is None]
         except HTTPException:
             backup_rows = None  # the backup list could not be read this time: keep the last known
         # Finished VM power tasks (start, stop, reboot) from each Proxmox host that answered for VMs (#21). Read only.
@@ -1914,7 +1923,7 @@ def create_app(
                 })
         return rows, errors
 
-    backup_reader = backups.BackupReader(lambda path: pve_call("GET", path, HINT_SYS_AUDIT))
+    backup_readers: dict[Optional[str], backups.BackupReader] = {}  # one per host: logs and VM IDs never mix
     backup_lock = threading.Lock()
     cpu_meter = CpuMeter()
     container_cache = ContainerCache(lambda name, target: query_container_host(name, target, run_ssh, cpu_meter),
@@ -2501,9 +2510,30 @@ def create_app(
         return Response(body, media_type="application/x-pem-file",
                         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
+    def backup_reader_for(host: Optional[str]) -> backups.BackupReader:
+        if host not in backup_readers:
+            backup_readers[host] = backups.BackupReader(lambda path, h=host: pve_call("GET", path, HINT_SYS_AUDIT, host=h))
+        return backup_readers[host]
+
+    def skipped_on(host: Optional[str]) -> frozenset[int]:
+        return frozenset(vmid for h, vmid in settings.backup_skip_vms if h == host)
+
+    def extra_host_backups(name: str) -> list[dict[str, Any]]:
+        """Backups on one PVE_EXTRA_HOSTS host. If that host cannot be read, it is unknown: never OK, never missing."""
+        try:
+            data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT, host=name) or []
+            rows = backup_reader_for(name).read(
+                sorted(vm["vmid"] for vm in data), skipped_on(name),
+                settings.backup_warn_days, settings.backup_bad_days, time.time(),
+            )
+        except (HTTPException, ValueError, KeyError, TypeError):
+            return [{"vmid": None, "state": "unknown", "age": None, "failed_age": None, "running": False, "host": name}]
+        return [{**row, "host": name} for row in rows]
+
     @app.get("/api/backups")
     def list_backups():
-        """Read-only. How old each VM's last good backup is, from Proxmox's backup tasks and their logs."""
+        """Read-only. How old each VM's last good backup is, from Proxmox's backup tasks and their logs.
+        The main host's rows have host None; each PVE_EXTRA_HOSTS host's rows say their host."""
         with backup_lock:  # one reader at a time; the others get its answer
             if backup_cache and time.monotonic() < backup_cache["until"]:
                 read_for = time.monotonic() - backup_cache["at"]
@@ -2511,12 +2541,15 @@ def create_app(
             data = pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT) or []
             containers, _ = read_lxc()  # vzdump backs these up too; a refused read is shown by the VM list
             try:
-                items = backup_reader.read(
-                    sorted([vm["vmid"] for vm in data] + [ct["vmid"] for ct in containers]), settings.backup_skip_vms,
+                items = backup_reader_for(None).read(
+                    sorted([vm["vmid"] for vm in data] + [ct["vmid"] for ct in containers]), skipped_on(None),
                     settings.backup_warn_days, settings.backup_bad_days, time.time(),
                 )
             except (ValueError, KeyError, TypeError):
                 raise HTTPException(status_code=502, detail=causes.unexpected_reply(causes.PROXMOX).text)
+            items = [{**row, "host": None} for row in items]
+            for extra in settings.extra_pve_hosts:
+                items += extra_host_backups(extra.name)
             # An unfinished answer is asked for again sooner.
             keep = 15 if any(row["state"] == "unknown" for row in items) else BACKUP_CACHE_SECONDS
             now = time.monotonic()
@@ -2564,7 +2597,7 @@ def create_app(
         vm_rows = None
         if any(job["source"] == jobs.PROXMOX for job in listed):
             try:
-                vm_rows = list_backups()["items"]
+                vm_rows = [b for b in list_backups()["items"] if b["host"] is None]
             except HTTPException:
                 pass  # shown as old data
         now = time.time()

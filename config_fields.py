@@ -315,11 +315,15 @@ def vm_memory_unknown_hosts(text: str, known_names: set[str]) -> list[tuple[str,
     return unknown
 
 
-def check_vm_ids(text: str) -> str:
+BACKUP_SKIP_RE = re.compile(r"^(?:([A-Za-z0-9][A-Za-z0-9_.-]{0,62}):)?([1-9][0-9]{0,8})$")
+
+
+def check_backup_skip(text: str) -> str:
+    """VM IDs, or host:VM ID for a PVE_EXTRA_HOSTS host (a bare ID is on the main host)."""
     items = _split(text)
     for item in items:
-        if not VMID_RE.match(item):
-            raise ValueError("Use VM IDs (numbers), comma separated")
+        if not BACKUP_SKIP_RE.match(item):
+            raise ValueError("Use VM IDs (numbers), or host:VM ID for an extra host, comma separated")
     return ",".join(items)
 
 
@@ -436,7 +440,7 @@ FIELDS: tuple[Field, ...] = (
     Field("VM_MEMORY_HOSTS", "VM memory from hosts", "Hosts", "text", check_vm_memory, "vmid:host-name, comma separated"),
     Field("BACKUP_WARN_DAYS", "Backup turns amber after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
     Field("BACKUP_BAD_DAYS", "Backup turns red after (days)", "Backups", "number", check_days(0, 3650, above_zero=True)),
-    Field("BACKUP_SKIP_VMS", "VMs not backed up on purpose", "Backups", "text", check_vm_ids, "VM IDs, comma separated"),
+    Field("BACKUP_SKIP_VMS", "VMs not backed up on purpose", "Backups", "text", check_backup_skip, "VM IDs, comma separated. For an extra host: host:VM ID"),
     Field("CERT_WARN_DAYS", "Certificate turns amber under (days left)", "Certificates", "number", check_days(0, 3650, above_zero=True)),
     Field("CERT_BAD_DAYS", "Certificate turns red under (days left)", "Certificates", "number", check_days(0, 3650, above_zero=True)),
     Field("STORAGE_WARN_PCT", "Storage turns amber at (% full)", "Storage", "number", check_pct, "Default 90"),
