@@ -5546,7 +5546,7 @@ function settleOnSection(firstLoad) {
   const tried = Date.now();
   const retry = setInterval(() => {
     const top = start.getBoundingClientRect().top;
-    if (moved || Date.now() - tried > 8000 || (top >= 0 && top < innerHeight * 0.8 && scrollY > 0)) { clearInterval(retry); return; }
+    if (moved || Date.now() - tried > 30000 || (top >= 0 && top < innerHeight * 0.8 && scrollY > 0)) { clearInterval(retry); return; }
     start.scrollIntoView();
   }, 150);
 }

@@ -432,12 +432,12 @@ def bookmarks_checks(browser, url):
               and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
               and page.is_visible("#settings-view") == (tab == "settings"))
         if tail in ("#disks", "#containers"):
-            try:  # the app retries the scroll until the section is in view (up to 8 s); wait for that position, not the first scroll
-                page.wait_for_function("id => { const t = document.querySelector(id + ' h2').getBoundingClientRect().top; return t >= 100 && t < 800 && scrollY > 0; }", arg=tail, timeout=9000)
+            try:  # the app retries the scroll until the section is in view (up to 30 s); wait for that position, not the first scroll
+                page.wait_for_function("id => { const t = document.querySelector(id + ' h2').getBoundingClientRect().top; return t >= 100 && t < 800 && scrollY > 0; }", arg=tail, timeout=32000)
             except Exception:
                 pass
             seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
-            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
+            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px, scrollY {seen[1]:.0f}, doc {page.evaluate('document.documentElement.scrollHeight')}px, innerHeight {page.evaluate('innerHeight')}")
         if tab != "settings":  # the sample server has no Settings data; settings_checks uses a real one
             check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
