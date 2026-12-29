@@ -4481,8 +4481,8 @@ def job_log_checks(browser, url):
               job("VM backups", "backup", "failed", "Failed: 1 of 6 VMs", "proxmox-vm-backups", age=7200, schedule="sun 01:00"),
               job("Photo library backup", "backup", "ok", "OK", age=3600, result="1.2 GB copied"),
               job("Weekly tidy-up", "automation", "ok", "OK: 2 of 2", age=7200),
-              job("Lab checks", "automation", "not_checked", "Not checked", items=[{"name": n} for n in
-                  ("dns-check", "ssh-reachable", "disk-smart", "vm-inventory")])]
+              job("Sample group", "automation", "not_checked", "Not checked", items=[{"name": n} for n in
+                  ("sample-one", "sample-two", "sample-three", "sample-four")])]
     listed = [{**entry, "index": n} for n, entry in enumerate(listed)]  # the list route numbers each job
     short = {"name": "VM backups", "log": ["INFO: starting backup: VM 101 (sample)", "[line removed: it may hold a secret]",
                                             "INFO: 101: OK", "INFO: Backup finished"],
@@ -4497,11 +4497,11 @@ def job_log_checks(browser, url):
     def group_item(name, state, status, message, age=None, result=""):
         return {"name": name, "log": None, "truncated": False, "task": None, "message": message,
                 "status": status, "state": state, "age": age, "result": result}
-    lab_checks = {"name": "Lab checks", "log": None, "truncated": False, "task": None, "message": None, "items": [
-        group_item("dns-check", "ok", "OK", "The last run finished OK and wrote no output.", age=3600, result="12 of 12 names"),
-        group_item("ssh-reachable", "off", "Turned off", "This job is turned off."),
-        group_item("disk-smart", "not_checked", "Not checked", "This job has not run yet. First run due 27 Dec 2026 01:00 UTC."),
-        group_item("vm-inventory", "not_checked", "Not checked", "The log has not been collected yet.")]}
+    lab_checks = {"name": "Sample group", "log": None, "truncated": False, "task": None, "message": None, "items": [
+        group_item("sample-one", "ok", "OK", "The last run finished OK and wrote no output.", age=3600, result="12 of 12 names"),
+        group_item("sample-two", "off", "Turned off", "This job is turned off."),
+        group_item("sample-three", "not_checked", "Not checked", "This job has not run yet. First run due 27 Dec 2026 01:00 UTC."),
+        group_item("sample-four", "not_checked", "Not checked", "The log has not been collected yet.")]}
     replies = {0: saved, 2: short, 3: long_log, 4: nolog, 5: lab_checks}
     for name, width, height, theme in (("job logs", 1280, 900, "dark"), ("job logs phone", 390, 844, "dark"),
                                       ("job logs light", 1280, 900, "light"), ("job logs phone light", 390, 844, "light")):
@@ -4567,7 +4567,7 @@ def job_log_checks(browser, url):
         check(f"{name}: a saved log with no start time shows its lines and no made-up date",
               "INFO: saved log line" in saved_text and "1970" not in saved_text and "Started" not in saved_text, saved_text[:120])
         page.keyboard.press("Escape")
-        page.locator(".job", has_text="Lab checks").click()
+        page.locator(".job", has_text="Sample group").click()
         page.wait_for_selector("[data-testid=job-log-missing]")
         reasons = " | ".join(page.locator("[data-testid=job-log-missing]").all_inner_texts())
         check(f"{name}: a group pop-up says why each item has no log",
@@ -7449,18 +7449,18 @@ def pihole_frame_checks(browser, url):
 def group_log_checks(browser, url):
     """#283: a grouped job's pop-up lists each item with its status, last run and its own saved log, or the
     plain reason none can be read. One log opens at a time. Sample names only; replies are mocked here."""
-    group = {"name": "Lab checks", "kind": "automation", "source": None, "what": "Sample checks.", "runs_on": "lab host",
+    group = {"name": "Sample group", "kind": "automation", "source": None, "what": "Sample checks.", "runs_on": "lab host",
              "schedule": "", "destination": "", "note": "", "index": 0, "state": "failed", "words": "Failed: 1 of 3", "age": 7200,
-             "items": [{"name": "dns-check", "schedule": "every hour", "words": "OK", "state": "ok", "age": 7200, "restore": None},
-                       {"name": "ssh-reachable", "schedule": "every hour", "words": "Failed", "state": "failed", "age": 7200, "restore": None},
-                       {"name": "disk-smart", "schedule": "every day", "words": "Not checked", "state": "not_checked", "age": None, "restore": None}],
+             "items": [{"name": "sample-one", "schedule": "every hour", "words": "OK", "state": "ok", "age": 7200, "restore": None},
+                       {"name": "sample-two", "schedule": "every hour", "words": "Failed", "state": "failed", "age": 7200, "restore": None},
+                       {"name": "sample-three", "schedule": "every day", "words": "Not checked", "state": "not_checked", "age": None, "restore": None}],
              "restore": None}
-    reply = {"name": "Lab checks", "log": None, "truncated": False, "task": None, "message": None, "items": [
-        {"name": "dns-check", "log": ["INFO: 12 of 12 names", "[line removed: it may hold a secret]", "INFO: all matched"], "truncated": False,
+    reply = {"name": "Sample group", "log": None, "truncated": False, "task": None, "message": None, "items": [
+        {"name": "sample-one", "log": ["INFO: 12 of 12 names", "[line removed: it may hold a secret]", "INFO: all matched"], "truncated": False,
          "message": None, "status": "OK", "state": "ok", "age": 7200, "result": "12 of 12 names", "task": None},
-        {"name": "ssh-reachable", "log": ["INFO: connect timed out after 10 s"], "truncated": False,
+        {"name": "sample-two", "log": ["INFO: connect timed out after 10 s"], "truncated": False,
          "message": None, "status": "Failed", "state": "failed", "age": 7200, "result": "timed out", "task": None},
-        {"name": "disk-smart", "log": None, "truncated": False, "task": None, "status": "Not checked", "state": "not_checked", "age": None,
+        {"name": "sample-three", "log": None, "truncated": False, "task": None, "status": "Not checked", "state": "not_checked", "age": None,
          "message": "No log has been saved for the last run yet."}]}
     for width, label in ((1280, "desktop"), (390, "phone")):
         ctx, page, errors = new_page(browser, width, 900, theme="dark")
@@ -7468,12 +7468,12 @@ def group_log_checks(browser, url):
         page.route("**/api/jobs/0/log", lambda route, request: route.fulfill(json=reply))
         page.goto(url + "#backups")
         page.wait_for_selector("article.job")
-        page.locator(".job", has_text="Lab checks").click()
+        page.locator(".job", has_text="Sample group").click()
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-missing]")
         dialog = page.locator("#job-log-dialog")
         text = dialog.inner_text()
         check(f"group logs {label}: every item is listed with its status and last run",
-              all(name in text for name in ("dns-check", "ssh-reachable", "disk-smart")) and "last run" in text, text[:160])
+              all(name in text for name in ("sample-one", "sample-two", "sample-three")) and "last run" in text, text[:160])
         lasts = [t.strip() for t in page.locator("[data-testid=item-last-run]").all_inner_texts()]
         check(f"group logs {label}: each item reads Last run: <age>, <result>, or Not read",
               len(lasts) == 3 and lasts[0].startswith("Last run:") and "12 of 12 names" in lasts[0]

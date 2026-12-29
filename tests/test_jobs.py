@@ -301,28 +301,28 @@ def test_grouped_job_returns_each_items_own_log(tmp_path):
     """#283: a group's log reply has one entry per item, each read from its own saved log. One bad item does not hide the rest."""
     now = time.time()
     status = {"generated": now, "jobs": {
-        "Lab checks/dns-check": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "words": "12 of 12 names", "log_file": "dns.log"},
-        "Lab checks/ssh-reachable": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
-        "Lab checks/disk-smart": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
-        "Lab checks/vm-inventory": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
+        "Sample group/sample-one": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "words": "12 of 12 names", "log_file": "dns.log"},
+        "Sample group/sample-two": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
+        "Sample group/sample-three": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
+        "Sample group/sample-four": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
     }}
     (tmp_path / "job-status.json").write_text(json.dumps(status))
     logs = tmp_path / "job-logs"
     logs.mkdir()
     (logs / "dns.log").write_text("INFO: 12 of 12 names\npassword=VALUE\n")
     (logs / "ssh.log").write_text("connect timed out\n")
-    group = {"name": "Lab checks", "kind": "automation", "items": [{"name": n} for n in
-             ("dns-check", "ssh-reachable", "disk-smart", "vm-inventory")]}
+    group = {"name": "Sample group", "kind": "automation", "items": [{"name": n} for n in
+             ("sample-one", "sample-two", "sample-three", "sample-four")]}
     (tmp_path / "backup_jobs.json").write_text(json.dumps({"jobs": [group]}))
     client = client_for(tmp_path, healthy_routes(), tmp_path / "backup_jobs.json", logs_dir=logs)
     reply = client.get("/api/jobs/0/log").json()
     rows = {row["name"]: row for row in reply["items"]}
-    assert rows["dns-check"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
-    assert rows["dns-check"]["state"] == "ok" and rows["dns-check"]["task"]["status"] == "OK"
-    assert rows["dns-check"]["result"] == "12 of 12 names" and rows["vm-inventory"]["result"] == ""
-    assert rows["ssh-reachable"]["log"] == ["connect timed out"] and rows["ssh-reachable"]["state"] == "failed"
-    assert rows["disk-smart"]["log"] is None and "has not run yet" in rows["disk-smart"]["message"]
-    assert rows["vm-inventory"]["log"] is None and "No log has been saved" in rows["vm-inventory"]["message"]
+    assert rows["sample-one"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
+    assert rows["sample-one"]["state"] == "ok" and rows["sample-one"]["task"]["status"] == "OK"
+    assert rows["sample-one"]["result"] == "12 of 12 names" and rows["sample-four"]["result"] == ""
+    assert rows["sample-two"]["log"] == ["connect timed out"] and rows["sample-two"]["state"] == "failed"
+    assert rows["sample-three"]["log"] is None and "has not run yet" in rows["sample-three"]["message"]
+    assert rows["sample-four"]["log"] is None and "No log has been saved" in rows["sample-four"]["message"]
 
 
 # #54: a job can name an extra Proxmox host; without a name it is the main host, as before.
