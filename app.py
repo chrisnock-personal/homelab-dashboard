@@ -2799,7 +2799,8 @@ def create_app(
 
     async def drive_check() -> None:
         """Reads the drives through the same cached disk_smart call the page uses (#19), and sends one ntfy
-        message per change in a drive's problems. A failed read changes nothing."""
+        message per change in a drive's problems. A failed read changes nothing, and a change is kept only once
+        its message was delivered, so a failed send is tried again at the next check."""
         try:
             result = await asyncio.to_thread(disk_smart)
         except Exception as exc:  # Proxmox not set up or not answering: keep the last known state
@@ -2812,12 +2813,14 @@ def create_app(
             device = change["device"]
             if change["event"] == "down":
                 title, priority, tags = f"Drive {device} needs attention", "high", "warning"
-                message = f"{device}: {change['text']}."
+                message = f"{device}: {change['text']}"
             else:
                 title, priority, tags = f"Drive {device} is back within limits", "default", "white_check_mark"
                 message = f"{device} is {change['text']}."
             sent, reason = await alerts.deliver(title, message, priority=priority, tags=tags)
             alert_log.record(f"Drive {device}", change["event"], sent, reason)  # never raises
+            if sent:
+                drive_state.confirm(change)
 
     async def drive_watch() -> None:
         await asyncio.sleep(60)  # not at start-up, when the page is still loading
