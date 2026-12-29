@@ -747,6 +747,44 @@ def compact_checks(browser, url):
     ctx.close()
 
 
+def host_report_frame_checks(browser):
+    """Full report (#336 follow-up): the "Full report" frame in Hourly checks shows the copied report from the real app, with the
+    app's own response headers (not a stub). The frame is same-origin (sandbox allow-same-origin), so same-origin framing must be allowed."""
+    folder = tempfile.TemporaryDirectory()
+    root = pathlib.Path(folder.name)
+    (root / "last-status.json").write_text(json.dumps({"checked": int(time.time()) - 900, "hosts": {"pi-01": [], "pihole2": ["sensor offline"]}}), encoding="utf-8")
+    (root / "report").mkdir()
+    (root / "report" / "index.html").write_text("<!doctype html><html><body><h1>Sample host report</h1><p>No scripts run here.</p></body></html>", encoding="utf-8")
+    saved = os.environ.get("HOST_REPORT_DIR")
+    os.environ["HOST_REPORT_DIR"] = str(root)
+    site = None
+    try:
+        site = RealApp()
+        ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+        page.goto(site.url + "#infrastructure")
+        page.wait_for_function("document.querySelector('#hosthealth-full') && !document.querySelector('#hosthealth-full').hidden", timeout=15000)
+        page.locator("#hosthealth-full > summary").click()
+        shown = False
+        try:
+            page.frame_locator("#hosthealth-frame").locator("h1", has_text="Sample host report").wait_for(state="visible", timeout=8000)
+            shown = True
+        except Exception:
+            pass
+        check("hourly full report: the copied report shows inside its frame", shown, "; ".join(e for e in errors if "503" not in e)[:200])
+        # The test app has no Proxmox, so its /api/vms, /api/disks and similar answer 503; that is expected here.
+        real = [e for e in errors if not e.startswith("Failed to load resource: the server responded with a status of 503")]
+        check("hourly full report: no console errors (the 503s from the Proxmox-less test app are ignored)", not real, "; ".join(real)[:200])
+        ctx.close()
+    finally:
+        if site is not None:
+            site.stop()
+        if saved is None:
+            os.environ.pop("HOST_REPORT_DIR", None)
+        else:
+            os.environ["HOST_REPORT_DIR"] = saved
+        folder.cleanup()
+
+
 class RealApp:
     """The real app in a new empty folder, with fast status checks. Nothing outside this computer is contacted."""
 
@@ -7735,6 +7773,7 @@ def main():
             "linux": lambda: linux_checks(browser, url),
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
+            "hosthealth-frame": lambda: host_report_frame_checks(browser),
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
             "heading-items": lambda: heading_items_checks(browser, url),

@@ -139,6 +139,14 @@ def test_page_route_is_sent_with_the_sandbox_policy(client):
     csp = res.headers["content-security-policy"]
     assert "default-src 'none'" in csp and "sandbox" in csp and "script-src" not in csp
     assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in csp
+
+
+def test_other_pages_still_refuse_to_be_framed(client):
+    http, _ = client
+    res = http.get("/api/host-report")
+    assert res.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
 
 
 def test_routes_refuse_a_visitor_who_is_not_signed_in(client):

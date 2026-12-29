@@ -82,9 +82,11 @@ def read_page(folder: Path) -> bytes | None:
     return _read_capped(folder / "report" / "index.html", MAX_PAGE)
 
 
-# Sent with the page: no scripts, no network, no frames, no forms; styles and data images only.
+# Sent with the page: no scripts, no network, no forms; styles and data images only. The only frame allowed is the
+# dashboard's own "Full report" frame (same origin), so framing is SAMEORIGIN here, not DENY as on the other pages.
 PAGE_HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; sandbox",
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
     "Cache-Control": "no-store",
 }
