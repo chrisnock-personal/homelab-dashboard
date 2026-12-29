@@ -952,6 +952,48 @@ def backups_checks(browser, url):
     ctx.close()
 
 
+def vm_host_backup_checks(browser, url):
+    """Backups are matched on host and VM ID (#54): the same VM ID on two hosts is two VMs, and a host
+    whose backups cannot be read makes its VMs unknown, never OK. Sample data only, two fake hosts."""
+    def vm(vmid, name, host=None):
+        row = {"vmid": vmid, "name": name, "status": "running", "cpu": 0.5, "mem": 2, "maxmem": 8, "uptime": 4000,
+               "mem_source": "proxmox", "mem_stale": False, "mem_age": None}
+        return {**row, "host": host} if host else row
+
+    def backup(vmid, state, host=None, age=None):
+        return {"vmid": vmid, "host": host, "state": state, "age": age, "failed_age": None, "running": False}
+
+    vms = [vm(101, "vm_main"), vm(101, "vm_two", "pve2"), vm(205, "vm_pve2_b", "pve2"), vm(301, "vm_pve3", "pve3")]
+    backups = {"items": [
+        backup(101, "ok", None, 3600),            # main host's 101: OK
+        backup(101, "none", "pve2"),              # pve2's 101 has no backup: must not borrow the main host's OK
+        backup(205, "ok", "pve2", 7200),
+        backup(301, "ok", None, 3600),            # main host's 301 is OK
+        backup(None, "unknown", "pve3"),          # pve3 cannot be read: its 301 is unknown, not the main host's OK
+    ]}
+    ctx, page, errors = new_page(browser, 1280, 900, theme="dark")
+    install_routes(page, overrides={"/api/vms": vms, "/api/backups": backups})
+    page.goto(url + "#vms")
+    page.wait_for_selector("#vms-body .backup")
+    words = page.evaluate("""(name) => {
+        const els = [...document.querySelectorAll('#vms-body *')].filter(el => el.innerText && el.innerText.includes(name)
+            && el.querySelectorAll('.backup').length === 1);
+        els.sort((a, b) => a.innerText.length - b.innerText.length);
+        return els.length ? els[0].querySelector('.backup').textContent : null;
+    }""", "vm_main")
+    check("vm-host-backups: the main host's VM shows its own backup", words is not None and "old" in words, str(words))
+    for name, want, bad in (("vm_two", "No backup found", "old"), ("vm_pve2_b", "old", "unknown"), ("vm_pve3", "Backup state unknown", " old")):
+        shown = page.evaluate("""(name) => {
+            const els = [...document.querySelectorAll('#vms-body *')].filter(el => el.innerText && el.innerText.includes(name)
+                && el.querySelectorAll('.backup').length === 1);
+            els.sort((a, b) => a.innerText.length - b.innerText.length);
+            return els.length ? els[0].querySelector('.backup').textContent : null;
+        }""", name) or ""
+        check(f"vm-host-backups: {name} shows its own host's backup state", want in shown and bad not in shown, shown)
+    check("vm-host-backups: no console errors", not errors, "; ".join(errors)[:200])
+    ctx.close()
+
+
 def alert_history_checks(browser, url):
     """Issue #63: Settings > Down alerts shows the last 30 days, with the summary, filters and failed sends with their reason. Sample data only."""
     site = RealApp()
@@ -7679,6 +7721,7 @@ def main():
             "infra": lambda: infra_layout_checks(browser, url),
             "when-words": lambda: when_words_checks(browser, url),
             "vm-pair": lambda: vm_pair_checks(browser, url),
+            "vm-host-backups": lambda: vm_host_backup_checks(browser, url),
             "folded": lambda: folded_card_checks(browser, url),
             "folded-states": lambda: folded_state_checks(browser, url),
             "jobs": lambda: backups_checks(browser, url),
