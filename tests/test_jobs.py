@@ -322,3 +322,38 @@ def test_grouped_job_returns_each_items_own_log(tmp_path):
     assert rows["ssh-reachable"]["log"] == ["connect timed out"] and rows["ssh-reachable"]["state"] == "failed"
     assert rows["disk-smart"]["log"] is None and "does not keep a log" in rows["disk-smart"]["message"]
     assert rows["vm-inventory"]["log"] is None and "No log has been saved" in rows["vm-inventory"]["message"]
+
+
+# #54: a job can name an extra Proxmox host; without a name it is the main host, as before.
+def test_job_host_is_optional_and_defaults_to_the_main_host(tmp_path):
+    jobs_list = jobs.load_jobs(write(tmp_path, VM_JOB, {**VM_JOB, "name": "Lab VMs", "host": "lab-b"}))
+    assert [job["host"] for job in jobs_list] == [None, "lab-b"]
+
+
+@pytest.mark.parametrize("entry", [
+    {"name": "Bad", "source": jobs.PROXMOX, "host": "  "},
+    {"name": "Bad", "source": jobs.PROXMOX, "host": "192.0.2.30"},
+    {"name": "Bad", "source": jobs.PROXMOX, "host": 7},
+    {"name": "Bad", "host": "lab-b"},
+])
+def test_bad_job_host_is_refused(tmp_path, entry):
+    with pytest.raises(jobs.JobsError):
+        jobs.load_jobs(write(tmp_path, entry))
+
+
+def test_host_rows_pick_only_the_jobs_host():
+    items = [{"host": None, "vmid": 101}, {"host": "lab-b", "vmid": 101}, {"host": "lab-b", "vmid": 102}]
+    assert jobs.host_rows(items, None) == [{"host": None, "vmid": 101}]
+    assert [row["vmid"] for row in jobs.host_rows(items, "lab-b")] == [101, 102]
+    assert jobs.host_rows(items, "lab-z") == []
+    assert jobs.host_rows(None, "lab-b") is None
+
+
+def test_job_on_a_host_with_no_rows_is_not_checked_and_main_job_is_unchanged(tmp_path):
+    routes = healthy_routes()
+    lab = {**VM_JOB, "name": "Lab VMs", "host": "lab-z"}
+    alone = client_for(tmp_path, routes, write(tmp_path, VM_JOB)).get("/api/jobs").json()["jobs"]
+    got = client_for(tmp_path, routes, write(tmp_path, VM_JOB, lab)).get("/api/jobs").json()["jobs"]
+    assert got[0] == alone[0]
+    assert got[1]["state"] == "not_checked"
+    assert got[1]["schedule"] == "Not read (listed: Weekly)"

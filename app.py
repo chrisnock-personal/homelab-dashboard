@@ -2595,24 +2595,29 @@ def create_app(
             return {"configured": True, "error": str(exc), "jobs": []}
         if listed is None:
             return {"configured": False, "error": None, "jobs": []}
-        vm_rows = None
+        all_rows = None
         if any(job["source"] == jobs.PROXMOX for job in listed):
             try:
-                vm_rows = [b for b in list_backups()["items"] if b["host"] is None]
+                all_rows = list_backups()["items"]
             except HTTPException:
                 pass  # shown as old data
         now = time.time()
         entries, status_problem = jobs.load_status(job_status_file, now)
         manual, manual_problem = restore_store.load()  # the dashboard's own restore tests (#133 step 3)
         unread = manual_problem is not None
-        live = {}
-        if any(job["source"] == jobs.PROXMOX for job in listed):
-            live = {**jobs.proxmox_status(vm_rows), **proxmox_runs(vm_rows is not None)}
+        main_live = {}
+        if any(job["source"] == jobs.PROXMOX and job["host"] is None for job in listed):
+            main_live = {**jobs.proxmox_status(jobs.host_rows(all_rows, None)), **proxmox_runs(all_rows is not None)}
         out = []
         for job in listed:
             if job["source"] != jobs.PROXMOX:
                 out.append(jobs.with_status(job, entries, now, manual, unread))
                 continue
+            if job["host"] is None:
+                live = main_live
+            else:  # #54: an extra host's VMs; its schedule and runs are not read here
+                live = {**jobs.proxmox_status(jobs.host_rows(all_rows, job["host"])),
+                        "schedule": None, "retention": None, "next_run": None, "last_run": None}
             # A schedule Proxmox refuses to give is said to be unread; the hand-written one is not passed off as it.
             schedule = live["schedule"]
             if schedule is None:

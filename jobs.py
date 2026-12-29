@@ -72,6 +72,13 @@ def load_jobs(path: Path) -> Optional[list[dict[str, Any]]]:
         job["source"] = row.get("source")
         if job["source"] not in (None, PROXMOX):
             raise JobsError(f'backup_jobs.json: job {number} has an unknown source; only "{PROXMOX}" can be read')
+        job["host"] = None  # the main Proxmox host; a name reads that extra host's VMs instead (#54)
+        if row.get("host") is not None:
+            if job["source"] != PROXMOX:
+                raise JobsError(f'backup_jobs.json: job {number} has a host, which needs source "{PROXMOX}"')
+            job["host"] = _text(row["host"], f"job {number} host").strip()
+            if not job["host"]:
+                raise JobsError(f"backup_jobs.json: job {number} host must not be empty")
         items = row.get("items", [])
         if not isinstance(items, list) or len(items) > MAX_JOBS:
             raise JobsError(f"backup_jobs.json: job {number} items must be a list")
@@ -117,6 +124,13 @@ def proxmox_last_run(tasks: list[dict[str, Any]], now: float) -> Optional[dict[s
             words = "OK" if status == "OK" else "warnings" if status.startswith("WARNINGS") else "failed"
             return {"age": max(0, round(now - task["starttime"])), "words": words}
     return None
+
+
+def host_rows(items: Optional[list[dict[str, Any]]], host: Optional[str]) -> Optional[list[dict[str, Any]]]:
+    """The VM rows one job reads: the main host's (host None) unless the job names an extra host. None stays None."""
+    if items is None:
+        return None
+    return [row for row in items if row.get("host") == host]
 
 
 def proxmox_status(rows: Optional[list[dict[str, Any]]]) -> dict[str, Any]:
