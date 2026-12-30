@@ -667,6 +667,7 @@ def normalize_storage(s: dict[str, Any]) -> Optional[dict[str, Any]]:
         "type": s.get("type") or None,
         "content": s.get("content") or None,
         "active": bool(s.get("active")),
+        "shared": bool(s.get("shared")),  # Proxmox's "shared" flag: the same pool on more than one host (#356)
         "total_gb": round(total / GIB, 1) if has_total else None,
         "used_gb": round(used / GIB, 1) if isinstance(used, (int, float)) and has_total else None,
         "used_pct": round(used / total * 100, 1) if isinstance(used, (int, float)) and has_total else None,
@@ -1653,26 +1654,23 @@ def create_app(
     def list_host_rows():
         """One row per Proxmox host: the main host, then each PVE_EXTRA_HOSTS host (#354). Each row has its own status
         and VM counts. A host that cannot be read says why in its own row; the other rows still show."""
-        try:
-            vms = list_main_vms()
-        except HTTPException:
-            vms = []
-        extra_vms, _ = list_extra_vms()
-        vms = vms + extra_vms
-        targets = [(None, settings.pve_node)] + [(item.name, item.name) for item in settings.extra_pve_hosts]
+        # VM counts come from Proxmox's own VM list only. The in-guest memory reads over SSH are not needed here (#356).
         rows = []
-        for key, label in targets:
-            name = key or DEFAULT_PVE_HOST
-            machines = [v for v in vms if v.get("host") == name and v.get("type") != "lxc"]
-            row = {"key": name, "name": label, "ok": False, "error": None, "cpu": None, "uptime": None,
+        for key, target, label in host_targets():
+            row = {"key": key, "name": label, "ok": False, "error": None, "cpu": None, "uptime": None,
                    "mem_used": None, "mem_total": None, "disk_used": None, "disk_total": None,
-                   "vms_running": sum(1 for v in machines if v["status"] == "running"), "vms_total": len(machines)}
+                   "vms_running": None, "vms_total": None}
             try:
-                d = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT, host=key) or {}
+                d = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT, host=target) or {}
             except HTTPException as exc:
-                row.update(error=str(exc.detail), vms_running=None, vms_total=None)
+                row.update(error=str(exc.detail))
                 rows.append(row)
                 continue
+            try:
+                guests = [g for g in (pve_call("GET", "/nodes/{node}/qemu", HINT_SYS_AUDIT, host=target) or []) if isinstance(g, dict)]
+                row.update(vms_running=sum(1 for g in guests if g.get("status") == "running"), vms_total=len(guests))
+            except HTTPException:
+                pass  # the counts stay unknown (None); the host's own figures still show
             rootfs = d.get("rootfs", {}) or {}
             mem = d.get("memory", {}) or {}
             row.update(ok=True, cpu=round((d.get("cpu") or 0) * 100, 1), uptime=d.get("uptime") or 0,
@@ -2777,43 +2775,69 @@ def create_app(
         name = status.get("name") or f"vm-{vmid}"
         return history.build_history("vm", name, status.get("status") or "unknown", window, avg, mx, history.vm_live(status))
 
+    def host_targets() -> list[tuple[str, Optional[str], str]]:
+        """Each Proxmox host as (key, pve_call host, node label): the main host, then each PVE_EXTRA_HOSTS host (#356)."""
+        return [(DEFAULT_PVE_HOST, None, settings.pve_node)] + [(item.name, item.name, item.name) for item in settings.extra_pve_hosts]
+
+    def per_host(read) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Runs read(target, label) for every host and tags each item with its host. Returns (items, hosts). A host that
+        fails says why in its own entry; the other hosts still show (#356)."""
+        items: list[dict[str, Any]] = []
+        hosts: list[dict[str, Any]] = []
+        first_error: Optional[HTTPException] = None
+        for key, target, label in host_targets():
+            entry: dict[str, Any] = {"key": key, "name": label, "ok": True, "error": None}
+            try:
+                rows = read(target, label)
+            except HTTPException as exc:
+                entry.update(ok=False, error=str(exc.detail))
+                first_error = first_error or exc
+            else:
+                items.extend({**r, "host": key, "host_name": label} for r in rows)
+            hosts.append(entry)
+        if first_error is not None and not items and all(not h["ok"] for h in hosts):
+            raise first_error  # every host failed: the same status and reason as before, for one host or many
+        return items, hosts
+
     @app.get("/api/disks")
     def list_disks():
-        """Read-only. Lists every disk Proxmox returns; nothing is hard-coded."""
-        # include-partitions=1 adds each partition as its own entry (type "partition", parent = disk path).
-        data = pve_call("GET", "/nodes/{node}/disks/list?include-partitions=1", HINT_SYS_AUDIT) or []
-        rows = [d for d in data if isinstance(d, dict)]
-        parts: dict[str, list[dict[str, Any]]] = {}
-        for d in rows:
-            if d.get("type") == "partition" and d.get("parent"):
-                parts.setdefault(str(d["parent"]), []).append(d)
-        disks = [d for d in rows if d.get("type") != "partition"]
-        return {"items": [normalize_disk(d, parts.get(str(d.get("devpath")), [])) for d in disks]}
+        """Read-only. Lists every disk Proxmox returns for each host; nothing is hard-coded."""
+        def read(target, label):
+            # include-partitions=1 adds each partition as its own entry (type "partition", parent = disk path).
+            data = pve_call("GET", "/nodes/{node}/disks/list?include-partitions=1", HINT_SYS_AUDIT, host=target) or []
+            rows = [d for d in data if isinstance(d, dict)]
+            parts: dict[str, list[dict[str, Any]]] = {}
+            for d in rows:
+                if d.get("type") == "partition" and d.get("parent"):
+                    parts.setdefault(str(d["parent"]), []).append(d)
+            disks = [d for d in rows if d.get("type") != "partition"]
+            return [normalize_disk(d, parts.get(str(d.get("devpath")), [])) for d in disks]
+        items, hosts = per_host(read)
+        return {"items": items, "hosts": hosts}
 
-    smart_cache: dict[tuple[str, str], tuple[float, dict[str, Any], float]] = {}
+    smart_cache: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]], float]] = {}
 
-    def smart_of(device: str) -> dict[str, Any]:
+    def smart_of(device: str, target: Optional[str]) -> dict[str, Any]:
         """One disk's SMART reading. "access" says why there is no value: refused (403, a permission), failed (any other
         error, such as a timeout), or no_value (the read worked but had no temperature or hours). Never a guess.
         `device` is the full path (/dev/sda); Proxmox answers HTTP 400 to a bare name (#19)."""
         try:
-            payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(device, safe='/')}", HINT_SYS_AUDIT)
+            payload = pve_call("GET", f"/nodes/{{node}}/disks/smart?disk={quote(device, safe='/')}", HINT_SYS_AUDIT, host=target)
         except HTTPException as exc:
             access = "refused" if exc.status_code == 403 else "failed"
             return {**smart_health.not_reported(str(exc.detail)), "access": access}
         reading = smart_health.parse(payload)
         return {**reading, "access": "ok" if reading["state"] == "ok" else "no_value"}
 
-    @app.get("/api/disks/smart")
-    def disk_smart():
-        """Read-only. Temperature, power-on hours and error counts per disk. Kept for 30 minutes, so the disks are
-        not asked on every refresh. Each read may wake a spun-down disk; that is not verified on these disks.
-        A result where every read failed is not kept; one with any failed read is kept for a minute only."""
-        target = (settings.pve_host, settings.pve_node)
-        cached = smart_cache.get(target)
+    def smart_read(target: Optional[str], label: str) -> list[dict[str, Any]]:
+        """One host's SMART readings. Kept for 30 minutes per host, so the disks are not asked on every refresh. Each
+        read may wake a spun-down disk; that is not verified on these disks. A host where every read failed is not kept;
+        one with any failed read is kept for a minute only."""
+        cache_key = (target or DEFAULT_PVE_HOST, settings.pve_host, label)
+        cached = smart_cache.get(cache_key)
         if cached and time.monotonic() - cached[0] < cached[2]:
             return cached[1]
-        listed = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT) or []
+        listed = pve_call("GET", "/nodes/{node}/disks/list", HINT_SYS_AUDIT, host=target) or []
         items: list[dict[str, Any]] = []
         for d in listed:
             if not isinstance(d, dict) or d.get("type") == "partition":
@@ -2825,38 +2849,42 @@ def create_app(
             if not (isinstance(device, str) and re.fullmatch(r"/dev/[a-zA-Z0-9/]+", device)):
                 reading = {**smart_health.not_reported("Disk path is not usable"), "access": "unusable"}
             else:
-                reading = smart_of(device)
+                reading = smart_of(device, target)
             items.append({"device": device, "kind": kind, "limit_c": limit,
                           "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
                           **reading})
-        result = {"items": items, "checked_at": datetime.now(timezone.utc).isoformat()}
         failed = [i for i in items if i["access"] == "failed"]
         if not (items and len(failed) == len(items)):
             keep_seconds = 60 if failed else 1800  # a partly failed result is tried again within a minute
-            smart_cache[target] = (time.monotonic(), result, keep_seconds)
-        return result
+            smart_cache[cache_key] = (time.monotonic(), items, keep_seconds)
+        return items
 
-    forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+    @app.get("/api/disks/smart")
+    def disk_smart():
+        """Read-only. Temperature, power-on hours and error counts per disk, for each host."""
+        items, hosts = per_host(smart_read)
+        return {"items": items, "hosts": hosts, "checked_at": datetime.now(timezone.utc).isoformat()}
 
-    def forecast_of(path: str, hint: str, used_key: str, total_key: str) -> dict[str, Any]:
+    forecast_cache: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+    def forecast_of(path: str, hint: str, used_key: str, total_key: str, target: Optional[str]) -> dict[str, Any]:
         """One forecast, or "not_checked" with the reason when the history cannot be read."""
         try:
-            rows = pve_call("GET", f"{path}?timeframe=month&cf=AVERAGE", hint)
+            rows = pve_call("GET", f"{path}?timeframe=month&cf=AVERAGE", hint, host=target)
         except HTTPException as exc:
             return {"state": "not_checked", "days": None, "basis_days": 0, "reason": str(exc.detail)}
         return diskforecast.forecast(diskforecast.points(rows if isinstance(rows, list) else [], used_key, total_key))
 
-    @app.get("/api/disks/forecast")
-    def disk_forecast():
-        """Read-only. When the system disk and each pool will be full, kept for 30 minutes."""
-        target = (settings.pve_host, settings.pve_node)
-        cached = forecast_cache.get(target)
+    def forecast_read(target: Optional[str], label: str) -> dict[str, Any]:
+        """One host's forecasts, kept for 30 minutes. A result with any failed read is tried again next time."""
+        cache_key = (target or DEFAULT_PVE_HOST, settings.pve_host, label)
+        cached = forecast_cache.get(cache_key)
         if cached and time.monotonic() - cached[0] < 1800:
             return cached[1]
-        system = forecast_of("/nodes/{node}/rrddata", HINT_SYS_AUDIT, "rootused", "roottotal")
+        system = forecast_of("/nodes/{node}/rrddata", HINT_SYS_AUDIT, "rootused", "roottotal", target)
         pools: dict[str, dict[str, Any]] = {}
         try:
-            listed = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
+            listed = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE, host=target) or []
             listed_ok = True
         except HTTPException:
             listed, listed_ok = [], False  # pools are unknown, not empty
@@ -2864,26 +2892,43 @@ def create_app(
             name = str(item.get("storage") or "") if isinstance(item, dict) else ""
             if name and item.get("active"):
                 pools[name] = forecast_of(f"/nodes/{{node}}/storage/{quote(name, safe='')}/rrddata",
-                                          HINT_DATASTORE, "used", "total")
+                                          HINT_DATASTORE, "used", "total", target)
         result = {"system": system, "pools": pools, "pools_listed": listed_ok}
         failed = (not listed_ok or system["state"] == "not_checked"
                   or any(p["state"] == "not_checked" for p in pools.values()))
-        if not failed:  # a result with any failed read is tried again next time
-            forecast_cache[target] = (time.monotonic(), result)
+        if not failed:
+            forecast_cache[cache_key] = (time.monotonic(), result)
         return result
+
+    @app.get("/api/disks/forecast")
+    def disk_forecast():
+        """Read-only. When the system disk and each pool will be full, for each host. Kept for 30 minutes."""
+        hosts: list[dict[str, Any]] = []
+        for key, target, label in host_targets():
+            entry: dict[str, Any] = {"key": key, "name": label, "ok": True, "error": None}
+            try:
+                entry.update(forecast_read(target, label))
+            except HTTPException as exc:
+                entry.update(ok=False, error=str(exc.detail), system=None, pools={}, pools_listed=False)
+            hosts.append(entry)
+        main = hosts[0]  # the main host also stays at the top level, as before
+        return {"system": main.get("system"), "pools": main.get("pools", {}), "pools_listed": main.get("pools_listed", False),
+                "hosts": hosts}
 
     @app.get("/api/storage")
     def list_storage():
-        """Read-only. Proxmox lists only the storage this token can audit."""
-        data = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE) or []
-        items = [n for n in (normalize_storage(s) for s in data if isinstance(s, dict)) if n]
+        """Read-only. Proxmox lists only the storage this token can audit, for each host."""
+        def read(target, label):
+            data = pve_call("GET", "/nodes/{node}/storage", HINT_DATASTORE, host=target) or []
+            return [n for n in (normalize_storage(s) for s in data if isinstance(s, dict)) if n]
+        items, hosts = per_host(read)
         message = None
         if not items:
             message = (
                 "No storage is visible to this token. The token needs Datastore.Audit on /storage, "
                 "and only storage it can audit is listed."
             )
-        return {"items": items, "message": message}
+        return {"items": items, "hosts": hosts, "message": message}
 
     activity = ActionLog(activity_file)
 
