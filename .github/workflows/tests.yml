@@ -12,7 +12,8 @@ jobs:
       - run: python -m pytest -q
   browser:
     # The browser check (#142): the real page with stubbed API replies and sample data. No hosts, no secrets.
-    runs-on: ubuntu-latest
+    # Pinned: the browser install does not support the newer ubuntu-latest image yet.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
