@@ -18,8 +18,9 @@ def test_every_setting_has_one_place():
 
 def test_every_token_is_in_its_service_or_on_the_proxmox_page():
     cards = set(re.findall(r'secret: "(\w+)"', SERVICES)) - {"PIHOLE"}
-    assert cards | {"PVE_TOKEN_SECRET"} == set(secrets_store.SECRET_KEYS)
+    assert cards | {"PVE_TOKEN_SECRET", "DASHBOARD_READ_TOKEN"} == set(secrets_store.SECRET_KEYS)
     assert 'k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")' in PAGE
+    assert 'tokens(k => k === "DASHBOARD_READ_TOKEN")' in PAGE  # the read-only token sits on Access and names
 
 
 def test_every_service_says_what_it_drives():

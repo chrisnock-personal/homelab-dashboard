@@ -57,6 +57,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/vms/host-errors` | Signed in | The extra hosts, whether they are checked yet, and the ones that failed. |
 | POST | `/api/vms/{vmid}/{action}` | Signed in | Starts, stops, shuts down or reboots a VM. `action` is one of `start`, `stop`, `shutdown`, `reboot`. |
 | GET | `/api/host` | Signed in | The Proxmox host's CPU, memory and disk figures. |
+| GET | `/api/hosts` | Signed in | One row per Proxmox host (the main host, then each PVE_EXTRA_HOSTS host): its CPU, memory, disk and VM counts, or why it cannot be read. |
 | GET | `/api/storage` | Signed in | The storage this token can audit. |
 | GET | `/api/disks` | Signed in | Every disk Proxmox returns. |
 | GET | `/api/disks/forecast` | Signed in | When the system disk and each pool will be full. Kept for 30 minutes. |
@@ -65,6 +66,8 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/history/vms/{vmid}` | Signed in | One VM's CPU, memory, disk and network over the chosen window. |
 | GET | `/api/certificates` | Signed in | Days left on the Proxmox and https bookmark certificates, from the last daily check. |
 | GET | `/api/certificates/download` | Signed in | The public certificate (PEM) read by the last daily check, for a page on the list. `chain=true` adds the certificates the server sent with it. |
+| GET | `/api/local-ca/download` | Signed in | The local certificate authority (public root certificate only) as a DER `.crt` file. 404 when none is set. |
+| PUT | `/api/local-ca` | Admins | Body `{"pem": "..."}`: save the public root certificate of the local authority. A private key, a non-authority certificate or more than one certificate is refused with 400 and nothing is written. |
 | GET | `/api/backups` | Signed in | How old each VM's last good backup is, from Proxmox's backup tasks and logs. |
 
 ## Backups and jobs
