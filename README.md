@@ -1,38 +1,79 @@
 # Homelab dashboard
 
-A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts. You can start, stop and restart VMs and containers, and read container logs. It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
+A small web page and API that shows a Proxmox VE node (host, VMs, disks, storage) and Podman containers on remote hosts.
 
-**Warning: the 4-digit PIN is not strong protection.** It stops casual access on a shared screen. The whole dashboard needs a signed-in person: every tab, card, bookmark and family view is behind the sign-in, and the sign-in screen shows only the names and the PIN pad. Someone who can reach the port and guess a PIN can still get in, so run it only on a trusted network, and never expose it to the internet. **Stay logged in** is ticked by default: it keeps this device signed in for 30 days (saved on the server in `sessions.json`, beside `people.json`, mode 600, tokens stored as hashes), and each use gives it 30 days again. Untick it and the sign-in ends when the browser closes; the server also ends any sign-in after 12 hours without stay. The sign-in is kept per address: the same dashboard opened by another address or name (for example by IP and by host name) needs its own sign-in there. An admin's PIN reset ends that person's saved sessions.
+- You can start, stop and restart VMs and containers, and read container logs.
+- It opens on a Bookmarks tab with links to your other services, has a Services tab for Pi-hole, NZBGet, Sonarr/Radarr, Plex, Jellyfin, qBittorrent, Calibre and Music Assistant, a Smart home tab for Home Assistant, and the rest is on the Infrastructure tab.
+
+**Warning: the 4-digit PIN is not strong protection.** It stops casual access on a shared screen.
+
+- The whole dashboard needs a signed-in person: every tab, card, bookmark and family view is behind the sign-in, and the sign-in screen shows only the names and the PIN pad.
+- Someone who can reach the port and guess a PIN can still get in, so run it only on a trusted network, and never expose it to the internet.
+- **Stay logged in** is ticked by default: it keeps this device signed in for 30 days (saved on the server in `sessions.json`, beside `people.json`, mode 600, tokens stored as hashes), and each use gives it 30 days again.
+- Untick it and the sign-in ends when the browser closes; the server also ends any sign-in after 12 hours without stay.
+- The sign-in is kept per address: the same dashboard opened by another address or name (for example by IP and by host name) needs its own sign-in there. An admin's PIN reset ends that person's saved sessions.
 
 ![Dark overview with sample data](docs/screenshots/overview-dark.png)
 
 Screenshots use sample data with placeholder names and 192.0.2.x addresses. Light theme: [overview-light.png](docs/screenshots/overview-light.png). Phone width: [dark](docs/screenshots/phone-dark.png), [light](docs/screenshots/phone-light.png). Disk panel: [disk-detail-dark.png](docs/screenshots/disk-detail-dark.png).
 
 ## What it shows
-The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section. `/#services` opens **Services**, with the Pi-hole, NZBGet, Speedtest Tracker, Sonarr, Radarr, Plex, Jellyfin, qBittorrent, Calibre, Music Assistant and Internet speed cards that are set up, ordered by card size (the Speedtest Tracker card shows the newest test from the tracker, `SPEEDTEST_TRACKER_URL` and a write-only `SPEEDTEST_TRACKER_TOKEN`; the Internet speed card shows the `internet[]` readings from `smarthome.json` until the tracker is set up); card links such as `/#nzbget` open it at that card. `/#settings` opens Settings.
+The plain address opens [Bookmarks](#bookmarks), `/#infrastructure` opens **Infrastructure** (the tab was called Metrics; the older `/#metrics` address still opens it), described here, and section links such as `/#disks` open Infrastructure at that section.
 
-- **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it. Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used. Such a figure never raises a warning or an amber bar on its own. A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again. Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
+- `/#services` opens **Services**, with the Pi-hole, NZBGet, Speedtest Tracker, Sonarr, Radarr, Plex, Jellyfin, qBittorrent, Calibre, Music Assistant and Internet speed cards that are set up, ordered by card size (the Speedtest Tracker card shows the newest test from the tracker, `SPEEDTEST_TRACKER_URL` and a write-only `SPEEDTEST_TRACKER_TOKEN`; the Internet speed card shows the `internet[]` readings from `smarthome.json` until the tracker is set up); card links such as `/#nzbget` open it at that card. `/#settings` opens Settings.
+
+- **Memory**: a VM linked in `VM_MEMORY_HOSTS` shows the memory it uses inside, `MemTotal` minus `MemAvailable`, the same way the VM reports it.
+  - Other VMs show Proxmox's figure, labelled **includes cache**, because Proxmox counts file cache as used.
+  - Such a figure never raises a warning or an amber bar on its own.
+  - A failed or slow read keeps the last good reading marked **old** for up to an hour, then shows the Proxmox figure again.
+  - Each VM's API entry says which source it used (`mem_source`: `guest` or `proxmox`).
 - **Needs attention** strip: old, missing, failed or unreadable backups, certificates that end soon or have changed, memory at 90% or more (from inside the VM only, see Memory), storage at 90% or more, disks that report a failed health, and container hosts or sections that are not answering.
-Every **Needs attention** or **Failing** badge (cards, section headings and this strip) has a small **i** button. It opens a pop-up listing each item that needs attention, with the machine, the reason in plain words and a **Go to card** link where there is one. Keyboard works, Escape or Close closes it, and it does not open the card's history. Checks: `python3 tools/browser_check.py attention-reasons attention`.
+Every **Needs attention** or **Failing** badge (cards, section headings and this strip) has a small **i** button.
+
+- It opens a pop-up listing each item that needs attention, with the machine, the reason in plain words and a **Go to card** link where there is one.
+- Keyboard works, Escape or Close closes it, and it does not open the card's history.
+- Checks: `python3 tools/browser_check.py attention-reasons attention`.
 - **VM Hosts**: CPU, memory, system disk, VM and container counts.
 - **LXC containers** appear in the VM list, labelled **LXC** (read only: no start, stop or restart), with memory, disk, backup age, history and an All / VMs / LXC / Stopped filter. The token needs `VM.Audit` on `/vms` (the PVEAuditor role there; with privilege separation, on both the token and its user). Proxmox sends an empty list without it, so the page then says **LXC containers not checked**.
 - **Physical disks**: every disk Proxmox returns (never a hard-coded list). Click a row for details. Missing values show as "not reported". Temperature always shows **Not reported** for now.
 - **Full in about N days** (system disk and each storage pool): the trend over the last 14 days of Proxmox's own history, kept for 30 minutes. A single large write is left out, and a size change or a big clean-up starts again. No number with under 7 days (**Not enough history**) or without growth (**Not growing**); **Not checked** if Proxmox refuses the history. It is an estimate, not a promise.
 - **Storage space**: every storage pool the token can audit.
 - **Virtual machines**: start, reboot and shut down, each with a confirm dialog.
-- **Backups**: each VM shows how old its last good backup is, for example "Backed up 14 h ago". It turns amber after 2 days and red after 7 (`BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS`), or red with "No backup found". The dates come from Proxmox's backup tasks and their logs, so one failed VM in a job of several is noticed and shown as "Last try failed". A failed or running backup never counts. If something cannot be read, the line says "Backup state unknown". List VMs you leave out on purpose in `BACKUP_SKIP_VMS`.
-- **Certificates**: for Proxmox and every https bookmark, the days left, and whether the certificate is self-signed or signed by a known authority. Amber under 30 days, red under 7 or expired (`CERT_WARN_DAYS`, `CERT_BAD_DAYS`). Self-signed is normal in a homelab and is not a warning. A self-signed or privately signed certificate that **changed** is pointed out for 14 days, and so is a name or address that is not in the certificate. Read about once a day, again after an hour if a page gave no answer, and at once for a new bookmark. Bookmarks with the online check switched off are left alone.
+- **Backups**: each VM shows how old its last good backup is, for example "Backed up 14 h ago".
+  - It turns amber after 2 days and red after 7 (`BACKUP_WARN_DAYS`, `BACKUP_BAD_DAYS`), or red with "No backup found".
+  - The dates come from Proxmox's backup tasks and their logs, so one failed VM in a job of several is noticed and shown as "Last try failed". A failed or running backup never counts.
+  - If something cannot be read, the line says "Backup state unknown". List VMs you leave out on purpose in `BACKUP_SKIP_VMS`.
+- **Certificates**: for Proxmox and every https bookmark, the days left, and whether the certificate is self-signed or signed by a known authority.
+  - Amber under 30 days, red under 7 or expired (`CERT_WARN_DAYS`, `CERT_BAD_DAYS`). Self-signed is normal in a homelab and is not a warning.
+  - A self-signed or privately signed certificate that **changed** is pointed out for 14 days, and so is a name or address that is not in the certificate.
+  - Read about once a day, again after an hour if a page gave no answer, and at once for a new bookmark.
+  - Bookmarks with the online check switched off are left alone.
 - **Containers**: every container on each host, including stopped ones. Published ports are links. Start, restart, stop and logs, with a log viewer (pause, line count, refresh every 3 s). CPU is the use now, measured between two readings (100% is one processor core), so it shows "–" until the second refresh.
-- **Container history:** clicking an app container (or pressing Enter or Space on it) opens the same over-time pop-up as a VM: CPU, Memory, Disk and Network with **Hour**, **Day**, **Week**, **Month** and **Year** choices. The solid line is the average and the dashed line the peak. Disk and network are rates worked out from Podman's running totals; a restart or a gap leaves no value, shown as "no data", never a zero. The server samples each container host every 5 minutes, whether or not a page is open, and keeps the readings in `container-memory.db` next to the app (not committed): raw points for 7 days, then hourly average and peak, and nothing older than a year. The size is capped by `CONTAINER_HISTORY_CAP_MB` (Settings, Hosts; default 200 MB, 20 to 10240): when full, the oldest points go first. `GET /api/container-history?host=…&name=…&range=hour|day|week|month|year` returns the kept points and needs sign-in. Run the checks with `python3 tools/browser_check.py container-history` and the unit tests with `python3 -m pytest tests/test_container_history.py`.
-- **Container image updates** (on the Services tab, with the Proxmox updates card): for each container host, whether a newer image exists in its registry. The check runs about once a day, over the existing SSH connection: it reads each image's local digest and sends one HEAD request to the registry. Nothing is pulled, and nothing is changed. Pinned tags (such as `16.2`) and locally built images say so and are not asked about. Private registries, rate limits and offline registries show **Can't check** with the reason. Set `IMAGE_UPDATE_CHECK=off` in `.env` to turn the check off.
-- **Clean-up candidates** (press **Check**; read only, and not on the normal refresh): per container host, unused images older than `CLEANUP_OLD_DAYS` (default 30), stopped containers past that age, volumes no container mounts, and the space podman reports as reclaimable. For the nested libvirt VMs (`LIBVIRT_HOST`): state, how long a shut-off VM has been off, each disk's virtual size against what it really uses, snapshots (a VM with no `clean` snapshot, or an old one, is flagged), volumes no VM uses, and free pool space and RAM. A host that cannot be read says **Not checked** with the reason. Nothing is deleted from here, and there is no delete button.
+- **Container history:** clicking an app container (or pressing Enter or Space on it) opens the same over-time pop-up as a VM: CPU, Memory, Disk and Network with **Hour**, **Day**, **Week**, **Month** and **Year** choices. The solid line is the average and the dashed line the peak.
+  - Disk and network are rates worked out from Podman's running totals; a restart or a gap leaves no value, shown as "no data", never a zero.
+  - The server samples each container host every 5 minutes, whether or not a page is open, and keeps the readings in `container-memory.db` next to the app (not committed): raw points for 7 days, then hourly average and peak, and nothing older than a year.
+  - The size is capped by `CONTAINER_HISTORY_CAP_MB` (Settings, Hosts; default 200 MB, 20 to 10240): when full, the oldest points go first.
+  - `GET /api/container-history?host=…&name=…&range=hour|day|week|month|year` returns the kept points and needs sign-in.
+  - Run the checks with `python3 tools/browser_check.py container-history` and the unit tests with `python3 -m pytest tests/test_container_history.py`.
+- **Container image updates** (on the Services tab, with the Proxmox updates card): for each container host, whether a newer image exists in its registry.
+  - The check runs about once a day, over the existing SSH connection: it reads each image's local digest and sends one HEAD request to the registry. Nothing is pulled, and nothing is changed.
+  - Pinned tags (such as `16.2`) and locally built images say so and are not asked about.
+  - Private registries, rate limits and offline registries show **Can't check** with the reason.
+  - Set `IMAGE_UPDATE_CHECK=off` in `.env` to turn the check off.
+- **Clean-up candidates** (press **Check**; read only, and not on the normal refresh): per container host, unused images older than `CLEANUP_OLD_DAYS` (default 30), stopped containers past that age, volumes no container mounts, and the space podman reports as reclaimable.
+  - For the nested libvirt VMs (`LIBVIRT_HOST`): state, how long a shut-off VM has been off, each disk's virtual size against what it really uses, snapshots (a VM with no `clean` snapshot, or an old one, is flagged), volumes no VM uses, and free pool space and RAM.
+  - A host that cannot be read says **Not checked** with the reason.
+  - Nothing is deleted from here, and there is no delete button.
 - Filter for VMs and containers. The page refreshes every 10 seconds. Each section says how long ago its data was read and has its own **Refresh** button; after about three missed refreshes the age turns amber with the word "old". Sections can be hidden and the choice is remembered.
 
 Each data source loads and fails on its own. If one fails, the others still show, and the last good data stays on screen marked **old**. Container hosts are queried in parallel with an 8-second limit, so one dead host cannot stall the page.
 
 ## Search
 
-**Ctrl K** (Cmd K on a Mac), or the **Search** button in the header, searches VMs, containers, disks, storage, bookmarks and, when that tab is on, smart home devices. It matches names, hosts, VM numbers, images, ports, disk models and addresses, using only what the page has already loaded. Arrow keys and Enter choose a result: the page jumps to it, opens a hidden section and marks it for a moment; a bookmark opens its link. Searching never switches anything.
+**Ctrl K** (Cmd K on a Mac), or the **Search** button in the header, searches VMs, containers, disks, storage, bookmarks and, when that tab is on, smart home devices.
+
+- It matches names, hosts, VM numbers, images, ports, disk models and addresses, using only what the page has already loaded.
+- Arrow keys and Enter choose a result: the page jumps to it, opens a hidden section and marks it for a moment; a bookmark opens its link. Searching never switches anything.
 
 ## Backups and automations
 
@@ -49,7 +90,13 @@ Jobs without a `source` take their result from `job-status.json` next to `app.py
 }}
 ```
 
-Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`. `ok: false` is Failed, a run older than `max_age_hours` is Missed, and a group shows its worst item. A job that ran OK has a green edge and badge; a group only when every item is OK. A job that is switched off or has not had its first run can be written as `{"ok": null, "state": "off", "words": "Turned off by owner"}` (or `"waiting"`): the words are shown in a neutral badge and it is not under Needs attention. A job that is not in the file, or a file that is missing, unreadable or more than 3 hours old, is "Not checked", never OK. Failed and missed jobs, and a file that has gone old or cannot be read, show under Needs attention. No alerts are sent.
+Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`.
+
+- `ok: false` is Failed, a run older than `max_age_hours` is Missed, and a group shows its worst item.
+- A job that ran OK has a green edge and badge; a group only when every item is OK.
+- A job that is switched off or has not had its first run can be written as `{"ok": null, "state": "off", "words": "Turned off by owner"}` (or `"waiting"`): the words are shown in a neutral badge and it is not under Needs attention.
+- A job that is not in the file, or a file that is missing, unreadable or more than 3 hours old, is "Not checked", never OK.
+- Failed and missed jobs, and a file that has gone old or cannot be read, show under Needs attention. No alerts are sent.
 
 Every API route, who may call it and what it does is listed in [docs/api.md](docs/api.md).
 
@@ -58,7 +105,9 @@ A restore test recorded by hand on the Backups tab (**Record a test**, signed in
 ## Bookmarks
 ![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)
 
-Also: [light](docs/screenshots/bookmarks-light.png), [phone dark](docs/screenshots/bookmarks-phone-dark.png), [phone light](docs/screenshots/bookmarks-phone-light.png). Settings: [dark](docs/screenshots/settings-dark.png), [light](docs/screenshots/settings-light.png), [edit form dark](docs/screenshots/settings-edit-dark.png), [edit form light](docs/screenshots/settings-edit-light.png), phone: [dark](docs/screenshots/settings-phone-dark.png), [light](docs/screenshots/settings-phone-light.png), [edit form dark](docs/screenshots/settings-edit-phone-dark.png), [edit form light](docs/screenshots/settings-edit-phone-light.png).
+Also: [light](docs/screenshots/bookmarks-light.png), [phone dark](docs/screenshots/bookmarks-phone-dark.png), [phone light](docs/screenshots/bookmarks-phone-light.png).
+
+- Settings: [dark](docs/screenshots/settings-dark.png), [light](docs/screenshots/settings-light.png), [edit form dark](docs/screenshots/settings-edit-dark.png), [edit form light](docs/screenshots/settings-edit-light.png), phone: [dark](docs/screenshots/settings-phone-dark.png), [light](docs/screenshots/settings-phone-light.png), [edit form dark](docs/screenshots/settings-edit-phone-dark.png), [edit form light](docs/screenshots/settings-edit-phone-light.png).
 
 Links come from `bookmarks.json` next to `app.py`. Start from the example:
 
@@ -77,11 +126,25 @@ You can then edit them in the **Settings** tab (`/#settings`) or in the file. Th
 
 Only full `http://` and `https://` addresses work, without a user name or password in them. Anyone who can open the dashboard can read the list, so do not put secrets in it.
 
-**Online status.** The server checks each saved address about once a minute, in the background and in parallel, with a short timeout. Opening the page never waits for a check, and several open browsers do not cause more checks. Any HTTP reply, including 401, 403 or 5xx, means **Online**. Two failed checks in a row mean **Not answering**. `"check": false`, or no result yet, means **Not checked**. A link with a `fallback` is checked at the fallback address, because the dashboard host may not resolve a name such as `.lab`. Redirects are not followed, bodies are not read, and no credentials or cookies are sent. Self-signed certificates are accepted for this check only. Background services are checked by opening a TCP connection.
+**Online status.** The server checks each saved address about once a minute, in the background and in parallel, with a short timeout.
 
-**Settings** (`/#settings`) adds, edits, deletes (with a confirm step) and reorders links, groups, machines and services, moves a link to another group, picks a built-in icon or uploads an image, and downloads or restores a backup. Saves are atomic, keep the previous version as `bookmarks.previous.json`, and are refused with a clear message if another tab saved first. `icons/` holds uploaded images; both sit next to the app and survive upgrades.
+- Opening the page never waits for a check, and several open browsers do not cause more checks.
+- Any HTTP reply, including 401, 403 or 5xx, means **Online**. Two failed checks in a row mean **Not answering**. `"check": false`, or no result yet, means **Not checked**.
+- A link with a `fallback` is checked at the fallback address, because the dashboard host may not resolve a name such as `.lab`.
+- Redirects are not followed, bodies are not read, and no credentials or cookies are sent. Self-signed certificates are accepted for this check only.
+- Background services are checked by opening a TCP connection.
 
-**Fallback addresses.** A link can have a `fallback`: its direct address, for when the name does not open, for example `https://192.0.2.10:8443`. A card with a fallback shows an **i** button with the address and a copy button. The **Use fallback addresses** switch in the Bookmarks toolbar opens the fallback instead of the name; the choice is kept per browser and is off by default. The same `{name}` host placeholders work, and a bad fallback is refused with the same message as a bad `url`. Links without a fallback are unchanged. Compact view shows the main address in its **i** pop-up only.
+**Settings** (`/#settings`) adds, edits, deletes (with a confirm step) and reorders links, groups, machines and services, moves a link to another group, picks a built-in icon or uploads an image, and downloads or restores a backup.
+
+- Saves are atomic, keep the previous version as `bookmarks.previous.json`, and are refused with a clear message if another tab saved first.
+- `icons/` holds uploaded images; both sit next to the app and survive upgrades.
+
+**Fallback addresses.** A link can have a `fallback`: its direct address, for when the name does not open, for example `https://192.0.2.10:8443`.
+
+- A card with a fallback shows an **i** button with the address and a copy button.
+- The **Use fallback addresses** switch in the Bookmarks toolbar opens the fallback instead of the name; the choice is kept per browser and is off by default.
+- The same `{name}` host placeholders work, and a bad fallback is refused with the same message as a bad `url`. Links without a fallback are unchanged.
+- Compact view shows the main address in its **i** pop-up only.
 
 Keys: `/` goes to search, `Enter` opens the first match, `Esc` clears.
 
@@ -90,9 +153,20 @@ Keys: `/` goes to search, `Enter` opens the first match, `Esc` clears.
 
 Services cards sit side by side, one column on a phone. Each card has a refresh icon and a hide icon in its corner; a hidden card keeps only its name and a show icon. Also: [900 px light](docs/screenshots/services-grid-900.png), [phone](docs/screenshots/services-grid-phone.png).
 
-**Internet outages (Services):** off unless **Internet check addresses** is set in Settings, Services (up to 5 host names or IPv4 addresses, comma separated). While set, the server makes one TCP connection to each address on port 443 every minute and nothing is sent. One address failing is not an outage; an outage starts when every address has failed in two rounds in a row, and ends at the first round in which one answers. Only the start and end times are stored, in `internet-outages.db` next to the app (not committed), for 30 days. `GET /api/internet-outages` needs sign-in. Run the checks with `python3 tools/browser_check.py internet-outages` and the unit tests with `python3 -m pytest tests/test_internet_outages.py`.
+**Internet outages (Services):** off unless **Internet check addresses** is set in Settings, Services (up to 5 host names or IPv4 addresses, comma separated).
 
-**Trend lines (Services):** the NZBGet download speed, the internet speed tests, the Sonarr/Radarr imports and the Calibre book count are drawn as dashed lines from a small history the dashboard keeps itself. A background job reads these cards every 5 minutes and stores only the numbers (no secrets, titles or file names) in `service-history.db` next to the app, which is not committed. It keeps 30 days of readings. Each card says how many readings its line uses, and shows "Needs stored history" until it has two. Stale or failed reads are not stored. `GET /api/service-history` returns the kept numbers and needs no sign-in, like the other Services cards. A **Trend lines** switch at the top of the Services tab (on by default) hides them and their text; the choice is kept on this device, and the history is still collected while it is off. Run the checks with `python3 tools/browser_check.py service-trends trend-switch` and the unit tests with `python3 -m pytest tests/test_service_history.py`.
+- While set, the server makes one TCP connection to each address on port 443 every minute and nothing is sent.
+- One address failing is not an outage; an outage starts when every address has failed in two rounds in a row, and ends at the first round in which one answers.
+- Only the start and end times are stored, in `internet-outages.db` next to the app (not committed), for 30 days. `GET /api/internet-outages` needs sign-in.
+- Run the checks with `python3 tools/browser_check.py internet-outages` and the unit tests with `python3 -m pytest tests/test_internet_outages.py`.
+
+**Trend lines (Services):** the NZBGet download speed, the internet speed tests, the Sonarr/Radarr imports and the Calibre book count are drawn as dashed lines from a small history the dashboard keeps itself.
+
+- A background job reads these cards every 5 minutes and stores only the numbers (no secrets, titles or file names) in `service-history.db` next to the app, which is not committed. It keeps 30 days of readings.
+- Each card says how many readings its line uses, and shows "Needs stored history" until it has two. Stale or failed reads are not stored.
+- `GET /api/service-history` returns the kept numbers and needs no sign-in, like the other Services cards.
+- A **Trend lines** switch at the top of the Services tab (on by default) hides them and their text; the choice is kept on this device, and the history is still collected while it is off.
+- Run the checks with `python3 tools/browser_check.py service-trends trend-switch` and the unit tests with `python3 -m pytest tests/test_service_history.py`.
 
 ![Smart home tab with sample data](docs/screenshots/smart-home-dark.png)
 
@@ -126,7 +200,10 @@ cp smarthome.example.json smarthome.json
 
 What a device can do depends on its Home Assistant type: lights and switches on and off, scenes activate, heating and air con change mode and target, media players play, pause and change volume, or switch on and off with `"power": true`. Sensors, the alarm, people and weather are shown only.
 
-**Switching a TV on.** Home Assistant can usually switch a TV off, but needs Wake on LAN to switch it on. Until that is set up the tab shows a plain "Off" for a TV that is off. In Home Assistant, add `wake_on_lan:` to `configuration.yaml`, then an automation with the TV's own "turn on" trigger (for example `webostv.turn_on` or `samsungtv.turn_on`) that calls `wake_on_lan.send_magic_packet` with the TV's MAC address. The TV's own network standby setting must be on too.
+**Switching a TV on.** Home Assistant can usually switch a TV off, but needs Wake on LAN to switch it on.
+
+- Until that is set up the tab shows a plain "Off" for a TV that is off.
+- In Home Assistant, add `wake_on_lan:` to `configuration.yaml`, then an automation with the TV's own "turn on" trigger (for example `webostv.turn_on` or `samsungtv.turn_on`) that calls `wake_on_lan.send_magic_packet` with the TV's MAC address. The TV's own network standby setting must be on too.
 
 If Home Assistant is unreachable, refuses the token, or the file has a mistake, the tab says which, the controls are off, and the other tabs keep working. State is fetched by the server, with a short timeout and a brief cache, so several open browsers do not multiply requests.
 
@@ -191,8 +268,19 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `NTFY_TOKEN` | Optional. Access token that can publish to the topic only (`tk_…`), kept in `.env`. Not needed for an open topic. |
 | `PIHOLE_CA_FILE` | Optional. Full path to a PEM file with the CA certificate that signed a Pi-hole's `https://` certificate, for a private CA. The file is read on each refresh, so a corrected file needs no restart. Certificate checking stays on; there is no setting that turns it off. If the file cannot be read, each Pi-hole card says so and shows no new figures. |
 
-**Data backup and restore (Settings, Clean-up and backups, admin only):** download one zip file with the people (PIN hashes), bookmarks, chores, calendar events, smart home, the restore test records (`restore_tests.json`), plus the saved settings for reference. Secrets (`secrets.db` and its key), sessions, logs, history and the certificate checker's memory (`certificates.json`) are left out. Keep the file private. To restore, choose the file: the page shows a preview (what is in the file and what the dashboard holds now) and changes nothing until you tick the confirm box. A file that is damaged, foreign, or holds a name outside the list changes nothing. Restore replaces the files it lists; settings are not re-applied, so enter them again on the Settings tab if needed.
-**Pi-hole pair check (Services, under the Pi-hole cards):** read only. Each configured Pi-hole, token or not, gets one DNS question sent to its address on port 53 (a plain A question for `example.com`); a reply of any kind shows Answering, silence shows Not answering. With two or more Pi-holes, the blocklist size, version and local DNS record count are compared under Needs attention. A Pi-hole with no token shows as not checked, never as agreeing. The pair check appears once at least one Pi-hole has its token. The extra reads (`/api/info/version`, `/api/config/dns/hosts`, and the blocklist count in `/api/stats/summary`) are read from the Pi-hole v6 API; a figure a Pi-hole does not give shows as not read, never as zero.
+**Data backup and restore (Settings, Clean-up and backups, admin only):** download one zip file with the people (PIN hashes), bookmarks, chores, calendar events, smart home, the restore test records (`restore_tests.json`), plus the saved settings for reference.
+
+- Secrets (`secrets.db` and its key), sessions, logs, history and the certificate checker's memory (`certificates.json`) are left out. Keep the file private.
+- To restore, choose the file: the page shows a preview (what is in the file and what the dashboard holds now) and changes nothing until you tick the confirm box.
+- A file that is damaged, foreign, or holds a name outside the list changes nothing.
+- Restore replaces the files it lists; settings are not re-applied, so enter them again on the Settings tab if needed.
+**Pi-hole pair check (Services, under the Pi-hole cards):** read only.
+
+- Each configured Pi-hole, token or not, gets one DNS question sent to its address on port 53 (a plain A question for `example.com`); a reply of any kind shows Answering, silence shows Not answering.
+- With two or more Pi-holes, the blocklist size, version and local DNS record count are compared under Needs attention.
+- A Pi-hole with no token shows as not checked, never as agreeing.
+- The pair check appears once at least one Pi-hole has its token.
+- The extra reads (`/api/info/version`, `/api/config/dns/hosts`, and the blocklist count in `/api/stats/summary`) are read from the Pi-hole v6 API; a figure a Pi-hole does not give shows as not read, never as zero.
 | `LINUX_MACHINES` | Optional. Standalone Linux machines (not Proxmox guests), comma-separated `name\|user@address`, for example `pi-01\|labmon@192.0.2.21`. The dashboard runs only the forced `lab-report` command on each over SSH (key with `restrict,command="/usr/local/bin/lab-report",from="<dashboard IP>"`). Shows status, CPU, memory, root disk, temperature, uptime, failed services and pending updates, as cards like the VMs and LXCs in the Infrastructure tab (folded unless a machine needs attention); a value it cannot get shows as Not available. Setup steps: `docs/linux-machines.md`. |
 | `MORNING_SUMMARY` | Optional. Morning summary by ntfy (needs `NTFY_URL` and `NTFY_TOPIC`): `off` (default), `attention` (one message a day only when something needs attention) or `always` (also an all-clear message). The text lists names and numbers only: certificates ending, storage over the warning level, and services that are down. Backups, disks and Linux machines are not in the message yet (they are read in the page only). |
 | `MORNING_SUMMARY_TIME` | Optional. The time of the morning summary, `HH:MM` in local time. Default `07:30`. |
@@ -248,7 +336,14 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
 
-**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser. Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650). Warn days must be below the red days for backups, and above them for certificates. "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table. The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups. Each service shows what it drives, whether its token is set, and what the last read of its card said. There is no separate tokens page: each token is with its service, see **Tokens** below.
+**Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser.
+
+- Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650).
+- Warn days must be below the red days for backups, and above them for certificates.
+- "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table.
+- The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups.
+- Each service shows what it drives, whether its token is set, and what the last read of its card said.
+- There is no separate tokens page: each token is with its service, see **Tokens** below.
 
 **Suggested addresses:** when the Plex, Sonarr, Radarr or Speedtest Tracker address is empty, Settings can show a matching address from your bookmarks. The button only fills in the field, so nothing is saved until you press Save, and an address you already set is never replaced.
 
@@ -291,7 +386,10 @@ A new Proxmox signs its own certificate, so other machines do not trust it. Trus
 Home Assistant over `https://` needs a certificate from a public authority, such as Let's Encrypt, and `HA_URL` must use the name on it. For a private CA, set `SSL_CERT_FILE` in `.env` to a PEM file that holds it (this works with the systemd unit, and replaces the built-in list of public authorities).
 
 ### When something cannot be read
-Each error says the likely cause and one fix, for Proxmox, each container host and Home Assistant on its own: name not found, connection refused, no answer in time, certificate not trusted or expired, token refused, permission missing, or an unexpected reply. "This page can't reach the dashboard server" is a different fault: the browser cannot reach the dashboard itself. The fuller reason is in the server log (`journalctl -u homelab-dashboard`), without tokens.
+Each error says the likely cause and one fix, for Proxmox, each container host and Home Assistant on its own: name not found, connection refused, no answer in time, certificate not trusted or expired, token refused, permission missing, or an unexpected reply.
+
+- "This page can't reach the dashboard server" is a different fault: the browser cannot reach the dashboard itself.
+- The fuller reason is in the server log (`journalctl -u homelab-dashboard`), without tokens.
 
 ## Permissions (least privilege)
 Give the API token only what each panel needs.
@@ -350,7 +448,11 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 
 **Upgrading from a version without `causes.py`, `backups.py`, `certificates.py` or `container_cpu.py`:** copy the new files as well, or the dashboard will not start.
 
-**Upgrading from the version without Settings:** copy the new `bookmarks.py` and `tools/` as well, keep your `bookmarks.json` and `icons/` unchanged, and restart. Old files without `icon`, `icon_dark`, `backing` or `check` still load. If you reach the dashboard by a name rather than an IP address, add that name to `ALLOWED_HOSTS` in `.env` before you restart, or it will refuse the request. The first save makes `bookmarks.previous.json`, a copy you can go back to from Settings.
+**Upgrading from the version without Settings:** copy the new `bookmarks.py` and `tools/` as well, keep your `bookmarks.json` and `icons/` unchanged, and restart.
+
+- Old files without `icon`, `icon_dark`, `backing` or `check` still load.
+- If you reach the dashboard by a name rather than an IP address, add that name to `ALLOWED_HOSTS` in `.env` before you restart, or it will refuse the request.
+- The first save makes `bookmarks.previous.json`, a copy you can go back to from Settings.
 
 **Upgrading from the version without Smart home:** copy the new `smarthome.py` as well, keep your `bookmarks.json`, `icons/` and `smarthome.json`, and restart. Nothing new must be installed. If you do not want the Smart home tab, leave `HA_URL` and `HA_TOKEN` out of `.env` and it stays hidden.
 
@@ -372,13 +474,26 @@ The proxy adds no sign-in unless you set one up, so the warning at the top still
 - The online check is a plain HTTP request or TCP connection: it says a service answers, not that it works.
 - The Smart home tab has no PIN gate: anyone on the network can use its controls. The alarm is shown only. It depends on Home Assistant being reachable, and shows what Home Assistant reports, not what the device really did.
 - Temperature and SMART details are not read: Proxmox needs a wider permission than this dashboard has. The disk forecast was tested on sample figures only, not on a real Proxmox.
-- **Clean-up candidates:** volume size and snapshot size are not reported (they need extra reads that v1 leaves out), so the host totals come from podman. Last use is not known; ages are build or exit times. A stopped VM's off time is the last change to its QEMU log (`/var/log/libvirt/qemu/NAME.log`), which needs read access and is an approximation. Last start is not read. An orphan volume can be a backing file of another disk, so check snapshot chains before any delete. Podman's JSON fields were checked against podman 5.7 on one machine only, and nothing was run on the hosts being listed.
+- **Clean-up candidates:** volume size and snapshot size are not reported (they need extra reads that v1 leaves out), so the host totals come from podman. Last use is not known; ages are build or exit times.
+  - A stopped VM's off time is the last change to its QEMU log (`/var/log/libvirt/qemu/NAME.log`), which needs read access and is an approximation. Last start is not read.
+  - An orphan volume can be a backing file of another disk, so check snapshot chains before any delete.
+  - Podman's JSON fields were checked against podman 5.7 on one machine only, and nothing was run on the hosts being listed.
 - Containers with auto-remove (`--rm`) disappear from the list when stopped. That is how Podman works.
 - Not tested live: the real disk and storage lists, and real container host output. The tests use sample data and a fake SSH runner.
 
 ## Layout
-- `app.py`: API (FastAPI). `config_store.py`: the settings database (`config.db`) and the copy from `.env`. `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `diskforecast.py`: when disks and pools will be full. `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions. `static/index.html`: the whole page (no build step, no external scripts).
+- `app.py`: API (FastAPI). `config_store.py`: the settings database (`config.db`) and the copy from `.env`.
+  - `bookmarks.py`: the bookmarks file, icons and status checks. `backups.py`: how old each VM's last good backup is. `certificates.py`: end dates and signers of certificates. `container_cpu.py`: how busy each container is now. `cleanup.py`: clean-up candidates, read only. `diskforecast.py`: when disks and pools will be full.
+  - `smarthome.py`: the Home Assistant client, `smarthome.json` and the allowed actions.
+  - `static/index.html`: the whole page (no build step, no external scripts).
 - `bookmarks.example.json`, `smarthome.example.json`: sample files, also used for the screenshots.
 - `tests/`: unit tests with a fake Proxmox and fake SSH, plus static page checks.
-- `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`. Run one group with `python3 tools/browser_check.py smarthome` (the Smart home tab, including the climate dials). Run the Settings card-address suggestions with `python3 tools/browser_check.py address-suggest`. Run the Services charts with `python3 tools/browser_check.py service-charts` (NZBGet, Sonarr/Radarr, Calibre and internet speed bars, desktop, light and phone). Run the Home tab layout checks with `python3 tools/browser_check.py home-layout` (phone order, one-line labels, room cards at 1100 and 390 px). Run the Linux machine trend lines with `python3 tools/browser_check.py linux-trends` (CPU and memory per machine, the switch, desktop and phone). Run the morning summary settings check with `python3 tools/browser_check.py morning-settings`. Unit tests: `python3 -m pytest tests/test_morning_summary.py`.
+- `tools/browser_check.py`: opens the page in headless Chromium with `tools/sample_data.py` and checks it. Run with `python3 tools/browser_check.py`.
+  - Run one group with `python3 tools/browser_check.py smarthome` (the Smart home tab, including the climate dials).
+  - Run the Settings card-address suggestions with `python3 tools/browser_check.py address-suggest`.
+  - Run the Services charts with `python3 tools/browser_check.py service-charts` (NZBGet, Sonarr/Radarr, Calibre and internet speed bars, desktop, light and phone).
+  - Run the Home tab layout checks with `python3 tools/browser_check.py home-layout` (phone order, one-line labels, room cards at 1100 and 390 px).
+  - Run the Linux machine trend lines with `python3 tools/browser_check.py linux-trends` (CPU and memory per machine, the switch, desktop and phone).
+  - Run the morning summary settings check with `python3 tools/browser_check.py morning-settings`.
+  - Unit tests: `python3 -m pytest tests/test_morning_summary.py`.
 - `tools/load_icons.py`: gives many links their icons in one go on the server.
