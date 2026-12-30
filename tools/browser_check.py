@@ -363,6 +363,142 @@ def disk_wording_checks(browser, url):
         ctx.close()
 
 
+def host_disk_sample(second_health="FAILED"):
+    """Two Proxmox hosts (#356). Both have /dev/sda, and both have a pool named local, to prove the keys do not collide."""
+    items = [dict(d, host="default", host_name="pve-node") for d in S.DISKS]
+    items.append(dict(S.DISKS[0], host="pve-second", host_name="pve-second", health=second_health))
+    return {"items": items, "hosts": [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+                                      {"key": "pve-second", "name": "pve-second", "ok": True, "error": None}]}
+
+
+def host_smart_sample():
+    main = [dict(i, host="default", host_name="pve-node") for i in SMART_SAMPLE["items"]]
+    second = [dict(SMART_SAMPLE["items"][0], temperature_c=33, temperature_state="ok", host="pve-second", host_name="pve-second")]
+    return {"checked_at": SMART_SAMPLE["checked_at"], "items": main + second,
+            "hosts": [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+                      {"key": "pve-second", "name": "pve-second", "ok": True, "error": None}]}
+
+
+def host_forecast_sample():
+    ok = {"state": "ok", "days": 90, "basis_days": 14}
+    return {"system": ok, "pools": {}, "pools_listed": True, "hosts": [
+        {"key": "default", "name": "pve-node", "ok": True, "error": None, "system": ok, "pools_listed": True,
+         "pools": {"local": {"state": "not_growing", "days": None, "basis_days": 14}}},
+        {"key": "pve-second", "name": "pve-second", "ok": True, "error": None, "system": ok, "pools_listed": True,
+         "pools": {"local": {"state": "ok", "days": 20, "basis_days": 14}}}]}
+
+
+def host_storage_sample(second_ok=True):
+    """The pool shared-nfs is on both hosts with the same name; Proxmox marks it shared. local is on each host."""
+    shared = {"storage": "shared-nfs", "type": "nfs", "content": "images", "active": True, "shared": True,
+              "total_gb": 400.0, "used_gb": 368.0, "used_pct": 92.0}
+    local = S.STORAGE["items"][0]
+    items = [dict(local, shared=False, host="default", host_name="pve-node"),
+             dict(shared, host="default", host_name="pve-node")]
+    if second_ok:
+        items += [dict(local, shared=False, used_pct=60.0, used_gb=56.3, host="pve-second", host_name="pve-second"),
+                  dict(shared, host="pve-second", host_name="pve-second")]
+    hosts = [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+             {"key": "pve-second", "name": "pve-second", "ok": second_ok,
+              "error": None if second_ok else "Proxmox refused the storage list; the token needs Datastore.Audit on /storage"}]
+    return {"items": items, "hosts": hosts, "message": None}
+
+
+def disks_hosts_checks(browser, url):
+    """#356: Physical disks and Storage show every Proxmox host. Two hosts with a shared pool, one host unreadable, and
+    one host (the page as it was). Desktop and phone widths. Sample data only."""
+    def open_cards(page):
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        page.wait_for_selector("#storage-body .card, #storage-body .empty", state="attached")
+        page.wait_for_timeout(300)  # the storage fold opens after its data is drawn
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks .collapse-btn").first.click()
+        if not page.is_visible("#storage-body"):
+            page.locator("#storage .collapse-btn").first.click()
+
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        # Two hosts, a shared pool, and a failing disk on the second host (the attention list gets it).
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": host_disk_sample(), "/api/disks/smart": host_smart_sample(),
+                                        "/api/disks/forecast": host_forecast_sample(), "/api/storage": host_storage_sample()})
+        page.goto(url + "#metrics")
+        open_cards(page)
+        disk_sub = page.inner_text("#disks-sub")
+        heads = [t.strip().split(". System disk")[0] for t in page.locator("#disks-body tr.host-head").all_inner_texts()]
+        check(f"hosts {label}: disks heading counts disks and hosts", disk_sub == "4 disks on 2 hosts", disk_sub)
+        check(f"hosts {label}: one heading row per host with its disk count",
+              heads == ["pve-node: 3 disks", "pve-second: 1 disk"], str(heads))
+        check(f"hosts {label}: the same device name on two hosts has two rows",
+              page.locator('#disks-body tr[data-find="disk:default:/dev/sda"]').count() == 1
+              and page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"]').count() == 1)
+        temp = page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"] td[data-label="Temperature"]').inner_text()
+        check(f"hosts {label}: each host's own SMART reading", "33 °C" in temp and "41 °C" not in temp, temp)
+        page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"]').click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"hosts {label}: the disk panel reads that host's disk", "33 °C" in drawer and "41 °C" not in drawer, drawer[:160])
+        page.keyboard.press("Escape")
+        check(f"hosts {label}: the Escape key closes the disk panel", page.is_hidden("#disk-drawer"))
+        storage_sub = page.inner_text("#storage-sub")
+        check(f"hosts {label}: storage heading counts pools, hosts and pools at 85%",
+              storage_sub == "3 pools on 2 hosts · 1 at 85% or more", storage_sub)
+        shared_heads = page.locator("#storage-body .host-head", has_text="Shared · used by both hosts")
+        check(f"hosts {label}: a shared pool is shown once under its heading",
+              shared_heads.count() == 1 and page.locator('#storage-body [data-find="storage:shared:shared-nfs"]').count() == 1
+              and "Read from: pve-node, pve-second" in page.inner_text('#storage-body [data-find="storage:shared:shared-nfs"]'))
+        check(f"hosts {label}: each host's own forecast on its pool",
+              "Full in about 20 days" in page.inner_text('#storage-body [data-find="storage:pve-second:local"]')
+              and "Not growing" in page.inner_text('#storage-body [data-find="storage:default:local"]'))
+        check(f"hosts {label}: no horizontal overflow (two hosts)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        keys = page.evaluate("attentionItems().map(i => i.jump)")
+        check(f"hosts {label}: attention entries carry their jump key",
+              "disk:pve-second:/dev/sda" in keys and "storage:shared:shared-nfs" in keys, str(keys))
+        page.evaluate("goToItem(attentionItems().find(i => i.jump === 'disk:pve-second:/dev/sda'))")
+        page.wait_for_timeout(400)
+        check(f"hosts {label}: the jump link opens that host's disk",
+              page.locator('[data-find="disk:pve-second:/dev/sda"]').evaluate("e => e.classList.contains('found') || document.activeElement === e"))
+        if width == 1280:
+            with page.expect_download() as info:
+                page.click("#export-disks")
+            head = next((ln for ln in pathlib.Path(info.value.path()).read_text(encoding="utf-8").splitlines() if ln.startswith('"Host"')), "")
+            check(f"hosts {label}: disk CSV has a host column when more than one host", head.startswith('"Host"'), head[:120])
+        check(f"hosts {label}: no console errors (two hosts)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # One host unreadable: it says why under its own heading; the other host still shows.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        main_only = host_disk_sample()
+        install_routes(page, overrides={"/api/disks": {"items": main_only["items"][:3], "hosts": [
+            main_only["hosts"][0],
+            {"key": "pve-second", "name": "pve-second", "ok": False,
+             "error": "Proxmox refused the disk list; the token needs Sys.Audit on this node"}]},
+            "/api/storage": host_storage_sample(second_ok=False)})
+        page.goto(url + "#metrics")
+        open_cards(page)
+        table = page.inner_text("#disks-body")
+        check(f"hosts {label}: the unreadable host says why under its own heading",
+              "pve-second: not read" in table and "Sys.Audit" in table, table[:200])
+        check(f"hosts {label}: the other host's disks still show", page.locator("#disks-body tr[data-find^='disk:default:']").count() == 3)
+        check(f"hosts {label}: an unreadable storage host says why and the other host still shows",
+              "Could not be read" in page.inner_text("#storage-body") and "Datastore.Audit" in page.inner_text("#storage-body")
+              and page.locator('#storage-body [data-find="storage:default:local"]').count() == 1)
+        check(f"hosts {label}: no horizontal overflow (unreadable host)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"hosts {label}: no console errors (unreadable host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # One host: the page is as it was, with no host headings and no host keys.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#metrics")
+        open_cards(page)
+        check(f"hosts {label}: one host has no host headings", page.locator(".host-head").count() == 0)
+        check(f"hosts {label}: one host keeps the disk and storage headings",
+              "reported by Proxmox" in page.inner_text("#disks-sub") and " on " not in page.inner_text("#storage-sub"),
+              page.inner_text("#disks-sub") + " | " + page.inner_text("#storage-sub"))
+        check(f"hosts {label}: one host keeps its keys", page.locator('[data-find="disk:/dev/sda"]').count() == 1)
+        check(f"hosts {label}: no console errors (one host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
@@ -7889,6 +8025,7 @@ def main():
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
             "host-rows": lambda: host_rows_checks(browser, url),
+            "disks-hosts": lambda: disks_hosts_checks(browser, url),
             "containers-one-press": lambda: containers_one_press_checks(browser, url),
             "heading-items": lambda: heading_items_checks(browser, url),
             "attention-summary": lambda: attention_summary_checks(browser, url),

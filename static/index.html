@@ -75,6 +75,8 @@ section.block{display:flex;flex-direction:column;gap:10px;scroll-margin-top:125p
 .kpi .big{font-size:28px;font-family:Sora,Inter,system-ui,sans-serif;font-weight:600;margin:2px 0}
 .kpi.old{opacity:.8}
 .host-rows{display:grid;gap:12px;margin-bottom:12px}
+.host-head{font-weight:600;font-size:14px;padding-top:10px}
+.tbl tr.host-head th{color:inherit;font-size:14px;padding-top:16px}
 .host-row{padding:14px 17px;display:flex;flex-direction:column;gap:10px}
 .host-row .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .host-figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
@@ -1295,7 +1297,7 @@ function updateStatus() {
 const ATTN_TABS = { "#overview": "Overview", "#vms": "VMs", "#storage": "Storage", "#disks": "Disks", "#certificates": "Certificates", "#containers": "Containers", "#linux": "Physical machines", "#backups": "Backups" };
 function attentionItems() {
   const items = [];
-  const add = (level, text, hash) => items.push({ level, word: level === "bad" ? "Failing" : "Needs attention", text, hash, tab: ATTN_TABS[hash] || "Overview" });
+  const add = (level, text, hash, jump) => items.push({ level, word: level === "bad" ? "Failing" : "Needs attention", text, hash, jump: jump || null, tab: ATTN_TABS[hash] || "Overview" });
   const host = store.host && store.host.data;
   if (host && host.mem_total > 0) {
     const p = pct(host.mem_used, host.mem_total);
@@ -1323,10 +1325,10 @@ function attentionItems() {
   for (const s of store.storage && store.storage.data && store.storage.data.items || []) {
     if (s.used_pct === null || THRESH.storage_silent.includes(s.storage) || s.used_pct < THRESH.storage_warn_pct) continue;
     const critical = s.used_pct >= THRESH.storage_bad_pct ? " (critical)" : "";
-    add(critical ? "bad" : "warn", `${s.storage} ${Math.round(s.used_pct)}% full${critical}`, "#storage");
+    add(critical ? "bad" : "warn", `${poolLabel(s)} ${Math.round(s.used_pct)}% full${critical}`, "#storage", storageKey(s));
   }
   for (const d of store.disks && store.disks.data && store.disks.data.items || []) {
-    if (d.health && /fail|bad|critical/i.test(d.health)) add("bad", `disk ${d.device || "unknown"} health ${d.health}`, "#disks");
+    if (d.health && /fail|bad|critical/i.test(d.health)) add("bad", `${manyHosts() ? `${hostNameOf(hostOf(d))} ` : ""}disk ${d.device || "unknown"} health ${d.health}`, "#disks", diskKey(d));
   }
   for (const c of store.certs && !store.certs.error && store.certs.data.items || []) {
     if (c.names.some(n => THRESH.cert_silent.includes(n))) continue;
@@ -2508,45 +2510,73 @@ function forecastText(f) {
   return `${when}, from the last ${f.basis_days} days`;
 }
 function forecastData() { return store.forecast && store.forecast.data || null; }
+/* Several Proxmox hosts (#356): disks and storage are grouped by host, a shared pool is shown once. One host keeps the page as it was. */
+function hostsOf(entry) { const hs = entry && entry.data && entry.data.hosts; return hs && hs.length ? hs : [{ key: "default", name: "", ok: true, error: null }]; }
+function manyHosts() { return hostsOf(store.disks).length > 1 || hostsOf(store.storage).length > 1; }
+function hostOf(x) { return x && x.host || "default"; }
+function hostNameOf(key) { const f = [...hostsOf(store.disks), ...hostsOf(store.storage)].find(x => x.key === key); return f && f.name || key; }
+function diskKey(d) { return manyHosts() ? `disk:${hostOf(d)}:${d.device}` : `disk:${d.device}`; }
+function storageItems() { return store.storage && store.storage.data && store.storage.data.items || []; }
+function isSharedPool(s) { return manyHosts() && !!s.shared && storageItems().filter(o => o.shared && o.storage === s.storage).length > 1; }
+function storageKey(s) { return isSharedPool(s) ? `storage:shared:${s.storage}` : manyHosts() ? `storage:${hostOf(s)}:${s.storage}` : `storage:${s.storage}`; }
+function poolLabel(s) { return manyHosts() && !isSharedPool(s) ? `${hostNameOf(hostOf(s))} ${s.storage}` : s.storage; }
+function poolForecast(s) { const f = forecastData(); if (!f) return null; const hf = (f.hosts || []).find(x => x.key === hostOf(s)); return (hf || f).pools && (hf || f).pools[s.storage] || null; }
+function systemForecast(key) { const f = forecastData(); if (!f) return null; const hf = (f.hosts || []).find(x => x.key === key); return hf ? hf.system : f.system; }
+function diskRowEl(d) {
+  const i = diskRows.indexOf(d);
+  const health = d.health ? String(d.health) : null;
+  const bad = health && /fail|bad|critical/i.test(health);
+  const good = health && /^(passed|ok)$/i.test(health.trim());
+  const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
+  return h("tr", { class: `clickable${foundClass(diskKey(d))}`, "data-find": diskKey(d), tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${diskNR(d.device)}` },
+    h("td", { "data-label": "Device", class: "mono" }, diskNR(d.device)),
+    h("td", { "data-label": "Model" }, diskNR(d.model)),
+    h("td", { "data-label": "Connection" }, diskNR(d.type)),
+    h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
+    h("td", { "data-label": "Used for" }, usedForText(d)),
+    h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
+    h("td", { "data-label": "Life left" }, lifeLeft(d.wear) === null ? h("span", { class: "sm" }, "Not reported") : `${lifeLeft(d.wear)}%`),
+    h("td", { "data-label": "Temperature" }, smartCell(d)));
+}
 function renderDisks() {
   const entry = store.disks;
+  const hosts = hostsOf(entry);
+  const many = hosts.length > 1;
   rememberList("disks");
   clear($("disks-notice"), errorNotice(entry, "Disk list"));
   const items = entry && entry.data ? entry.data.items : null;
   const ahead = forecastData();
-  $("disks-sub").textContent = (items ? `${items.length} disk${items.length === 1 ? "" : "s"} reported by Proxmox` : "Read-only, from Proxmox")
-    + (ahead ? `. System disk: ${forecastText(ahead.system)}` : "");
+  const count = items ? `${items.length} disk${items.length === 1 ? "" : "s"}` : null;
+  $("disks-sub").textContent = many ? (count ? `${count} on ${hosts.length} hosts` : "Read-only, from Proxmox")
+    : (count ? `${count} reported by Proxmox` : "Read-only, from Proxmox") + (ahead ? `. System disk: ${forecastText(ahead.system)}` : "");
   if (!items) { clear($("disks-body"), entry && entry.error ? null : h("div", { class: "empty" }, "Loading disks…")); return; }
-  if (!items.length) { clear($("disks-body"), h("div", { class: "empty" }, "Proxmox reported no disks for this node.")); return; }
-  rememberList("disks", "Physical disks (Proxmox)", DISK_EXPORT, items, entry.at);
-  diskRows = items;
-  const rows = items.map((d, i) => {
-    const health = d.health ? String(d.health) : null;
-    const bad = health && /fail|bad|critical/i.test(health);
-    const good = health && /^(passed|ok)$/i.test(health.trim());
-    const open =(ev) => { if (ev.type === "click" || ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openDisk(i); } };
-    return h("tr", { class: `clickable${foundClass(`disk:${d.device}`)}`, "data-find": `disk:${d.device}`, tabindex: "0", onclick: open, onkeydown: open, "aria-label": `Open details for ${diskNR(d.device)}` },
-      h("td", { "data-label": "Device", class: "mono" }, diskNR(d.device)),
-      h("td", { "data-label": "Model" }, diskNR(d.model)),
-      h("td", { "data-label": "Connection" }, diskNR(d.type)),
-      h("td", { "data-label": "Size" }, d.size_gb === null ? "Not reported" : `${d.size_gb} GB`),
-      h("td", { "data-label": "Used for" }, usedForText(d)),
-      h("td", { "data-label": "Health" }, h("span", { class: `badge ${bad ? "bad" : good ? "running" : ""}` }, healthText(health))),
-      h("td", { "data-label": "Life left" }, lifeLeft(d.wear) === null ? h("span", { class: "sm" }, "Not reported") : `${lifeLeft(d.wear)}%`),
-      h("td", { "data-label": "Temperature" }, smartCell(d)));
-  });
+  if (!many && !items.length) { clear($("disks-body"), h("div", { class: "empty" }, "Proxmox reported no disks for this node.")); return; }
+  const groups = many ? hosts.map(hs => ({ hs, list: items.filter(d => hostOf(d) === hs.key) })) : [{ hs: null, list: items }];
+  diskRows = groups.flatMap(g => g.list);
+  rememberList("disks", "Physical disks (Proxmox)", many ? [{ label: "Host", get: d => d.host_name }, ...DISK_EXPORT] : DISK_EXPORT, diskRows, entry.at);
+  const body = [];
+  for (const g of groups) {
+    if (g.hs) {
+      const sys = systemForecast(g.hs.key);
+      const head = `${g.hs.name}: ${g.hs.ok ? plural(g.list.length, "disk") : "not read"}${g.hs.ok && sys ? `. System disk: ${forecastText(sys)}` : ""}`;
+      body.push(h("tr", { class: "host-head" }, h("th", { colspan: "8", scope: "colgroup" }, head)));
+      if (!g.hs.ok) body.push(h("tr", {}, h("td", { colspan: "8", class: "sm" }, `Could not be read: ${g.hs.error || "no reason given"}`)));
+      else if (!g.list.length) body.push(h("tr", {}, h("td", { colspan: "8", class: "sm" }, "Proxmox reported no disks for this host.")));
+    }
+    for (const d of g.list) body.push(diskRowEl(d));
+  }
   clear($("disks-body"), h("div", { class: "table-wrap" },
     h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, ["Device", "Model", "Connection", "Size", "Used for", "Health", "Life left", "Temperature"].map(t => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, rows))));
+      h("tbody", {}, body))));
   if (drawerDisk) {
     // Keep the open panel in step with the latest data; close it if the disk is gone.
-    const again = items.findIndex(d => d.device === drawerDisk.device);
+    const again = diskRows.findIndex(d => d.device === drawerDisk.device && hostOf(d) === hostOf(drawerDisk));
     if (again >= 0) openDisk(again, true); else closeDisk();
   }
 }
 /* SMART (#19): read every 30 minutes by the server; "Not reported" whenever Proxmox refuses or leaves a value out */
-function smartFor(d) { const s = store.smart && store.smart.data; return s && s.items ? s.items.find(x => x.device === d.device) || null : null; }
+function smartFor(d) { const s = store.smart && store.smart.data; return s && s.items ? s.items.find(x => x.device === d.device && hostOf(x) === hostOf(d)) || null : null; }
 function hasTemp(sm) { return !!sm && sm.temperature_c !== null && sm.temperature_c !== undefined; }
 /* Proxmox sends PASSED or FAILED in capitals; the panel uses sentence case, like "Not reported" (#19) */
 function healthText(v) { const t = String(v === null || v === undefined ? "" : v).trim(); return !t ? "Not reported" : /^(passed|failed|unknown)$/i.test(t) ? t[0].toUpperCase() + t.slice(1).toLowerCase() : t; }
@@ -2647,6 +2677,17 @@ function openCert(address, silent) {
 function closeCert() { $("cert-drawer").hidden = true; certDrawer = null; }
 
 /* Storage */
+function poolCard(s, key, by) {
+  const p = s.used_pct === null ? 0 : Math.round(s.used_pct);
+  const fc = poolForecast(s);
+  return h("div", { class: `card pad${foundClass(key)}`, "data-find": key },
+    h("div", { class: "row" }, h("h3", { style: "font-size:16px" }, s.storage), h("span", { class: "badge" }, s.active ? (s.type || "active") : "inactive")),
+    h("div", { class: "row sm", style: "margin-top:9px" }, h("span", {}, s.content ? `holds ${s.content}` : "content not reported"), h("span", {}, s.used_pct === null ? "not reported" : `${p}%`)),
+    bar(p),
+    h("div", { class: "sm", style: "margin-top:6px" }, s.total_gb === null ? "size not reported" : `${orNR(s.used_gb)} / ${s.total_gb} GB`),
+    fc ? h("div", { class: "sm" }, forecastText(fc)) : null,
+    by ? h("div", { class: "sm" }, `Read from: ${by}`) : null);
+}
 function renderStorage() {
   const entry = store.storage;
   rememberList("storage");
@@ -2655,26 +2696,51 @@ function renderStorage() {
   if (!entry || (!entry.data && !entry.error)) { setFoldState("storage", "", "", ""); clear($("storage-body"), h("div", { class: "empty" }, "Loading storage…")); return; }
   if (!entry.data) { setFoldState("storage", "bad", "Could not be read", ""); clear($("storage-body"), h("div", { class: "empty" }, "Storage is not available (see the message above).")); return; }
   const items = entry.data.items || [];
+  const hosts = hostsOf(entry);
+  const many = hosts.length > 1;
+  let groups;
+  if (!many) {
+    groups = [{ hs: null, list: items.map(s => ({ s, key: `storage:${s.storage}` })) }];
+  } else {
+    // A pool more than one host shares is shown once, under its own heading (#356)
+    const names = [...new Set(items.filter(isSharedPool).map(s => s.storage))];
+    groups = names.map(name => {
+      const same = items.filter(s => isSharedPool(s) && s.storage === name);
+      const by = same.map(s => hostNameOf(hostOf(s))).join(", ");
+      const title = same.length === 2 ? "Shared · used by both hosts" : `Shared · used by ${same.length} hosts`;
+      return { title, list: [{ s: same[0], key: `storage:shared:${name}`, by }] };
+    });
+    for (const hs of hosts) {
+      const list = items.filter(s => hostOf(s) === hs.key && !isSharedPool(s)).map(s => ({ s, key: storageKey(s) }));
+      groups.push({ hs, title: `${hs.name}: ${hs.ok ? plural(list.length, "pool") : "not read"}`, list });
+    }
+  }
+  const cards = groups.flatMap(g => g.list);
+  const nearlyFull = cards.filter(c => c.s.used_pct !== null && c.s.used_pct >= 85).length;
+  setDefaultOpen("storage", nearlyFull > 0 || !cards.length || !!entry.error); // a pool at 85% or more needs a look
+  const state = entry.error ? ["bad", "Could not be read"] : !cards.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", "Nearly full"] : ["good", "All good"];
+  const poolWhy = cards.filter(c => c.s.used_pct !== null && c.s.used_pct >= 85).map(c => ({ level: c.s.used_pct >= 95 ? "bad" : "warn", word: c.s.used_pct >= 95 ? "Almost full" : "Nearly full", text: `${poolLabel(c.s)} pool: ${Math.round(c.s.used_pct)}% used`, hash: "#storage", tab: "Storage", jump: c.key }));
+  setFoldState("storage", state[0], state[1], cards.length ? `Show ${cards.length} pool${cards.length === 1 ? "" : "s"}` : "", poolWhy, "Storage");
+  if (many) {
+    $("storage-sub").textContent = `${cards.length} pool${cards.length === 1 ? "" : "s"} on ${hosts.length} hosts · ${nearlyFull} at 85% or more`;
+    const body = [];
+    for (const g of groups) {
+      if (g.title) body.push(h("div", { class: "host-head", style: "grid-column:1/-1" }, g.title));
+      if (g.hs && !g.hs.ok) body.push(h("div", { class: "empty", style: "grid-column:1/-1" }, `Could not be read: ${g.hs.error || "no reason given"}`));
+      else if (g.hs && !g.list.length) body.push(h("div", { class: "empty", style: "grid-column:1/-1" }, "No storage is visible on this host."));
+      for (const c of g.list) body.push(poolCard(c.s, c.key, c.by));
+    }
+    clear($("storage-body"), body);
+    rememberList("storage", "Storage (Proxmox)", [{ label: "Host", get: s => s.host_name }, ...STORAGE_EXPORT], items, entry.at);
+    return;
+  }
   rememberList("storage", "Storage (Proxmox)", STORAGE_EXPORT, items, entry.at);
-  const nearlyFull = items.filter(s => s.used_pct !== null && s.used_pct >= 85).length;
-  setDefaultOpen("storage", nearlyFull > 0 || !items.length || !!entry.error); // a pool at 85% or more needs a look
-  const state = entry.error ? ["bad", "Could not be read"] : !items.length ? ["warn", "Nothing visible"] : nearlyFull ? ["warn", "Nearly full"] : ["good", "All good"];
-  const poolWhy = items.filter(s => s.used_pct !== null && s.used_pct >= 85).map(s => ({ level: s.used_pct >= 95 ? "bad" : "warn", word: s.used_pct >= 95 ? "Almost full" : "Nearly full", text: `${s.storage} pool: ${Math.round(s.used_pct)}% used`, hash: "#storage", tab: "Storage", jump: `storage:${s.storage}` }));
-  setFoldState("storage", state[0], state[1], items.length ? `Show ${items.length} pool${items.length === 1 ? "" : "s"}` : "", poolWhy, "Storage");
   $("storage-sub").textContent = items.length ? `${items.length} pool${items.length === 1 ? "" : "s"} · ${nearlyFull ? `${nearlyFull} at 85% or more` : "all below 85%"}` : "Read-only, from Proxmox";
   if (!items.length) {
     clear($("storage-body"), h("div", { class: "empty", style: "grid-column:1/-1" }, entry.data.message || "No storage is visible to this token. It needs Datastore.Audit on /storage (see the README)."));
     return;
   }
-  clear($("storage-body"), items.map(s => {
-    const p = s.used_pct === null ? 0 : Math.round(s.used_pct);
-    return h("div", { class: `card pad${foundClass(`storage:${s.storage}`)}`, "data-find": `storage:${s.storage}` },
-      h("div", { class: "row" }, h("h3", { style: "font-size:16px" }, s.storage), h("span", { class: "badge" }, s.active ? (s.type || "active") : "inactive")),
-      h("div", { class: "row sm", style: "margin-top:9px" }, h("span", {}, s.content ? `holds ${s.content}` : "content not reported"), h("span", {}, s.used_pct === null ? "not reported" : `${p}%`)),
-      bar(p),
-      h("div", { class: "sm", style: "margin-top:6px" }, s.total_gb === null ? "size not reported" : `${orNR(s.used_gb)} / ${s.total_gb} GB`),
-      forecastData() && forecastData().pools[s.storage] ? h("div", { class: "sm" }, forecastText(forecastData().pools[s.storage])) : null);
-  }));
+  clear($("storage-body"), groups[0].list.map(c => poolCard(c.s, c.key)));
 }
 
 /* VMs */
@@ -5908,12 +5974,13 @@ function searchIndex() {
       () => goTo("#containers", "containers", ctKey(c), () => { $("filter").value = ""; renderVms(); renderContainers(); }));
   }
   for (const d of (store.disks && store.disks.data && store.disks.data.items) || []) {
-    add("Disks", orNR(d.device), [d.model, d.size_gb === null ? "" : `${d.size_gb} GB`].filter(Boolean).join(" · "), d.health || "", [], () => goTo("#disks", "disks", `disk:${d.device}`, renderDisks));
+    add("Disks", orNR(d.device), [manyHosts() ? hostNameOf(hostOf(d)) : "", d.model, d.size_gb === null ? "" : `${d.size_gb} GB`].filter(Boolean).join(" · "), d.health || "", [], () => goTo("#disks", "disks", diskKey(d), renderDisks));
   }
-  for (const s of (store.storage && store.storage.data && store.storage.data.items) || []) {
-    const ahead = forecastData() && forecastData().pools[s.storage];
-    add("Storage", s.storage, s.type || "", ahead ? forecastText(ahead) : "", [], () => goTo("#storage", "storage", `storage:${s.storage}`, renderStorage));
-  }
+  storageItems().forEach((s, i, all) => {
+    if (isSharedPool(s) && all.findIndex(o => o.shared && o.storage === s.storage) !== i) return; // a shared pool is listed once
+    const ahead = poolForecast(s);
+    add("Storage", poolLabel(s), s.type || "", ahead ? forecastText(ahead) : "", [], () => goTo("#storage", "storage", storageKey(s), renderStorage));
+  });
   if (bookmarks) {
     for (const g of bookmarks.groups) for (const l of g.links) {
       const link = httpLink(openTarget(l), l.name);
