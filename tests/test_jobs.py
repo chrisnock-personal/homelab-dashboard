@@ -5,6 +5,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+import job_logs
 import jobs
 from app import create_app
 from conftest import NODE, SITE, sign_in_admin, healthy_routes, make_pve_transport, pve_settings
@@ -86,7 +87,7 @@ def test_api_returns_the_log_of_the_newest_backup_run(tmp_path):
     assert reply.json()["log"] == ["INFO: start", "[line removed: it may hold a secret]"]
     assert reply.json()["task"]["running"] is False and reply.json()["task"]["status"] == "OK"
     other = client.get("/api/jobs/1/log").json()
-    assert other["log"] is None and "does not keep a log" in other["message"]
+    assert other["log"] is None and other["message"] == "The log has not been collected yet."
 
 
 PROXY = {"name": "Proxy config backup", "kind": "backup"}
@@ -115,7 +116,7 @@ def test_api_shows_the_log_a_script_saved_for_a_job(tmp_path):
 @pytest.mark.parametrize("entry,files,detail", [
     ({"ok": True, "log_file": "missing.log"}, {}, "No log has been saved"),
     ({"ok": True, "log_file": "../secret.log"}, {}, "No log has been saved"),
-    ({"ok": True}, {}, "does not keep a log"),
+    ({"ok": True}, {}, "finished OK and wrote no output"),
     ({"ok": True, "log_file": "link.log"}, {"target.txt": "INFO: linked"}, "could not be read"),
 ])
 def test_saved_log_refusals_are_said_plainly(tmp_path, entry, files, detail):
@@ -300,28 +301,28 @@ def test_grouped_job_returns_each_items_own_log(tmp_path):
     """#283: a group's log reply has one entry per item, each read from its own saved log. One bad item does not hide the rest."""
     now = time.time()
     status = {"generated": now, "jobs": {
-        "Lab checks/dns-check": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "words": "12 of 12 names", "log_file": "dns.log"},
-        "Lab checks/ssh-reachable": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
-        "Lab checks/disk-smart": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
-        "Lab checks/vm-inventory": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
+        "Sample group/sample-one": {"ok": True, "last_run": now - 100, "max_age_hours": 26, "words": "12 of 12 names", "log_file": "dns.log"},
+        "Sample group/sample-two": {"ok": False, "last_run": now - 200, "max_age_hours": 26, "log_file": "ssh.log"},
+        "Sample group/sample-three": {"ok": None, "state": "waiting", "words": "Waiting for its first run"},
+        "Sample group/sample-four": {"ok": True, "last_run": now - 300, "max_age_hours": 26, "log_file": "gone.log"},
     }}
     (tmp_path / "job-status.json").write_text(json.dumps(status))
     logs = tmp_path / "job-logs"
     logs.mkdir()
     (logs / "dns.log").write_text("INFO: 12 of 12 names\npassword=VALUE\n")
     (logs / "ssh.log").write_text("connect timed out\n")
-    group = {"name": "Lab checks", "kind": "automation", "items": [{"name": n} for n in
-             ("dns-check", "ssh-reachable", "disk-smart", "vm-inventory")]}
+    group = {"name": "Sample group", "kind": "automation", "items": [{"name": n} for n in
+             ("sample-one", "sample-two", "sample-three", "sample-four")]}
     (tmp_path / "backup_jobs.json").write_text(json.dumps({"jobs": [group]}))
     client = client_for(tmp_path, healthy_routes(), tmp_path / "backup_jobs.json", logs_dir=logs)
     reply = client.get("/api/jobs/0/log").json()
     rows = {row["name"]: row for row in reply["items"]}
-    assert rows["dns-check"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
-    assert rows["dns-check"]["state"] == "ok" and rows["dns-check"]["task"]["status"] == "OK"
-    assert rows["dns-check"]["result"] == "12 of 12 names" and rows["vm-inventory"]["result"] == ""
-    assert rows["ssh-reachable"]["log"] == ["connect timed out"] and rows["ssh-reachable"]["state"] == "failed"
-    assert rows["disk-smart"]["log"] is None and "does not keep a log" in rows["disk-smart"]["message"]
-    assert rows["vm-inventory"]["log"] is None and "No log has been saved" in rows["vm-inventory"]["message"]
+    assert rows["sample-one"]["log"] == ["INFO: 12 of 12 names", "[line removed: it may hold a secret]"]
+    assert rows["sample-one"]["state"] == "ok" and rows["sample-one"]["task"]["status"] == "OK"
+    assert rows["sample-one"]["result"] == "12 of 12 names" and rows["sample-four"]["result"] == ""
+    assert rows["sample-two"]["log"] == ["connect timed out"] and rows["sample-two"]["state"] == "failed"
+    assert rows["sample-three"]["log"] is None and "has not run yet" in rows["sample-three"]["message"]
+    assert rows["sample-four"]["log"] is None and "No log has been saved" in rows["sample-four"]["message"]
 
 
 # #54: a job can name an extra Proxmox host; without a name it is the main host, as before.
@@ -357,3 +358,18 @@ def test_job_on_a_host_with_no_rows_is_not_checked_and_main_job_is_unchanged(tmp
     assert got[0] == alone[0]
     assert got[1]["state"] == "not_checked"
     assert got[1]["schedule"] == "Not read (listed: Weekly)"
+
+
+# #339: a job with no log says why: turned off, not run yet (with its first due time when known), ran OK with no
+# output, or, only when none of those applies, that the log has not been collected yet.
+@pytest.mark.parametrize("entry,expected", [
+    ({"ok": None, "state": "off", "words": "Turned off by owner"}, "This job is turned off."),
+    ({"ok": None, "state": "waiting"}, "This job has not run yet."),
+    ({"ok": None, "state": "waiting", "due": 1798333200},
+     "This job has not run yet. First run due 27 Dec 2026 01:00 UTC."),
+    ({"ok": True, "last_run": 1797990000}, "The last run finished OK and wrote no output."),
+    ({"ok": False, "last_run": 1797990000, "log_file": "x.log"}, "The log has not been collected yet."),
+    (None, "The log has not been collected yet."),
+])
+def test_no_log_reason_is_said_in_words(entry, expected):
+    assert job_logs.no_log_message(entry, 0) == expected

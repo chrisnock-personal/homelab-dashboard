@@ -2710,7 +2710,7 @@ def create_app(
         """The log a lab script saved for one job or item's last run (job-status.json names the file; see README).
         A refusal is said in ``message``, never raised, so one item cannot hide the others."""
         no_log = {"name": name, "log": None, "truncated": False, "task": None,
-                  "message": "This job does not keep a log yet. Only its status is read."}
+                  "message": job_logs.no_log_message(entry, time.time())}
         if not isinstance(entry, dict) or entry.get("log_file") is None:
             return no_log
         lines, reason = job_logs.read_job_log(job_logs_dir, entry.get("log_file"))

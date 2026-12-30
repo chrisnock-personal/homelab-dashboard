@@ -94,7 +94,8 @@ Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`.
 
 - `ok: false` is Failed, a run older than `max_age_hours` is Missed, and a group shows its worst item.
 - A job that ran OK has a green edge and badge; a group only when every item is OK.
-- A job that is switched off or has not had its first run can be written as `{"ok": null, "state": "off", "words": "Turned off by owner"}` (or `"waiting"`): the words are shown in a neutral badge and it is not under Needs attention.
+- A job that is switched off or has not had its first run can be written as `{"ok": null, "state": "off", "words": "Turned off by owner"}` (or `"waiting"`): the words are shown in a neutral badge and it is not under Needs attention. A job that has not run yet can also give the time of its first run as `"due": <Unix time in seconds>`; its log pop-up then says when it is due.
+- A job with no log says why: turned off, not run yet, ran OK with no output, or (when none of those applies) the log has not been collected yet.
 - A job that is not in the file, or a file that is missing, unreadable or more than 3 hours old, is "Not checked", never OK.
 - Failed and missed jobs, and a file that has gone old or cannot be read, show under Needs attention. No alerts are sent.
 
