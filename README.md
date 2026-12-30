@@ -77,7 +77,7 @@ Each data source loads and fails on its own. If one fails, the others still show
 
 ## Backups and automations
 
-The Backups tab lists what you write in `backup_jobs.json` on the server (copy `backup_jobs.example.json`; the file is not committed). Each job has a `name`, a `kind` (`backup` or `automation`), and optionally `what`, `runs_on`, `schedule`, `destination`, `note` and `items` (grouped automations, each with `name`, `schedule` and `note`). Use host and share names: IP addresses are refused.
+The Jobs tab lists what you write in `backup_jobs.json` on the server (copy `backup_jobs.example.json`; the file is not committed). Each job has a `name`, a `kind` (`backup` or `automation`), and optionally `what`, `runs_on`, `schedule`, `destination`, `note` and `items` (grouped automations, each with `name`, `schedule` and `note`). Use host and share names: IP addresses are refused.
 
 A job with `"source": "proxmox-vm-backups"` is read from Proxmox with the existing token (`Sys.Audit`): the result per VM, the schedule, retention, next run and last run.
 
@@ -101,7 +101,7 @@ Names match `backup_jobs.json`; an item in a group is `<job name>/<item name>`.
 
 Every API route, who may call it and what it does is listed in [docs/api.md](docs/api.md).
 
-A restore test recorded by hand on the Backups tab (**Record a test**, signed in) is kept in `restore_tests.json` next to `app.py` (not committed), with the name of the person who saved it. The newer of that record and the one in `job-status.json` is shown. A damaged file shows "Restore test not read" and is not overwritten.
+A restore test recorded by hand on the Jobs tab (**Record a test**, signed in) is kept in `restore_tests.json` next to `app.py` (not committed), with the name of the person who saved it. The newer of that record and the one in `job-status.json` is shown. A damaged file shows "Restore test not read" and is not overwritten.
 
 ## Bookmarks
 ![Bookmarks tab with sample data](docs/screenshots/bookmarks-dark.png)
