@@ -53,6 +53,7 @@ from bookmarks import (
 )
 import backups
 import certificates
+import local_ca
 import backup_archive
 import pihole
 import ntfy
@@ -1070,6 +1071,7 @@ def create_app(
 
     certs = certificate_checker or certificates.CertificateChecker(
         certificates_to_check, bookmarks_file.with_name("certificates.json"))
+    local_ca_file = bookmarks_file.with_name(local_ca.FILE_NAME)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -2547,7 +2549,33 @@ def create_app(
     @app.get("/api/certificates")
     async def list_certificates():
         """Read-only. Days left on the certificates of Proxmox and the https bookmarks, from the last daily check."""
-        return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days), "checked_age": certs.checked_age()}
+        return {"items": certs.rows(settings.cert_warn_days, settings.cert_bad_days), "checked_age": certs.checked_age(),
+                "local_ca": await run_in_threadpool(local_ca.summary, local_ca_file)}
+
+    @app.get("/api/local-ca/download")
+    async def download_local_ca():
+        """Read-only. The local certificate authority as DER, saved as a .crt file. Nothing is returned when none is set."""
+        der = await run_in_threadpool(local_ca.download, local_ca_file)
+        if der is None:
+            return JSONResponse({"detail": "No local certificate authority is set."}, status_code=404)
+        return Response(der, media_type="application/x-x509-ca-cert",
+                        headers={"Content-Disposition": f'attachment; filename="{local_ca.DOWNLOAD_NAME}"', "Cache-Control": "no-store"})
+
+    @app.put("/api/local-ca")
+    async def save_local_ca(request: Request):
+        """Body: {"pem": "..."}, the public root certificate. Admins only. A private key is refused and nothing is written."""
+        require_admin(request)
+        body = await read_json(request, local_ca.MAX_BYTES + 1024)
+        pem = body.get("pem")
+        if not isinstance(pem, str):
+            return JSONResponse({"detail": "Paste the certificate text, or choose a file."}, status_code=400)
+        try:
+            info = await run_in_threadpool(local_ca.save, local_ca_file, pem)
+        except local_ca.LocalCAError as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        except OSError:
+            return JSONResponse({"detail": "The certificate could not be saved. Check that the dashboard's data folder is writable."}, status_code=500)
+        return {**info, "download_name": local_ca.DOWNLOAD_NAME}
 
     @app.get("/api/certificates/download")
     async def download_certificate(address: str = Query(max_length=300), chain: bool = False):
