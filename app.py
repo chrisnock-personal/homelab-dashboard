@@ -1151,10 +1151,16 @@ def create_app(
     if settings.read_token and not read_token:
         log.error("DASHBOARD_READ_TOKEN is too short (24 characters or more) and is not used")
 
+    def current_read_token() -> str:
+        """The saved read-only token (Settings, write-only), else the .env one. Read on each request, so a save applies at once."""
+        saved = stored_card_secret("DASHBOARD_READ_TOKEN")[0] or settings.read_token
+        return saved if len(saved) >= 24 else ""
+
     def read_token_ok(request: Request) -> bool:
+        token = current_read_token()
         header = request.headers.get("authorization", "")
-        return bool(read_token) and request.method == "GET" and request.url.path == "/api/vms" \
-            and header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip().encode(), read_token.encode())
+        return bool(token) and request.method == "GET" and request.url.path == "/api/vms" \
+            and header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip().encode(), token.encode())
 
     @app.middleware("http")
     async def require_sign_in(request: Request, call_next):
@@ -1487,6 +1493,7 @@ def create_app(
         env_file = read_env()
         in_use.update({key: env.get(key, "") for key in secrets_store.CARD_SECRET_KEYS})
         in_use["GITHUB_TOKEN"] = github_token()
+        in_use["DASHBOARD_READ_TOKEN"] = current_read_token()
         catalogue = [(key, label, help_text) for key, (label, help_text) in secrets_store.SECRET_KEYS.items()]
         for name, _ in pihole.host_entries(env.get("PIHOLE_HOSTS", "")):
             key = secrets_store.pihole_key(name)
@@ -1526,8 +1533,8 @@ def create_app(
             settings = dataclasses.replace(settings, extra_pve_hosts=hosts)
         elif key == "PVE_TOKEN_SECRET":
             settings = dataclasses.replace(settings, pve_token_secret=value)
-        elif key == "GITHUB_TOKEN":
-            return  # read on each request by the GitHub card; nothing to rebuild here
+        elif key in ("GITHUB_TOKEN", "DASHBOARD_READ_TOKEN"):
+            return  # read on each request (GitHub card, read-only token check); nothing to rebuild here
         elif key in secrets_store.CARD_SECRET_KEYS or secrets_store.is_pihole_key(key):
             return  # card and Pi-hole secrets are read from the store on each request; nothing to rebuild here
         else:
@@ -1573,6 +1580,8 @@ def create_app(
         person = require_admin(request)
         label = secret_key_label(key)
         value = secret_value_from(body, label)
+        if key == "DASHBOARD_READ_TOKEN" and len(value) < 24:
+            raise HTTPException(status_code=400, detail=f"{label}: Use 24 characters or more")
         store = secret_store_ready()
         address = None
         if key in secrets_store.CARD_SECRET_KEYS:
