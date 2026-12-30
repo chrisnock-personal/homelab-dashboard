@@ -5184,6 +5184,68 @@ def certificate_checks(browser, url):
         ctx.close()
 
 
+LOCAL_CA_PEM = """-----BEGIN CERTIFICATE-----
+MIIBujCCAV+gAwIBAgIUb8/NZPdfK71PE3fz2nmt+I3mcFQwCgYIKoZIzj0EAwIw
+KjEXMBUGA1UEAwwOU2FtcGxlIEhvbWUgQ0ExDzANBgNVBAoMBlNhbXBsZTAeFw0y
+NjEyMzAwODU5MDRaFw0zNjEyMjcwODU5MDRaMCoxFzAVBgNVBAMMDlNhbXBsZSBI
+b21lIENBMQ8wDQYDVQQKDAZTYW1wbGUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AAQ9Fh5isHfLMjn1iWrPLU7spb8BUJcj7MBLWmzWpGWh1KJ3APH23BZRXs8ayfdJ
+rWMxIhfexKq0iNI1tDSPSQHWo2MwYTAdBgNVHQ4EFgQUghfhU6DqSo8HVSatImom
+mWGXDtAwHwYDVR0jBBgwFoAUghfhU6DqSo8HVSatImommWGXDtAwDwYDVR0TAQH/
+BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0EAwIDSQAwRgIhAJEwX0Fs
+CZY2SgVpKJMskA7Em5jIEu0u0+Up9zRbg7onAiEAliizlGGLgMx0RDscS2ZXJh30
+l+ruevSTHJ6AqsliKGs=
+-----END CERTIFICATE-----
+"""
+LOCAL_CA_KEY = "-----BEGIN PRIVATE KEY-----\nMIIBVAIBADANBgkqhkiG9w0BAQEFAASCAT4w\n-----END PRIVATE KEY-----\n"
+
+
+def local_ca_checks(browser, url):
+    """Issue #370: an admin pastes or chooses the public root certificate in Settings; Certificates offers it as a .crt.
+    Real sample server, a temporary settings folder, a generated sample certificate (Sample Home CA). Desktop and phone widths."""
+    for label, width in (("desktop", 1280), ("phone", 390)):
+        site = RealApp(with_settings=True)
+        ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url + "#infrastructure")
+        page.wait_for_selector("#certificates", state="attached")
+        check(f"local CA {label}: nothing is shown when no certificate is set", page.get_attribute("#certificates", "hidden") is not None and page.get_attribute("#jump-certs", "hidden") is not None, "")
+        page.goto(site.url + "#settings")
+        settings_page(page, "access")
+        text_box = page.get_by_label("Certificate text (PEM)", exact=True)
+        text_box.wait_for()
+        check(f"local CA {label}: the Settings block says it is not set yet", "Not set." in page.locator("[data-card='local-ca-settings']").inner_text(), "")
+        text_box.fill(LOCAL_CA_KEY)
+        page.get_by_role("button", name="Save certificate").click()
+        page.wait_for_function("document.querySelector('#local-ca-alert').textContent.length > 0")
+        alert = page.locator("#local-ca-alert").inner_text()
+        check(f"local CA {label}: a private key is refused in the field, and nothing is saved",
+              "private key" in alert and not (site.file.parent / "local-ca.pem").exists(), alert[:160])
+        # Choose the file instead of pasting: the text fills the box, then it is saved.
+        page.locator("#local-ca-file").set_input_files({"name": "local-ca.pem", "mimeType": "application/x-x509-ca-cert", "buffer": LOCAL_CA_PEM.encode()})
+        page.wait_for_function("document.querySelector('textarea#local-ca-text').value.includes('BEGIN CERTIFICATE')")
+        page.get_by_role("button", name="Save certificate").click()
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('Certificate saved')")
+        page.wait_for_function("document.querySelector('#local-ca-current') && document.querySelector('#local-ca-current').textContent.includes('Sample Home CA')")
+        check(f"local CA {label}: the saved certificate shows in Settings with its fingerprint",
+              "Sample Home CA" in page.locator("#local-ca-current").inner_text() and "fingerprint" in page.locator("#local-ca-current").inner_text(),
+              page.locator("#local-ca-current").inner_text()[:200])
+        page.goto(site.url + "#infrastructure")
+        block = page.locator("section.local-ca")
+        block.wait_for()
+        text = block.inner_text()
+        check(f"local CA {label}: Certificates shows the name, expiry, fingerprint and install steps",
+              all(x in text for x in ("Local certificate authority", "Sample Home CA", "SHA-256 fingerprint", "iPhone and iPad", "Android", "Windows", "Linux", "Certificate Trust Settings")), text[:300])
+        check(f"local CA {label}: the download is a .crt link", block.get_by_role("link", name="Download certificate (.crt)").get_attribute("href") == "/api/local-ca/download"
+              and block.get_by_role("link", name="Download certificate (.crt)").get_attribute("download") is not None, "")
+        got = page.evaluate("fetch('/api/local-ca/download').then(r => r.arrayBuffer().then(b => [r.status, r.headers.get('content-disposition'), new Uint8Array(b)[0], b.byteLength]))")
+        check(f"local CA {label}: the download is DER, named local-ca.crt", got[0] == 200 and "local-ca.crt" in (got[1] or "") and got[2] == 0x30, str(got))
+        check(f"local CA {label}: no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        block.screenshot(path=str(SHOTS / f"local-ca-{label}.png"))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"local CA {label}: no console errors except the refused key (400)", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def cert_detail_checks(browser, url):
     """Issue #319: a click or Enter on a certificate row opens its details; the downloads give the PEM the daily check read."""
     details = {"subject": "CN=photos.example.com", "issuer": "CN=Example Public CA", "names": ["photos.example.com", "www.photos.example.com"],
@@ -8141,6 +8203,7 @@ def main():
             "updates-popup": lambda: updates_popup_checks(browser, url),
             "arr-warnings": lambda: arr_warnings_checks(browser, url),
             "certificates": lambda: certificate_checks(browser, metrics_url),
+            "local-ca": lambda: local_ca_checks(browser, url),
             "cert-details": lambda: cert_detail_checks(browser, metrics_url),
             "chart-readout": lambda: chart_readout_checks(browser, url),
             "ages": lambda: section_age_checks(browser, metrics_url),

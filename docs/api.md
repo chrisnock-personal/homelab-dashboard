@@ -66,6 +66,8 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/history/vms/{vmid}` | Signed in | One VM's CPU, memory, disk and network over the chosen window. |
 | GET | `/api/certificates` | Signed in | Days left on the Proxmox and https bookmark certificates, from the last daily check. |
 | GET | `/api/certificates/download` | Signed in | The public certificate (PEM) read by the last daily check, for a page on the list. `chain=true` adds the certificates the server sent with it. |
+| GET | `/api/local-ca/download` | Signed in | The local certificate authority (public root certificate only) as a DER `.crt` file. 404 when none is set. |
+| PUT | `/api/local-ca` | Admins | Body `{"pem": "..."}`: save the public root certificate of the local authority. A private key, a non-authority certificate or more than one certificate is refused with 400 and nothing is written. |
 | GET | `/api/backups` | Signed in | How old each VM's last good backup is, from Proxmox's backup tasks and logs. |
 
 ## Backups and jobs

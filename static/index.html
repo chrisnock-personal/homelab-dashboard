@@ -1517,16 +1517,64 @@ const CERT_COLS = [
   { key: "left", label: "Time left", words: ["soonest first", "latest first"], first: "asc", value: c => c.not_after ?? null },
   { key: "ends", label: "Ends", words: ["soonest first", "latest first"], first: "asc", value: c => c.not_after ?? null },
 ];
+/* Local certificate authority (#370): the public root certificate, offered for download with install steps. */
+const CA_STEPS = [
+  ["iPhone and iPad:", "Open the downloaded file and allow it to install from Settings > General > VPN & Device Management. Then go to Settings > General > About > Certificate Trust Settings and turn on full trust for it. iOS needs both steps."],
+  ["Android:", "Open the file and choose to install a CA certificate. Menus differ by phone; often it is under Settings > Security > Encryption & credentials."],
+  ["Windows:", "Double-click the file, choose Install Certificate, pick Local Machine, then place it in Trusted Root Certification Authorities."],
+  ["Linux:", "Copy the file to /usr/local/share/ca-certificates/ and run sudo update-ca-certificates (Debian and Ubuntu). Other systems have their own trust store."],
+];
+function localCaBlock(ca) {
+  const day = (sec) => new Date(sec * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  const kv = (k, v) => h("div", { class: "kv" }, h("span", {}, k), h("b", { style: "overflow-wrap:anywhere" }, v));
+  return h("section", { class: "local-ca", "aria-labelledby": "local-ca-title" },
+    h("h3", { id: "local-ca-title" }, "Local certificate authority"),
+    h("span", { class: "sm" }, "Install this on phones and computers so their browsers trust your local pages. Public certificate only. No private key is read, stored or offered."),
+    kv("Name", ca.name),
+    kv("Expires", day(ca.not_after)),
+    kv("SHA-256 fingerprint", h("span", { class: "mono" }, ca.fingerprint)),
+    h("div", { class: "set-row" }, h("a", { class: "btn", href: "/api/local-ca/download", download: "" }, "Download certificate (.crt)")),
+    h("ul", { class: "sm" }, CA_STEPS.map(([label, text]) => h("li", {}, h("strong", {}, label, " "), text))));
+}
+/* Settings, Access and names (admins only): paste the certificate text or choose its file. The server refuses a private key. */
+function localCaSettingsBlock() {
+  const ca = store.certs && store.certs.data ? store.certs.data.local_ca : null;
+  return h("section", { class: "block", "data-card": "local-ca-settings" },
+    settingsHead("Local certificate authority", []),
+    h("span", { class: "sm" }, "The public root certificate of your local authority. Certificates offers it for download. Only the certificate is accepted; a file with a private key is refused."),
+    h("p", { class: "sm", id: "local-ca-current" }, ca ? `Set: ${ca.name}, fingerprint ${ca.fingerprint}` : "Not set."),
+    h("label", {}, "Certificate text (PEM)", h("textarea", { id: "local-ca-text", rows: 6, spellcheck: "false", class: "mono" })),
+    h("label", {}, "Or choose a file", h("input", { type: "file", id: "local-ca-file", accept: ".pem,.crt,.cer", onchange: e => localCaChosen(e.currentTarget.files[0]) })),
+    h("div", { id: "local-ca-alert", role: "alert", class: "sm" }),
+    h("div", { class: "set-row" }, h("button", { type: "button", class: "btn", onclick: saveLocalCa }, "Save certificate")));
+}
+async function localCaChosen(file) {
+  if (file) $("local-ca-text").value = await file.text();
+}
+async function saveLocalCa() {
+  const alertBox = $("local-ca-alert");
+  alertBox.textContent = "";
+  try {
+    await getJson("/api/local-ca", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pem: $("local-ca-text").value }) });
+  } catch (err) {
+    alertBox.textContent = err.message;
+    return;
+  }
+  await refresh("certs");
+  toast("Certificate saved");
+  renderSettings();
+}
 function renderCerts() {
   const entry = store.certs, items = entry && entry.data ? entry.data.items : [];
-  const show = items.length > 0 || !!(entry && entry.error);
+  const ca = entry && entry.data ? entry.data.local_ca : null;
+  const show = items.length > 0 || !!(entry && entry.error) || !!ca;
   $("certificates").hidden = $("jump-certs").hidden = !show;
   if (!show) return;
   clear($("certs-notice"), errorNotice(entry, "Certificate list"));
   const old = !!entry.error, day = (sec) => new Date(sec * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   const problems = items.filter(c => c.state === "bad" || c.state === "warn").length;
   $("certs-sub").textContent = items.length ? `${items.length} page${items.length === 1 ? "" : "s"} · ${problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "all good for now"}` : "";
-  setDefaultOpen("certificates", problems > 0 || !!entry.error);
+  setDefaultOpen("certificates", problems > 0 || !!entry.error || !!ca);
   const certWhy = items.filter(c => c.state === "bad" || c.state === "warn").map(c => ({ level: c.state, word: c.state === "bad" ? "Failing" : "Needs attention", text: `${c.names[0]} certificate: ${certDays(c)}`, hash: "#certificates", tab: "Certificates" }));
   setFoldState("certificates", entry.error ? "bad" : problems ? "warn" : "good", entry.error ? "Could not be read" : problems ? `${problems} need${problems === 1 ? "s" : ""} attention` : "All good", items.length ? `Show all ${items.length} page${items.length === 1 ? "" : "s"}` : "", certWhy, "Certificates");
   const sort = sortState("certs", CERT_COLS, true);
@@ -1544,7 +1592,7 @@ function renderCerts() {
     h("div", { class: "table-wrap" },
       h("table", { class: "tbl" },
         h("thead", {}, h("tr", {}, sortHeaders("certs", CERT_COLS, sort, renderCerts), h("th", { scope: "col" }, "Good to know"))),
-        h("tbody", {}, rows)))] : null);
+        h("tbody", {}, rows)))] : null, ca ? localCaBlock(ca) : null);
   if (certDrawer) {
     // Keep the open details in step with the latest check; close them if the page is gone.
     if (certRows.some(c => c.address === certDrawer)) openCert(certDrawer, true); else closeCert();
@@ -4402,7 +4450,7 @@ function configPages() {
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.containers = [block("Container hosts", rows(PAGE_KEYS.containers))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
-  pages.access = [block("Access and names", rows(PAGE_KEYS.access))];
+  pages.access = [block("Access and names", rows(PAGE_KEYS.access)), ...(isAdmin() ? [localCaSettingsBlock()] : [])];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
   pages.advanced = [storedDataBlock(), block("Clean-up and backups", rows(rest)), dataBackupBlock()];
   return pages;
