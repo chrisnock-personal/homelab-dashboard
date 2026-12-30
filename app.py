@@ -83,6 +83,7 @@ import wake
 import config_store
 import diskforecast
 import smart_health
+import drive_alerts
 import history
 import secrets_store
 import job_logs
@@ -1080,6 +1081,7 @@ def create_app(
         tasks.append(asyncio.create_task(internet_sampler()))
         tasks.append(asyncio.create_task(container_history_sampler()))
         tasks.append(asyncio.create_task(morning_job()))
+        tasks.append(asyncio.create_task(drive_watch()))
         yield
         for task in tasks:
             task.cancel()
@@ -2887,7 +2889,7 @@ def create_app(
                 reading = {**smart_health.not_reported("Disk path is not usable"), "access": "unusable"}
             else:
                 reading = smart_of(device, target)
-            items.append({"device": device, "kind": kind, "limit_c": limit,
+            items.append({"device": device, "kind": kind, "limit_c": limit, "health": d.get("health") or None,
                           "temperature_state": smart_health.temperature_state(reading.get("temperature_c"), limit),
                           **reading})
         failed = [i for i in items if i["access"] == "failed"]
@@ -2901,6 +2903,41 @@ def create_app(
         """Read-only. Temperature, power-on hours and error counts per disk, for each host."""
         items, hosts = per_host(smart_read)
         return {"items": items, "hosts": hosts, "checked_at": datetime.now(timezone.utc).isoformat()}
+
+    drive_state = drive_alerts.DriveState()
+
+    async def drive_check() -> None:
+        """Reads the drives through the same cached disk_smart call the page uses (#19), and sends one ntfy
+        message per change in a drive's problems. A failed read changes nothing, and a change is kept only once
+        its message was delivered, so a failed send is tried again at the next check."""
+        try:
+            result = await asyncio.to_thread(disk_smart)
+        except Exception as exc:  # Proxmox not set up or not answering: keep the last known state
+            log.info("drive check skipped: %s", exc.__class__.__name__)
+            return
+        for change in drive_state.apply(drive_alerts.readings_from(result["items"], DEFAULT_PVE_HOST)):
+            alerts = alerts_now()
+            if not alerts.configured:
+                continue
+            device = change["device"]
+            if change["event"] == "down":
+                title, priority, tags = f"Drive {device} needs attention", "high", "warning"
+                message = f"{device}: {change['text']}"
+            else:
+                title, priority, tags = f"Drive {device} is back within limits", "default", "white_check_mark"
+                message = f"{device} is {change['text']}."
+            sent, reason = await alerts.deliver(title, message, priority=priority, tags=tags)
+            alert_log.record(f"Drive {device}", change["event"], sent, reason)  # never raises
+            if sent:
+                drive_state.confirm(change)
+
+    async def drive_watch() -> None:
+        await asyncio.sleep(60)  # not at start-up, when the page is still loading
+        while True:
+            await drive_check()
+            await asyncio.sleep(drive_alerts.DRIVE_INTERVAL)
+
+    app.state.drive_check = drive_check  # tests run one drive check without waiting
 
     forecast_cache: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
 
