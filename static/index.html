@@ -4239,7 +4239,7 @@ const SETTINGS_PAGES = [
 ];
 const PAGE_KEYS = {
   proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "VM_MEMORY_HOSTS"],
-  containers: ["PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB"],
+  containers: ["PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB", "IMAGE_UPDATE_CHECK"],
   thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
   access: ["ALLOWED_HOSTS"],
   advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB", "HISTORY_CAP_MB", "SETTINGS_HISTORY_CAP_MB"],
@@ -4402,7 +4402,7 @@ function configPages() {
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.containers = [block("Container hosts", rows(PAGE_KEYS.containers))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
-  pages.access = [block("Access and names", rows(PAGE_KEYS.access))];
+  pages.access = [block("Access and names", rows(PAGE_KEYS.access), tokens(k => k === "DASHBOARD_READ_TOKEN"))];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
   pages.advanced = [storedDataBlock(), block("Clean-up and backups", rows(rest)), dataBackupBlock()];
   return pages;

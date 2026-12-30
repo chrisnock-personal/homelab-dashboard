@@ -59,7 +59,7 @@ Every **Needs attention** or **Failing** badge (cards, section headings and this
   - The check runs about once a day, over the existing SSH connection: it reads each image's local digest and sends one HEAD request to the registry. Nothing is pulled, and nothing is changed.
   - Pinned tags (such as `16.2`) and locally built images say so and are not asked about.
   - Private registries, rate limits and offline registries show **Can't check** with the reason.
-  - Set `IMAGE_UPDATE_CHECK=off` in `.env` to turn the check off.
+  - Turn the check off on the Settings tab (Hosts), or set `IMAGE_UPDATE_CHECK=off` in `.env`.
 - **Clean-up candidates** (press **Check**; read only, and not on the normal refresh): per container host, unused images older than `CLEANUP_OLD_DAYS` (default 30), stopped containers past that age, volumes no container mounts, and the space podman reports as reclaimable.
   - For the nested libvirt VMs (`LIBVIRT_HOST`): state, how long a shut-off VM has been off, each disk's virtual size against what it really uses, snapshots (a VM with no `clean` snapshot, or an old one, is flagged), volumes no VM uses, and free pool space and RAM.
   - A host that cannot be read says **Not checked** with the reason.
@@ -315,9 +315,9 @@ Settings come from `.env` (or the environment). The app looks for `HOMELAB_ENV_F
 | `ALLOWED_HOSTS` | Optional. Extra names you open the dashboard by, comma separated, for example `dashboard.example.com`. IP addresses and `localhost` always work. Anything else is refused, which also blocks DNS rebinding. Behind nginx, add the name your browser uses. |
 | `HA_URL` | Optional. Home Assistant address, for example `http://192.0.2.30:8123`. |
 | `HA_TOKEN` | Optional. A Home Assistant long-lived token. Without both `HA_URL` and `HA_TOKEN` the Smart home tab is hidden. |
-| `DASHBOARD_READ_TOKEN` | Optional. A read-only token for lab scripts that read the VM list. Send it as `Authorization: Bearer <token>` on `GET /api/vms` only; it opens nothing else and cannot change anything. Use 24 characters or more, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. Scripts that used to read `/api/vms` without a sign-in need it now. |
+| `DASHBOARD_READ_TOKEN` | Optional. A read-only token for lab scripts that read the VM list. Send it as `Authorization: Bearer <token>` on `GET /api/vms` only; it opens nothing else and cannot change anything. Use 24 characters or more, for example from `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. Scripts that used to read `/api/vms` without a sign-in need it now. Also set on the Settings tab (Access and names); a saved value wins over `.env` and is write-only there. |
 | `CLEANUP_OLD_DAYS` | Optional. Days before an unused image, a stopped container or a shut-off VM is flagged (default 30). |
-| `IMAGE_UPDATE_CHECK` | Optional. `on` (default) checks container images about once a day against their registries; `off` turns the check off. |
+| `IMAGE_UPDATE_CHECK` | Optional. `on` (default) checks container images about once a day against their registries; `off` turns the check off. Also set on the Settings tab (Hosts). |
 | `CONTAINER_HISTORY_CAP_MB` | Optional. Size cap in MB for the container history file (`container-memory.db`), 20 to 10240, default 200. When the file is over the cap, the oldest points are removed first and the space is given back to the disk. Also set on the Settings tab (Hosts). |
 | `CLEANUP_KEEP` | Optional. Comma-separated names to protect, written as the tables show them: an image as `docker.io/example/app` or `docker.io/example/app:1`, or a container, volume or VM name. Kept items are never flagged. |
 | `CLEANUP_THROWAWAY` | Optional. Comma-separated VM names meant to be destroyed after a run. A shut-off one is flagged as still here. |
@@ -335,6 +335,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - **If the database cannot be read:** the dashboard keeps running on `.env` alone and shows a red line under the header. The details go to the server log.
 - `CONFIG_DB` (optional) moves the file, for example `CONFIG_DB=/var/lib/homelab-dashboard/config.db`.
 - Back up `config.db` with the rest of the dashboard files. It holds no secrets.
+- **Stays in `.env` on purpose (not on the Settings tab):** values the app needs before it can open its settings or files: `HOMELAB_ENV_FILE`, `HOMELAB_DATA_DIR`, `CONFIG_DB`, `SECRETS_DB`, `SECRETS_KEY_FILE`, `CREDENTIALS_DIRECTORY` (where the secret key is kept). `HOST_REPORT_DIR` (the folder the hourly host-report copy writes to) is also env-only, because it is a path on the server's disk that the copy job uses. All of them are shown here, not hidden.
 
 **Settings tab (admin only):** the Settings tab lists the non-secret settings above. Each one can be changed in the browser.
 

@@ -146,6 +146,13 @@ def check_bool(text: str) -> str:
     return text.lower()
 
 
+def check_on_off(text: str) -> str:
+    value = (text or "").strip().lower()
+    if value not in ("", "on", "off"):
+        raise ValueError("Use on or off")
+    return value or "on"
+
+
 def check_file(text: str) -> str:
     if not text:
         return ""
@@ -430,6 +437,8 @@ FIELDS: tuple[Field, ...] = (
     Field("PODMAN_HOSTS", "Container hosts", "Hosts", "text", check_hosts, "name:user@address, comma separated"),
     Field("CONTAINER_HISTORY_CAP_MB", "Container memory history size cap (MB)", "Hosts", "number", check_cap_mb,
           "Default 200. When the history is over this size, the oldest points go first."),
+    Field("IMAGE_UPDATE_CHECK", "Container image update checks", "Hosts", "text", check_on_off,
+          "on (default) checks container images about once a day against their registries; off turns the check off"),
     Field("ACTIVITY_LOG_CAP_MB", "Activity log size cap (MB)", "Logs", "number", check_activity_cap,
           "Default 0 (no size limit). The 90-day age limit always applies. The oldest finished actions go first."),
     Field("HISTORY_CAP_MB", "History size cap (MB)", "Logs", "number", check_history_cap,

@@ -2003,6 +2003,57 @@ def github_card_checks(browser, url):
     ctx.close()
 
 
+def settings_audit_checks(browser, url):
+    """Issue #371: the container image check and the read-only dashboard token are on Settings, not only in .env.
+    The token is write-only (set or not set, never shown back) and opens GET /api/vms once saved. Real sample server,
+    a temporary settings folder, a made-up token. Desktop and phone widths."""
+    token = "lab-read-token-0192-audit-000001"
+    for label, width in (("desktop", 1280), ("phone", 390)):
+        site = RealApp(with_settings=True)
+        ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "containers")
+        image_box = page.get_by_label("Container image update checks", exact=True)
+        image_box.wait_for()
+        image_box.fill("off")
+        containers = page.locator("[data-settings-page='containers']")
+        containers.get_by_role("button", name="Save (Container hosts)").click()
+        saved_off = None
+        for _ in range(40):
+            saved_off = page.evaluate("fetch('/api/config/settings').then(r => r.json()).then(d => d.items.find(i => i.key === 'IMAGE_UPDATE_CHECK').value)")
+            if saved_off == "off":
+                break
+            page.wait_for_timeout(250)
+        notice = containers.inner_text()[:200].replace("\n", " | ")
+        check(f"settings audit {label}: the container image check can be turned off on Settings and is saved",
+              saved_off == "off", f"{saved_off}; page says: {notice}")
+        check(f"settings audit {label}: no sideways scroll on Container hosts", overflow_of(page) <= 0, str(overflow_of(page)))
+
+        settings_page(page, "access")
+        page.get_by_role("button", name="Set Read-only dashboard token").click()
+        field = page.get_by_label("New Read-only dashboard token")
+        field.wait_for()
+        check(f"settings audit {label}: the token field is a password box and starts empty",
+              field.get_attribute("type") == "password" and field.input_value() == "")
+        field.fill(token)
+        page.get_by_role("button", name="Save Read-only dashboard token").click()
+        listed = False
+        for _ in range(40):
+            listed = page.evaluate("fetch('/api/config/secrets').then(r => r.json()).then(d => !!d.items.find(i => i.key === 'DASHBOARD_READ_TOKEN' && i.set))")
+            if listed:
+                break
+            page.wait_for_timeout(250)
+        check(f"settings audit {label}: the token is saved and listed as set", bool(listed), "")
+        status = page.evaluate("fetch('/api/vms', {headers: {Authorization: 'Bearer %s'}}).then(r => r.status)" % token)
+        check(f"settings audit {label}: the saved token opens GET /api/vms (not refused as a sign-in)",
+              status != 401, str(status))
+        check(f"settings audit {label}: the token is never shown back", token not in page.content())
+        check(f"settings audit {label}: no sideways scroll on Access and names", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 401" not in e]
+        check(f"settings audit {label}: no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def chart_png_checks(browser, url):
     """Issue #31 (PNG part): "Save PNG" in the over-time pop-up writes the charts as a PNG, in the current theme,
     with a title, the range and the time of the save. The file is made in the page: the save makes no request to
@@ -8158,6 +8209,7 @@ def main():
             "pihole-pair": lambda: pihole_pair_checks(browser, url),
             "pihole-frame": lambda: pihole_frame_checks(browser, url),
             "settings": lambda: settings_checks(browser, url),
+            "settings-audit": lambda: settings_audit_checks(browser, url),
             "tokens": lambda: tokens_checks(browser, url),
             "address-suggest": lambda: address_suggest_checks(browser, url),
             "search": lambda: search_checks(browser, url),
