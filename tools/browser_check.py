@@ -4724,6 +4724,41 @@ def vm_memory_host_checks(browser, url):
     ctx.close()
 
 
+def smarthome_settings_checks(browser, url):
+    """#363: Settings has a Smart home section with the Home Assistant connection; Services no longer holds it.
+    Desktop and phone widths. Sample address only (192.0.2.20); a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "smarthome")
+        card = page.locator('[data-settings-page="smarthome"] [data-card="ha"]')
+        card.wait_for()
+        field = card.get_by_label("Home Assistant address", exact=True)
+        check(f"smart home settings ({label}): the Home Assistant address has its own section",
+              field.count() == 1, card.inner_text()[:200])
+        check(f"smart home settings ({label}): Services no longer holds the Home Assistant card",
+              page.locator('[data-settings-page="services"] [data-card="ha"]').count() == 0, "")
+        field.fill("http://192.0.2.20:8123")
+        card.get_by_role("button", name=re.compile(r"^Save")).click()
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            if any(i["key"] == "HA_URL" and i["value"] == "http://192.0.2.20:8123" for i in stored["items"]):
+                break
+            time.sleep(0.1)
+        check(f"smart home settings ({label}): the address is saved",
+              any(i["key"] == "HA_URL" and i["value"] == "http://192.0.2.20:8123" for i in stored["items"]), "")
+        page.reload()
+        settings_page(page, "smarthome")
+        check(f"smart home settings ({label}): the saved address is shown back after a reload",
+              page.locator('[data-settings-page="smarthome"] [data-card="ha"]').get_by_label("Home Assistant address", exact=True).input_value()
+              == "http://192.0.2.20:8123", "")
+        check(f"smart home settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e]
+        check(f"smart home settings ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def internet_settings_checks(browser, url):
     """#167 review: Settings, Services, Internet check addresses: enter, save, shown back after a reload, invalid refused.
     Real server with its settings in a temp folder. Sample addresses only (example.net, 192.0.2.53)."""
@@ -8082,6 +8117,7 @@ def main():
             "smarthome": lambda: (smarthome_checks(browser, url), smarthome_dial_checks(browser, url)),
             "internet-outages": lambda: internet_outage_checks(browser, url),
             "internet-settings": lambda: internet_settings_checks(browser, url),
+            "smarthome-settings": lambda: smarthome_settings_checks(browser, url),
             "morning-settings": lambda: morning_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),

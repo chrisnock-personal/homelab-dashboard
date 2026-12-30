@@ -4231,7 +4231,7 @@ function configCard(items, secrets, storeOk, usable, saveText, key) {
 
 /* One group on screen at a time. A setting that is not listed here shows under Clean-up and backups. */
 const SETTINGS_PAGES = [
-  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"]]],
+  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["smarthome", "Smart home"]]],
   ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
   ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
   ["People", [["people", "People and family"], ["activity", "Action log"]]],
@@ -4389,12 +4389,14 @@ function configPages() {
   const block = (title, items, secretItems = []) => h("section", { class: "block" }, settingsHead(title, []),
     ...configCard(items, secretItems, storeOk, usable, "Save", title));
   const pages = {};
-  pages.services = [...storeNotices(true), ...SERVICES.map(svc => h("section", { class: "block service", "data-card": svc.id },
+  const serviceCard = svc => h("section", { class: "block service", "data-card": svc.id },
     h("div", { class: "svc-head" }, h("h2", {}, svc.name), h("span", { class: "svc-state", "data-service": svc.id })),
     h("span", { class: "sm" }, `Drives: ${svc.drives}`),
     ...configCard(rows(svc.keys), tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret), storeOk, usable,
-      svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name))),
-  ...(isAdmin() ? [calendarBlock()] : [])];
+      svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name));
+  pages.services = [...storeNotices(true), ...SERVICES.filter(svc => svc.id !== "ha").map(serviceCard),
+    ...(isAdmin() ? [calendarBlock()] : [])];
+  pages.smarthome = [...storeNotices(true), ...SERVICES.filter(svc => svc.id === "ha").map(serviceCard)];
   pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
