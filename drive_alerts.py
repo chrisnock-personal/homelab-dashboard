@@ -81,7 +81,7 @@ def health_reading(health: Any) -> Optional[tuple[str, Optional[str]]]:
     return HEALTH, f"health check reports {word}"
 
 
-def readings_from(items: list[dict[str, Any]]) -> dict[str, dict[str, Optional[str]]]:
+def readings_from(items: list[dict[str, Any]], default_host: Optional[str] = None) -> dict[str, dict[str, Optional[str]]]:
     """Turns the disk_smart items into readings. Health is used whatever the SMART read said, because a dying
     drive is a likely reason for the read to fail. Temperature is used only when the read was ok."""
     out: dict[str, dict[str, Optional[str]]] = {}
@@ -89,6 +89,8 @@ def readings_from(items: list[dict[str, Any]]) -> dict[str, dict[str, Optional[s
         device = item.get("device")
         if not isinstance(device, str) or not device:
             continue
+        if item.get("host") not in (None, default_host):  # the same path on another host is another drive
+            device = f"{device} on {item.get('host_name') or item['host']}"
         reasons: dict[str, Optional[str]] = {}
         read = health_reading(item.get("health"))
         if read:

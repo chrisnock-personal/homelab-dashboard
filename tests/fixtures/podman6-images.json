@@ -8,12 +8,12 @@
   "Containers": 1,
   "Digest": "sha256:0c9d89d06e5049549c0b52beaed2bc2dff12e87c686af531cfe50210a1c1cbb1",
   "Names": [
-   "localhost/callraven:5c62a88",
-   "localhost/callraven-qa:latest"
+   "localhost/sample-app:5c62a88",
+   "localhost/sample-app-qa:latest"
   ],
   "Created": 1797901479,
   "CreatedAt": "2026-12-22T01:04:39Z",
-  "Repository": "localhost/callraven-qa",
+  "Repository": "localhost/sample-app-qa",
   "Tag": "latest"
  },
  {
@@ -25,12 +25,12 @@
   "Containers": 1,
   "Digest": "sha256:0c9d89d06e5049549c0b52beaed2bc2dff12e87c686af531cfe50210a1c1cbb1",
   "Names": [
-   "localhost/callraven:5c62a88",
-   "localhost/callraven-qa:latest"
+   "localhost/sample-app:5c62a88",
+   "localhost/sample-app-qa:latest"
   ],
   "Created": 1797901479,
   "CreatedAt": "2026-12-22T01:04:39Z",
-  "Repository": "localhost/callraven",
+  "Repository": "localhost/sample-app",
   "Tag": "5c62a88"
  },
  {
@@ -42,11 +42,11 @@
   "Containers": 1,
   "Digest": "sha256:140543561fdfd11ccb551322af8fab32d8584256c1d08a162db2772733a43925",
   "Names": [
-   "localhost/callmagpie:fa63171"
+   "localhost/sample-tool:fa63171"
   ],
   "Created": 1797786787,
   "CreatedAt": "2026-12-20T17:13:07Z",
-  "Repository": "localhost/callmagpie",
+  "Repository": "localhost/sample-tool",
   "Tag": "fa63171"
  },
  {
@@ -58,11 +58,11 @@
   "Containers": 1,
   "Digest": "sha256:270f282d7a10fa299d9b83f3441395827e79b1620cf90d9517c84f8a5d16a5fd",
   "Names": [
-   "localhost/whisper-cpu:latest"
+   "localhost/sample-cpu:latest"
   ],
   "Created": 1797766284,
   "CreatedAt": "2026-12-20T11:31:24Z",
-  "Repository": "localhost/whisper-cpu",
+  "Repository": "localhost/sample-cpu",
   "Tag": "latest"
  },
  {

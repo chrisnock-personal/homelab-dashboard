@@ -204,3 +204,10 @@ def test_a_refused_message_is_sent_again_at_the_next_check(tmp_path, monkeypatch
     asyncio.run(check())  # tried again and delivered
     asyncio.run(check())  # delivered already: no third message
     assert sent == ["Drive /dev/sda needs attention", "Drive /dev/sda needs attention"]
+
+
+def test_the_same_path_on_two_hosts_is_two_drives():
+    items = [{"device": "/dev/sda", "health": "PASSED", "host": "default", "host_name": "one"},
+             {"device": "/dev/sda", "health": "FAILED!", "host": "two", "host_name": "two"}]
+    readings = drive_alerts.readings_from(items, "default")
+    assert readings == {"/dev/sda": {"health": None}, "/dev/sda on two": {"health": "health check reports FAILED!"}}
