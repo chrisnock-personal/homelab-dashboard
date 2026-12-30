@@ -284,16 +284,16 @@ def test_real_podman6_fixture_names_tagged_images_and_keeps_them():
     raw = (Path(__file__).parent / "fixtures" / "podman6-images.json").read_text()
     now = 1797901479 + 40 * DAY  # about 40 days after the newest image was created
     result = cleanup.parse_podman(raw + "\n---CONTAINERS---\n[]\n---VOLUMES---\n[]\n---DF---\n[]",
-                                  now, 30, frozenset({"localhost/callraven:5c62a88"}))
+                                  now, 30, frozenset({"localhost/sample-app:5c62a88"}))
     names = [img["name"] for img in result["images"]]
-    assert "localhost/callraven:5c62a88" in names
-    assert "localhost/callmagpie:fa63171" in names
-    assert "localhost/whisper-cpu:latest" in names
+    assert "localhost/sample-app:5c62a88" in names
+    assert "localhost/sample-tool:fa63171" in names
+    assert "localhost/sample-cpu:latest" in names
     assert not any(n.startswith("<none> 539da54c3ef2") for n in names)
     by_name = {img["name"]: img for img in result["images"]}
-    assert by_name["localhost/callraven:5c62a88"]["kept"] is True
-    assert by_name["localhost/callraven:5c62a88"]["candidate"] is False
-    assert by_name["localhost/callmagpie:fa63171"]["in_use"] is True
+    assert by_name["localhost/sample-app:5c62a88"]["kept"] is True
+    assert by_name["localhost/sample-app:5c62a88"]["candidate"] is False
+    assert by_name["localhost/sample-tool:fa63171"]["in_use"] is True
     # The two dangling images are unused and old enough at this "now", so both are candidates.
     dangling = [img for img in result["images"] if img["name"].startswith("<none> ")]
     assert len(dangling) == 2 and all(img["candidate"] for img in dangling)
