@@ -1649,6 +1649,38 @@ def create_app(
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": "Home Assistant accepted this token. Save it to use it."}
 
+    @app.get("/api/hosts")
+    def list_host_rows():
+        """One row per Proxmox host: the main host, then each PVE_EXTRA_HOSTS host (#354). Each row has its own status
+        and VM counts. A host that cannot be read says why in its own row; the other rows still show."""
+        try:
+            vms = list_main_vms()
+        except HTTPException:
+            vms = []
+        extra_vms, _ = list_extra_vms()
+        vms = vms + extra_vms
+        targets = [(None, settings.pve_node)] + [(item.name, item.name) for item in settings.extra_pve_hosts]
+        rows = []
+        for key, label in targets:
+            name = key or DEFAULT_PVE_HOST
+            machines = [v for v in vms if v.get("host") == name and v.get("type") != "lxc"]
+            row = {"key": name, "name": label, "ok": False, "error": None, "cpu": None, "uptime": None,
+                   "mem_used": None, "mem_total": None, "disk_used": None, "disk_total": None,
+                   "vms_running": sum(1 for v in machines if v["status"] == "running"), "vms_total": len(machines)}
+            try:
+                d = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT, host=key) or {}
+            except HTTPException as exc:
+                row.update(error=str(exc.detail), vms_running=None, vms_total=None)
+                rows.append(row)
+                continue
+            rootfs = d.get("rootfs", {}) or {}
+            mem = d.get("memory", {}) or {}
+            row.update(ok=True, cpu=round((d.get("cpu") or 0) * 100, 1), uptime=d.get("uptime") or 0,
+                       mem_used=round((mem.get("used") or 0) / GIB, 2), mem_total=round((mem.get("total") or 1) / GIB, 2),
+                       disk_used=round((rootfs.get("used") or 0) / GIB, 2), disk_total=round((rootfs.get("total") or 1) / GIB, 2))
+            rows.append(row)
+        return {"hosts": rows}
+
     @app.get("/api/host")
     def get_host_status():
         d = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT) or {}
@@ -2723,12 +2755,14 @@ def create_app(
         return {**plan, "last_run": last}
 
     @app.get("/api/history/host")
-    def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range")):
-        """Read-only. Host CPU, memory, I/O wait and network over the chosen window, from Proxmox's history."""
-        avg = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=AVERAGE", HINT_SYS_AUDIT) or []
-        mx = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=MAX", HINT_SYS_AUDIT) or []
-        status = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT) or {}
-        return history.build_history("host", settings.pve_node, "online", window, avg, mx, history.host_live(status))
+    def host_history(window: Literal["hour", "day", "week"] = Query("hour", alias="range"), host: str = Query("")):
+        """Read-only. Host CPU, memory, I/O wait and network over the chosen window, from Proxmox's history.
+        host picks one PVE_EXTRA_HOSTS host (#354); empty or "default" is the main host."""
+        target = host or None
+        avg = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=AVERAGE", HINT_SYS_AUDIT, host=target) or []
+        mx = pve_call("GET", f"/nodes/{{node}}/rrddata?timeframe={window}&cf=MAX", HINT_SYS_AUDIT, host=target) or []
+        status = pve_call("GET", "/nodes/{node}/status", HINT_SYS_AUDIT, host=target) or {}
+        return history.build_history("host", pve_target(target).node, "online", window, avg, mx, history.host_live(status))
 
     @app.get("/api/history/vms/{vmid}")
     def vm_history(vmid: int, window: Literal["hour", "day", "week"] = Query("hour", alias="range"),

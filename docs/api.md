@@ -57,6 +57,7 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | GET | `/api/vms/host-errors` | Signed in | The extra hosts, whether they are checked yet, and the ones that failed. |
 | POST | `/api/vms/{vmid}/{action}` | Signed in | Starts, stops, shuts down or reboots a VM. `action` is one of `start`, `stop`, `shutdown`, `reboot`. |
 | GET | `/api/host` | Signed in | The Proxmox host's CPU, memory and disk figures. |
+| GET | `/api/hosts` | Signed in | One row per Proxmox host (the main host, then each PVE_EXTRA_HOSTS host): its CPU, memory, disk and VM counts, or why it cannot be read. |
 | GET | `/api/storage` | Signed in | The storage this token can audit. |
 | GET | `/api/disks` | Signed in | Every disk Proxmox returns. |
 | GET | `/api/disks/forecast` | Signed in | When the system disk and each pool will be full. Kept for 30 minutes. |

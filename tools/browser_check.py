@@ -212,6 +212,74 @@ def smart_disk_checks(browser, url):
         ctx.close()
 
 
+def host_row_sample(key, name, **changes):
+    """One host row as /api/hosts gives it (#354). Sample numbers only."""
+    row = {"key": key, "name": name, "ok": True, "error": None, "cpu": S.HOST["cpu"], "uptime": S.HOST["uptime"],
+           "mem_used": S.HOST["mem_used"], "mem_total": S.HOST["mem_total"], "disk_used": S.HOST["disk_used"],
+           "disk_total": S.HOST["disk_total"], "vms_running": 1, "vms_total": 3}
+    row.update(changes)
+    return row
+
+
+def host_rows_checks(browser, url):
+    """#354: VM Hosts shows one row per Proxmox host, a row's figures open that host's history, an unreadable host
+    says why in its own row, and one host keeps the single-host cards. Desktop and phone widths. Sample data only."""
+    main = host_row_sample("default", "pve-node")
+    second = host_row_sample("pve-second", "pve-second", cpu=12.0, mem_used=28.0, vms_running=2, vms_total=4)
+    unreadable = host_row_sample("pve-third", "pve-third", ok=False, cpu=None, mem_used=None,
+                                 error="Proxmox refused the status read; the token needs Sys.Audit on this node",
+                                 vms_running=None, vms_total=None)
+    def open_host_card(page):
+        """The VM Hosts card starts folded; open it the way a person would, then wait for the rows to show."""
+        page.wait_for_selector(".host-row", state="attached")
+        if not page.is_visible(".host-row"):
+            page.locator("#overview .collapse-btn").click()
+        page.wait_for_selector(".host-row", state="visible")
+
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main]}})
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body", state="attached")
+        check(f"host rows {label}: one host keeps the single-host cards", page.locator(".host-row").count() == 0
+              and "Host CPU" in page.inner_text("#kpis-body"))
+        check(f"host rows {label}: no console errors (one host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main, second]}})
+        page.goto(url + "#metrics")
+        open_host_card(page)
+        rows = page.locator(".host-row")
+        sub = page.inner_text("#overview-sub")
+        check(f"host rows {label}: two hosts, two rows", rows.count() == 2, str(rows.count()))
+        check(f"host rows {label}: heading counts hosts and VMs running", "2 hosts · 3 of 7 VMs running" in sub, sub)
+        check(f"host rows {label}: each row names its host", "pve-node" in rows.nth(0).inner_text()
+              and "pve-second" in rows.nth(1).inner_text())
+        check(f"host rows {label}: each row has four figures", page.locator(".host-fig").count() == 8)
+        tops = page.evaluate("[...document.querySelectorAll('.host-row')[0].querySelectorAll('.host-fig')].map(e => Math.round(e.getBoundingClientRect().top))")
+        lines = len(set(tops))
+        check(f"host rows {label}: figures sit in one line on desktop and stack on phone", lines == (1 if width > 600 else 4), f"{lines} lines, tops {tops}")
+        check(f"host rows {label}: no horizontal overflow (two hosts)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"host rows {label}: no console errors (two hosts)", not errors, "; ".join(errors)[:200])
+        with page.expect_request(lambda r: "/api/history/host" in r.url and "host=pve-second" in r.url) as req:
+            rows.nth(1).locator(".host-fig").nth(1).click()
+        check(f"host rows {label}: a figure asks for that host's history", "host=pve-second" in req.value.url, req.value.url)
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main, unreadable]}})
+        page.goto(url + "#metrics")
+        open_host_card(page)
+        rows = page.locator(".host-row")
+        check(f"host rows {label}: an unreadable host says why in its own row", "Not reachable" in rows.nth(1).inner_text()
+              and "Sys.Audit" in rows.nth(1).inner_text(), rows.nth(1).inner_text()[:160])
+        check(f"host rows {label}: the other row still shows its figures", rows.nth(0).locator(".host-fig").count() == 4)
+        check(f"host rows {label}: no horizontal overflow (unreadable host)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"host rows {label}: no console errors (unreadable host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def disk_limit_checks(browser, url):
     """#19: the Temperature cell shows the limit for the disk type under the reading (SSD 70 °C, HDD 50 °C), the
     drawer has a Temperature limit row, power-on hours and error counts, and a missing value says Not reported.
@@ -298,7 +366,7 @@ def disk_wording_checks(browser, url):
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
-        "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
+        "/api/host": S.HOST, "/api/hosts": {"hosts": [host_row_sample("default", S.HOST["node"])]}, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
         "/api/chores": {"week": sample_week(), "today": sample_week(), "is_current_week": True, "people": [], "items": [], "totals": {}},
@@ -7820,6 +7888,7 @@ def main():
             "hosthealth-frame": lambda: host_report_frame_checks(browser),
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
+            "host-rows": lambda: host_rows_checks(browser, url),
             "containers-one-press": lambda: containers_one_press_checks(browser, url),
             "heading-items": lambda: heading_items_checks(browser, url),
             "attention-summary": lambda: attention_summary_checks(browser, url),
