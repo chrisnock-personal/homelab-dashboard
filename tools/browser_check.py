@@ -2027,7 +2027,7 @@ def chart_png_checks(browser, url):
         dl = info.value
         data = pathlib.Path(dl.path()).read_bytes()
         name = dl.suggested_filename
-        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-node-host-hour-\d{12}\.png", name) is not None, name)
+        check(f"chart PNG {theme}: safe dated file name", re.fullmatch(r"history-pve-node-hour-\d{12}\.png", name) is not None, name)
         check(f"chart PNG {theme}: a real PNG file", data[:8] == b"\x89PNG\r\n\x1a\n", repr(data[:8]))
         width, height = struct.unpack(">II", data[16:24])
         check(f"chart PNG {theme}: four charts at 2x, with a title area", width == 1296 and height > 800, f"{width}x{height}")
@@ -6002,7 +6002,7 @@ def overview_checks(browser, url):
     dl = info.value
     name = dl.suggested_filename
     text = pathlib.Path(dl.path()).read_text(encoding="utf-8")
-    check("history CSV: safe dated file name", re.fullmatch(r"history-node-host-day-\d{12}\.csv", name) is not None, name)
+    check("history CSV: safe dated file name", re.fullmatch(r"history-pve-node-day-\d{12}\.csv", name) is not None, name)
     check("history CSV: units and time zone in the header", '"Time zone","UTC (times are ISO 8601)"' in text and '"CPU (%)"' in text and '"Network (MB/s)"' in text)
     check("history CSV: times in ISO UTC", re.search(r'(?m)^"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z"', text) is not None)
     check("history CSV: a gap is an empty cell", re.search(r'(?m)^"[^"]+",.*"",""\r?$', text) is not None)
@@ -6803,7 +6803,7 @@ def phone_title_checks(browser, url):
 
 
 def review_fault_checks(browser, url):
-    """Issue #185 rest (Deb's review of c3fe4cd): host health name and pill keep a gap, the outage 'Down for' value
+    """Issue #185 rest (review of c3fe4cd): host health name and pill keep a gap, the outage 'Down for' value
     stays on one line, and a 'Last outage' older than two days reads in days. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
     up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
@@ -6812,7 +6812,7 @@ def review_fault_checks(browser, url):
                       {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 400, "seconds": 400}]}
     hosts = {"configured": True, "problem": None, "checked": now - 900, "age_s": 900, "stale": False, "available": True, "hosts": [
         {"name": "sample-services-with-a-long-name", "status": "warning", "reasons": ["disk /srv 94% full"]},
-        {"name": "dev-services", "status": "good", "reasons": []}]}
+        {"name": "host-b", "status": "good", "reasons": []}]}
     for width in (1280, 390):
         ctx, page, console = new_page(browser, width, 900, theme="dark")
         install_routes(page, overrides={"/api/internet-outages": up, "/api/host-report": hosts})
@@ -6833,7 +6833,7 @@ def review_fault_checks(browser, url):
 
 
 def review_fault_more_checks(browser, url):
-    """Issue #185 rest (Deb's review of c3fe4cd): the Backups filter chips all show on a phone (they wrap, no hidden
+    """Issue #185 rest (review of c3fe4cd): the Backups filter chips all show on a phone (they wrap, no hidden
     scroll), and Settings keeps a gap between Save and the Data backup and restore heading. Sample data only."""
     def job(name, state, words, **more):
         return {"name": name, "kind": "backup", "source": None, "what": "Sample job.", "runs_on": "services host", "schedule": "Daily 03:50",
@@ -6863,7 +6863,7 @@ def review_fault_more_checks(browser, url):
 
 
 def issue185_review_checks(browser, url):
-    """Bob's review of b71c9ca (#185): the header keeps tabs and tools on one row at 1280 px; the
+    """review of b71c9ca (#185): the header keeps tabs and tools on one row at 1280 px; the
     'running containers are not listed' sentence is not a link; Home Assistant switches say On or Off and
     media buttons have names (items 2 and 3). Sample data only."""
     metrics_url = url + "#infrastructure"
@@ -6906,7 +6906,7 @@ def issue185_review_checks(browser, url):
 
 
 def header_one_row_checks(browser, url):
-    """Bob's follow-up on #197 (refs #185): the tab links and the header tools share one row on every tab at
+    """Follow-up on #197 (refs #185): the tab links and the header tools share one row on every tab at
     1280 and 1366 px. The 'Jump to' links on Infrastructure and Services are a second line and are not checked here."""
     tabs = ["bookmarks", "metrics", "backups", "services", "family", "settings"]
     for width in (1280, 1366):
@@ -7027,7 +7027,7 @@ def outside_calendar_checks(browser, url):
 
 
 def calendar_source_checks(browser, url):
-    """#29 (Bob's review of #265): an admin picks the Home Assistant calendar and the person by name in Settings;
+    """#29 (review of #265): an admin picks the Home Assistant calendar and the person by name in Settings;
     Save sends the ids, the list shows names, and the block fits a phone. Sample data only (Ann, Sam, Family).
     Set PR265_SHOTS to a folder to save the screenshots for the owner's review."""
     shots = pathlib.Path(os.environ["PR265_SHOTS"]) if os.environ.get("PR265_SHOTS") else None
@@ -7098,7 +7098,7 @@ def calendar_source_checks(browser, url):
 
 
 def calendar_panel_checks(browser, url):
-    """#29 (Bob's review of #265): in the day panel, Edit and Delete never cover the event text, on desktop and phone;
+    """#29 (review of #265): in the day panel, Edit and Delete never cover the event text, on desktop and phone;
     the panel heading has the same side padding as the rows. Writes month-desktop.png and month-phone.png when
     PR265_SHOTS is set. Sample data only (Sam is signed in; Mia's Home Assistant event)."""
     member = {"setup_needed": False, "person": {"id": "p1", "name": "Sam", "role": "member"}}
