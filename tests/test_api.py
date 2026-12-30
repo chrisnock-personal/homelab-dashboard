@@ -37,12 +37,13 @@ def test_disks_lists_every_disk_returned(pve_routes, client_factory):
 
 def test_disks_empty_list(pve_routes, client_factory):
     pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = []
-    assert client_factory().get("/api/disks").json() == {"items": []}
+    assert client_factory().get("/api/disks").json()["items"] == []
 
 
 def test_disks_missing_fields_are_none_not_invented(pve_routes, client_factory):
     pve_routes[f"/api2/json/nodes/{NODE}/disks/list"] = [{"devpath": "/dev/sdz"}]
     item = client_factory().get("/api/disks").json()["items"][0]
+    item = {k: v for k, v in item.items() if k not in ("host", "host_name")}  # the host tags are added in #356
     assert item == {"device": "/dev/sdz", "model": None, "type": None, "size_gb": None,
                     "used": None, "main_use": None, "boot_partitions": [],
                     "health": None, "wear": None, "serial": None}

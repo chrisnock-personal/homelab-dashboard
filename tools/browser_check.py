@@ -212,6 +212,74 @@ def smart_disk_checks(browser, url):
         ctx.close()
 
 
+def host_row_sample(key, name, **changes):
+    """One host row as /api/hosts gives it (#354). Sample numbers only."""
+    row = {"key": key, "name": name, "ok": True, "error": None, "cpu": S.HOST["cpu"], "uptime": S.HOST["uptime"],
+           "mem_used": S.HOST["mem_used"], "mem_total": S.HOST["mem_total"], "disk_used": S.HOST["disk_used"],
+           "disk_total": S.HOST["disk_total"], "vms_running": 1, "vms_total": 3}
+    row.update(changes)
+    return row
+
+
+def host_rows_checks(browser, url):
+    """#354: VM Hosts shows one row per Proxmox host, a row's figures open that host's history, an unreadable host
+    says why in its own row, and one host keeps the single-host cards. Desktop and phone widths. Sample data only."""
+    main = host_row_sample("default", "pve-node")
+    second = host_row_sample("pve-second", "pve-second", cpu=12.0, mem_used=28.0, vms_running=2, vms_total=4)
+    unreadable = host_row_sample("pve-third", "pve-third", ok=False, cpu=None, mem_used=None,
+                                 error="Proxmox refused the status read; the token needs Sys.Audit on this node",
+                                 vms_running=None, vms_total=None)
+    def open_host_card(page):
+        """The VM Hosts card starts folded; open it the way a person would, then wait for the rows to show."""
+        page.wait_for_selector(".host-row", state="attached")
+        if not page.is_visible(".host-row"):
+            page.locator("#overview .collapse-btn").click()
+        page.wait_for_selector(".host-row", state="visible")
+
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main]}})
+        page.goto(url + "#metrics")
+        page.wait_for_selector("#vms-body", state="attached")
+        check(f"host rows {label}: one host keeps the single-host cards", page.locator(".host-row").count() == 0
+              and "Host CPU" in page.inner_text("#kpis-body"))
+        check(f"host rows {label}: no console errors (one host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main, second]}})
+        page.goto(url + "#metrics")
+        open_host_card(page)
+        rows = page.locator(".host-row")
+        sub = page.inner_text("#overview-sub")
+        check(f"host rows {label}: two hosts, two rows", rows.count() == 2, str(rows.count()))
+        check(f"host rows {label}: heading counts hosts and VMs running", "2 hosts · 3 of 7 VMs running" in sub, sub)
+        check(f"host rows {label}: each row names its host", "pve-node" in rows.nth(0).inner_text()
+              and "pve-second" in rows.nth(1).inner_text())
+        check(f"host rows {label}: each row has four figures", page.locator(".host-fig").count() == 8)
+        tops = page.evaluate("[...document.querySelectorAll('.host-row')[0].querySelectorAll('.host-fig')].map(e => Math.round(e.getBoundingClientRect().top))")
+        lines = len(set(tops))
+        check(f"host rows {label}: figures sit in one line on desktop and stack on phone", lines == (1 if width > 600 else 4), f"{lines} lines, tops {tops}")
+        check(f"host rows {label}: no horizontal overflow (two hosts)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"host rows {label}: no console errors (two hosts)", not errors, "; ".join(errors)[:200])
+        with page.expect_request(lambda r: "/api/history/host" in r.url and "host=pve-second" in r.url) as req:
+            rows.nth(1).locator(".host-fig").nth(1).click()
+        check(f"host rows {label}: a figure asks for that host's history", "host=pve-second" in req.value.url, req.value.url)
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/hosts": {"hosts": [main, unreadable]}})
+        page.goto(url + "#metrics")
+        open_host_card(page)
+        rows = page.locator(".host-row")
+        check(f"host rows {label}: an unreadable host says why in its own row", "Not reachable" in rows.nth(1).inner_text()
+              and "Sys.Audit" in rows.nth(1).inner_text(), rows.nth(1).inner_text()[:160])
+        check(f"host rows {label}: the other row still shows its figures", rows.nth(0).locator(".host-fig").count() == 4)
+        check(f"host rows {label}: no horizontal overflow (unreadable host)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"host rows {label}: no console errors (unreadable host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def disk_limit_checks(browser, url):
     """#19: the Temperature cell shows the limit for the disk type under the reading (SSD 70 °C, HDD 50 °C), the
     drawer has a Temperature limit row, power-on hours and error counts, and a missing value says Not reported.
@@ -295,10 +363,279 @@ def disk_wording_checks(browser, url):
         ctx.close()
 
 
+def host_disk_sample(second_health="FAILED"):
+    """Two Proxmox hosts (#356). Both have /dev/sda, and both have a pool named local, to prove the keys do not collide."""
+    items = [dict(d, host="default", host_name="pve-node") for d in S.DISKS]
+    items.append(dict(S.DISKS[0], host="pve-second", host_name="pve-second", health=second_health))
+    return {"items": items, "hosts": [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+                                      {"key": "pve-second", "name": "pve-second", "ok": True, "error": None}]}
+
+
+def host_smart_sample():
+    main = [dict(i, host="default", host_name="pve-node") for i in SMART_SAMPLE["items"]]
+    second = [dict(SMART_SAMPLE["items"][0], temperature_c=33, temperature_state="ok", host="pve-second", host_name="pve-second")]
+    return {"checked_at": SMART_SAMPLE["checked_at"], "items": main + second,
+            "hosts": [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+                      {"key": "pve-second", "name": "pve-second", "ok": True, "error": None}]}
+
+
+def host_forecast_sample():
+    ok = {"state": "ok", "days": 90, "basis_days": 14}
+    return {"system": ok, "pools": {}, "pools_listed": True, "hosts": [
+        {"key": "default", "name": "pve-node", "ok": True, "error": None, "system": ok, "pools_listed": True,
+         "pools": {"local": {"state": "not_growing", "days": None, "basis_days": 14}}},
+        {"key": "pve-second", "name": "pve-second", "ok": True, "error": None, "system": ok, "pools_listed": True,
+         "pools": {"local": {"state": "ok", "days": 20, "basis_days": 14}}}]}
+
+
+def host_storage_sample(second_ok=True):
+    """The pool shared-nfs is on both hosts with the same name; Proxmox marks it shared. local is on each host."""
+    shared = {"storage": "shared-nfs", "type": "nfs", "content": "images", "active": True, "shared": True,
+              "total_gb": 400.0, "used_gb": 368.0, "used_pct": 92.0}
+    local = S.STORAGE["items"][0]
+    items = [dict(local, shared=False, host="default", host_name="pve-node"),
+             dict(shared, host="default", host_name="pve-node")]
+    if second_ok:
+        items += [dict(local, shared=False, used_pct=60.0, used_gb=56.3, host="pve-second", host_name="pve-second"),
+                  dict(shared, host="pve-second", host_name="pve-second")]
+    hosts = [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+             {"key": "pve-second", "name": "pve-second", "ok": second_ok,
+              "error": None if second_ok else "Proxmox refused the storage list; the token needs Datastore.Audit on /storage"}]
+    return {"items": items, "hosts": hosts, "message": None}
+
+
+def disks_hosts_checks(browser, url):
+    """#356: Physical disks and Storage show every Proxmox host. Two hosts with a shared pool, one host unreadable, and
+    one host (the page as it was). Desktop and phone widths. Sample data only."""
+    def open_cards(page):
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        page.wait_for_selector("#storage-body .card, #storage-body .empty", state="attached")
+        page.wait_for_timeout(300)  # the storage fold opens after its data is drawn
+        if not page.is_visible("#disks-body"):
+            page.locator("#disks .collapse-btn").first.click()
+        if not page.is_visible("#storage-body"):
+            page.locator("#storage .collapse-btn").first.click()
+
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        # Two hosts, a shared pool, and a failing disk on the second host (the attention list gets it).
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/disks": host_disk_sample(), "/api/disks/smart": host_smart_sample(),
+                                        "/api/disks/forecast": host_forecast_sample(), "/api/storage": host_storage_sample()})
+        page.goto(url + "#metrics")
+        open_cards(page)
+        disk_sub = page.inner_text("#disks-sub")
+        heads = [t.strip().split(". System disk")[0] for t in page.locator("#disks-body tr.host-head").all_inner_texts()]
+        check(f"hosts {label}: disks heading counts disks and hosts (the badge summary comes first)", disk_sub.endswith("4 disks on 2 hosts"), disk_sub)
+        check(f"hosts {label}: one heading row per host with its disk count",
+              heads == ["pve-node: 3 disks", "pve-second: 1 disk"], str(heads))
+        check(f"hosts {label}: the same device name on two hosts has two rows",
+              page.locator('#disks-body tr[data-find="disk:default:/dev/sda"]').count() == 1
+              and page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"]').count() == 1)
+        temp = page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"] td[data-label="Temperature"]').inner_text()
+        check(f"hosts {label}: each host's own SMART reading", "33 °C" in temp and "41 °C" not in temp, temp)
+        page.locator('#disks-body tr[data-find="disk:pve-second:/dev/sda"]').click()
+        drawer = page.inner_text("#disk-drawer")
+        check(f"hosts {label}: the disk panel reads that host's disk", "33 °C" in drawer and "41 °C" not in drawer, drawer[:160])
+        page.keyboard.press("Escape")
+        check(f"hosts {label}: the Escape key closes the disk panel", page.is_hidden("#disk-drawer"))
+        storage_sub = page.inner_text("#storage-sub")
+        check(f"hosts {label}: storage heading counts pools, hosts and pools at 85%",
+              storage_sub == "3 pools on 2 hosts · 1 at 85% or more", storage_sub)
+        shared_heads = page.locator("#storage-body .host-head", has_text="Shared · used by both hosts")
+        check(f"hosts {label}: a shared pool is shown once under its heading",
+              shared_heads.count() == 1 and page.locator('#storage-body [data-find="storage:shared:shared-nfs"]').count() == 1
+              and "Read from" not in page.inner_text('#storage-body [data-find="storage:shared:shared-nfs"]'))
+        check(f"hosts {label}: each host's own forecast on its pool",
+              "Full in about 20 days" in page.inner_text('#storage-body [data-find="storage:pve-second:local"]')
+              and "Not growing" in page.inner_text('#storage-body [data-find="storage:default:local"]'))
+        check(f"hosts {label}: no horizontal overflow (two hosts)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        keys = page.evaluate("attentionItems().map(i => i.jump)")
+        check(f"hosts {label}: attention entries carry their jump key",
+              "disk:pve-second:/dev/sda" in keys and "storage:shared:shared-nfs" in keys, str(keys))
+        page.evaluate("goToItem(attentionItems().find(i => i.jump === 'disk:pve-second:/dev/sda'))")
+        page.wait_for_timeout(400)
+        check(f"hosts {label}: the jump link opens that host's disk",
+              page.locator('[data-find="disk:pve-second:/dev/sda"]').evaluate("e => e.classList.contains('found') || document.activeElement === e"))
+        if width == 1280:
+            with page.expect_download() as info:
+                page.click("#export-disks")
+            head = next((ln for ln in pathlib.Path(info.value.path()).read_text(encoding="utf-8").splitlines() if ln.startswith('"Host"')), "")
+            check(f"hosts {label}: disk CSV has a host column when more than one host", head.startswith('"Host"'), head[:120])
+        check(f"hosts {label}: no console errors (two hosts)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # One host unreadable: it says why under its own heading; the other host still shows.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        main_only = host_disk_sample()
+        install_routes(page, overrides={"/api/disks": {"items": main_only["items"][:3], "hosts": [
+            main_only["hosts"][0],
+            {"key": "pve-second", "name": "pve-second", "ok": False,
+             "error": "Proxmox refused the disk list; the token needs Sys.Audit on this node"}]},
+            "/api/storage": host_storage_sample(second_ok=False)})
+        page.goto(url + "#metrics")
+        open_cards(page)
+        table = page.inner_text("#disks-body")
+        check(f"hosts {label}: the unreadable host says why under its own heading",
+              "pve-second: not read" in table and "Sys.Audit" in table, table[:200])
+        check(f"hosts {label}: the other host's disks still show", page.locator("#disks-body tr[data-find^='disk:default:']").count() == 3)
+        check(f"hosts {label}: an unreadable storage host says why and the other host still shows",
+              "Could not be read" in page.inner_text("#storage-body") and "Datastore.Audit" in page.inner_text("#storage-body")
+              and page.locator('#storage-body [data-find="storage:default:local"]').count() == 1)
+        check(f"hosts {label}: no horizontal overflow (unreadable host)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"hosts {label}: no console errors (unreadable host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # One host: the page is as it was, with no host headings and no host keys.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#metrics")
+        open_cards(page)
+        check(f"hosts {label}: one host has no host headings", page.locator(".host-head").count() == 0)
+        check(f"hosts {label}: one host keeps the disk and storage headings",
+              "reported by Proxmox" in page.inner_text("#disks-sub") and " on " not in page.inner_text("#storage-sub"),
+              page.inner_text("#disks-sub") + " | " + page.inner_text("#storage-sub"))
+        check(f"hosts {label}: one host keeps its keys", page.locator('[data-find="disk:/dev/sda"]').count() == 1)
+        check(f"hosts {label}: no console errors (one host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
+def smart_for_badges(second_temp=33):
+    """SMART readings for the badge checks: the main host's HDD is under its limit; the second host's first disk is at second_temp."""
+    main = [dict(i, host="default", host_name="pve-node") for i in SMART_SAMPLE["items"]]
+    main[1] = dict(main[1], temperature_c=40, temperature_state="ok")
+    second = [dict(SMART_SAMPLE["items"][0], temperature_c=second_temp, temperature_state="over" if second_temp >= 70 else "ok",
+                   host="pve-second", host_name="pve-second")]
+    return {"checked_at": SMART_SAMPLE["checked_at"], "items": main + second,
+            "hosts": [{"key": "default", "name": "pve-node", "ok": True, "error": None},
+                      {"key": "pve-second", "name": "pve-second", "ok": True, "error": None}]}
+
+
+def badge_of(page, sec):
+    """The status pill on a section heading: [text, class], or None when it is hidden (#345)."""
+    return page.evaluate(f"""(() => {{ const t = document.querySelector('#{sec} .head-l .fold-pill');
+        return t && !t.hidden ? [t.textContent.trim(), t.className] : null; }})()""")
+
+
+def status_badges_checks(browser, url):
+    """#345: the Physical disks and VM Hosts badges (All good, Needs attention, Not checked), open and collapsed,
+    at 1280 and 390 px. Sample data only."""
+    def open_all(page):
+        page.wait_for_selector("#disks-body tbody tr", state="attached")
+        page.wait_for_selector("#kpis-body .kpis, #kpis-body .host-rows", state="attached")
+        page.wait_for_timeout(300)
+        for sec, body in (("disks", "#disks-body"), ("overview", "#kpis-body")):
+            if not page.is_visible(body):
+                page.locator(f"#{sec} .collapse-btn").first.click()
+
+    def case(width, label, name, routes, sec, want, cls, sub_has, collapse=False):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides=routes)
+        page.goto(url + "#metrics")
+        open_all(page)
+        if collapse:
+            page.locator(f"#{sec} .collapse-btn").first.click()
+            folded = page.locator(f"#{sec}").evaluate("e => e.classList.contains('collapsed')")
+            check(f"badge {name} {label}: the section is collapsed, so the badge is read with it folded", folded)
+        got = badge_of(page, sec)
+        check(f"badge {name} {label}{' collapsed' if collapse else ''}: reads {want}", bool(got) and got[0] == want and cls in got[1], str(got))
+        sub = page.inner_text("#disks-sub" if sec == "disks" else "#overview-sub")
+        check(f"badge {name} {label}: the summary line says it", sub_has in sub, sub[:220])
+        check(f"badge {name} {label}: no horizontal overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"badge {name} {label}: no console errors", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+    main_ok = {"key": "default", "name": "pve-node", "ok": True, "error": None}
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        disks_items = host_disk_sample("PASSED")["items"]
+        case(width, label, "Physical disks", {"/api/disks": host_disk_sample("PASSED"), "/api/disks/smart": smart_for_badges()},
+             "disks", "All good", "fold-good", "4 disks on 2 hosts")
+        case(width, label, "Physical disks", {"/api/disks": host_disk_sample(), "/api/disks/smart": smart_for_badges()},
+             "disks", "Needs attention", "fold-bad", "Needs attention: pve-second disk /dev/sda health FAILED", collapse=True)
+        case(width, label, "Physical disks", {"/api/disks": host_disk_sample("PASSED"), "/api/disks/smart": smart_for_badges(second_temp=75)},
+             "disks", "Needs attention", "fold-warn", "pve-second disk /dev/sda temperature 75 °C, over the 70 °C limit")
+        case(width, label, "Physical disks", {"/api/disks": {"items": disks_items[:3], "hosts": [main_ok,
+             {"key": "pve-second", "name": "pve-second", "ok": False, "error": "Proxmox refused the disk list; the token needs Sys.Audit on this node"}]},
+             "/api/disks/smart": smart_for_badges()},
+             "disks", "Not checked", "fold-warn", "Not checked: pve-second")
+        rows_ok = {"hosts": [host_row_sample("default", "pve-node", mem_used=4, mem_total=64),
+                             host_row_sample("pve-second", "pve-second", mem_used=8, mem_total=64)]}
+        case(width, label, "VM Hosts", {"/api/hosts": rows_ok}, "overview", "All good", "fold-good", "2 hosts")
+        case(width, label, "VM Hosts", {"/api/hosts": {"hosts": [host_row_sample("default", "pve-node", mem_used=4, mem_total=64),
+             host_row_sample("pve-second", "pve-second", mem_used=62, mem_total=64)]}},
+             "overview", "Needs attention", "fold-warn", "Needs attention: pve-second memory 97%", collapse=True)
+        case(width, label, "VM Hosts", {"/api/hosts": {"hosts": [host_row_sample("default", "pve-node", mem_used=4, mem_total=64),
+             host_row_sample("pve-second", "pve-second", ok=False, error="Proxmox refused the host status; the token needs Sys.Audit")]}},
+             "overview", "Not checked", "fold-warn", "Not checked: pve-second")
+
+
+def storage_columns_checks(browser, url):
+    """#358: one column per host, the shared pools in a last column, pools by name under every host, columns stacked on
+    a phone, no 'Read from' line. An unreadable host keeps its column. One host keeps the page as it was. Sample data only."""
+    def open_storage(page):
+        page.wait_for_selector("#storage-body .card, #storage-body .empty", state="attached")
+        page.wait_for_timeout(300)
+        if not page.is_visible("#storage-body"):
+            page.locator("#storage .collapse-btn").first.click()
+
+    def columns(page):
+        return page.evaluate("""[...document.querySelectorAll('#storage-body .host-col')].map(c => {
+            const r = c.getBoundingClientRect();
+            return { head: c.querySelector('.host-head').textContent.trim(), text: c.innerText,
+                     pools: [...c.querySelectorAll('[data-find]')].map(e => e.dataset.find),
+                     x: r.x, y: r.y, bottom: r.bottom };
+        })""")
+
+    two = host_storage_sample()
+    two["items"].append(dict(two["items"][0], storage="archive", shared=False, used_pct=10.0, host="default", host_name="pve-node"))
+    for width, label in ((1280, "desktop"), (390, "phone")):
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/storage": two})
+        page.goto(url + "#metrics")
+        open_storage(page)
+        cols = columns(page)
+        heads = [c["head"] for c in cols]
+        check(f"columns {label}: two hosts and a shared column, shared last", heads == ["pve-node: 2 pools", "pve-second: 1 pool", "Shared · used by both hosts"], str(heads))
+        check(f"columns {label}: pools by name under each host, shared pool in its column",
+              [c["pools"] for c in cols] == [["storage:default:archive", "storage:default:local"], ["storage:pve-second:local"], ["storage:shared:shared-nfs"]],
+              str([c["pools"] for c in cols]))
+        check(f"columns {label}: no 'Read from' line on a shared card", "Read from" not in page.inner_text("#storage-body"))
+        if width == 1280:
+            check(f"columns {label}: side by side, in order", abs(cols[0]["y"] - cols[2]["y"]) < 2 and cols[0]["x"] < cols[1]["x"] < cols[2]["x"], str([(c["x"], c["y"]) for c in cols]))
+        else:
+            check(f"columns {label}: stacked, one after another", cols[1]["y"] >= cols[0]["bottom"] - 1 and cols[2]["y"] >= cols[1]["bottom"] - 1
+                  and abs(cols[0]["x"] - cols[2]["x"]) < 2, str([(c["x"], c["y"], c["bottom"]) for c in cols]))
+        check(f"columns {label}: no horizontal overflow (two hosts)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"columns {label}: no console errors (two hosts)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # An unreadable host keeps its own column and says why; the other host's column still shows.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/storage": host_storage_sample(second_ok=False)})
+        page.goto(url + "#metrics")
+        open_storage(page)
+        cols = columns(page)
+        check(f"columns {label}: unreadable host keeps its column and says why",
+              len(cols) == 2 and cols[1]["head"] == "pve-second: not read" and "Could not be read" in cols[1]["text"]
+              and "Datastore.Audit" in cols[1]["text"] and cols[0]["pools"], str([(c["head"], c["pools"]) for c in cols]))
+        check(f"columns {label}: no horizontal overflow (unreadable host)", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        check(f"columns {label}: no console errors (unreadable host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+        # One host: no columns, the page as it was.
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page)
+        page.goto(url + "#metrics")
+        open_storage(page)
+        check(f"columns {label}: one host has no columns", page.locator("#storage-body .host-col").count() == 0
+              and page.locator("#storage-body.host-cols").count() == 0)
+        check(f"columns {label}: no console errors (one host)", not errors, "; ".join(errors)[:200])
+        ctx.close()
+
+
 def install_routes(page, overrides=None, actions=None, action_delay=0):
     overrides = overrides or {}
     replies = {
-        "/api/host": S.HOST, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
+        "/api/host": S.HOST, "/api/hosts": {"hosts": [host_row_sample("default", S.HOST["node"])]}, "/api/vms": S.VMS, "/api/vms/host-errors": {"hosts": [], "checked": True, "errors": [], "lxc_errors": []}, "/api/disks": {"items": S.DISKS},
         "/api/storage": S.STORAGE, "/api/jobs": {"configured": False, "error": None, "jobs": []}, "/api/disks/forecast": {"system": {"state": "ok", "days": 90, "basis_days": 14}, "pools": {}}, "/api/disks/smart": SMART_SAMPLE, "/api/backups": S.BACKUPS, "/api/certificates": S.CERTIFICATES, "/api/containers": S.HOSTS,
         "/api/container-history": container_history_sample(),
         "/api/chores": {"week": sample_week(), "today": sample_week(), "is_current_week": True, "people": [], "items": [], "totals": {}},
@@ -432,13 +769,12 @@ def bookmarks_checks(browser, url):
               and page.is_visible("#top") == (tab == "metrics") and page.is_visible("#links-view") == (tab == "bookmarks")
               and page.is_visible("#settings-view") == (tab == "settings"))
         if tail in ("#disks", "#containers"):
-            try:  # the section scrolls once its read is back, which can take longer than the page's first paint
-                page.wait_for_function("() => scrollY > 0", timeout=5000)
+            try:  # the app retries the scroll until the section is in view (up to 30 s); wait for that position, not the first scroll
+                page.wait_for_function("id => { const t = document.querySelector(id + ' h2').getBoundingClientRect().top; return t >= 100 && t < 800 && scrollY > 0; }", arg=tail, timeout=32000)
             except Exception:
                 pass
-            page.wait_for_timeout(200)
             seen = page.evaluate("id => { const r = document.querySelector(id + ' h2').getBoundingClientRect(); return [r.top, scrollY]; }", tail)
-            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px")
+            check(f"/{tail} shows that section once the data is in", 100 < seen[0] < 800 and seen[1] > 0, f"heading at {seen[0]:.0f}px, scrollY {seen[1]:.0f}, doc {page.evaluate('document.documentElement.scrollHeight')}px, innerHeight {page.evaluate('innerHeight')}")
         if tab != "settings":  # the sample server has no Settings data; settings_checks uses a real one
             check(f"/{tail}: no console errors", not errors, "; ".join(errors)[:200])
         ctx.close()
@@ -746,6 +1082,44 @@ def compact_checks(browser, url):
     page.wait_for_selector("text=All groups are hidden")  # the notice comes after the bookmarks load (#218 race)
     check("all groups hidden: the page says so", "All groups are hidden" in page.locator("#links-view").text_content())
     ctx.close()
+
+
+def host_report_frame_checks(browser):
+    """Full report (#336 follow-up): the "Full report" frame in Hourly checks shows the copied report from the real app, with the
+    app's own response headers (not a stub). The frame is same-origin (sandbox allow-same-origin), so same-origin framing must be allowed."""
+    folder = tempfile.TemporaryDirectory()
+    root = pathlib.Path(folder.name)
+    (root / "last-status.json").write_text(json.dumps({"checked": int(time.time()) - 900, "hosts": {"pi-01": [], "pihole2": ["sensor offline"]}}), encoding="utf-8")
+    (root / "report").mkdir()
+    (root / "report" / "index.html").write_text("<!doctype html><html><body><h1>Sample host report</h1><p>No scripts run here.</p></body></html>", encoding="utf-8")
+    saved = os.environ.get("HOST_REPORT_DIR")
+    os.environ["HOST_REPORT_DIR"] = str(root)
+    site = None
+    try:
+        site = RealApp()
+        ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
+        page.goto(site.url + "#infrastructure")
+        page.wait_for_function("document.querySelector('#hosthealth-full') && !document.querySelector('#hosthealth-full').hidden", timeout=15000)
+        page.locator("#hosthealth-full > summary").click()
+        shown = False
+        try:
+            page.frame_locator("#hosthealth-frame").locator("h1", has_text="Sample host report").wait_for(state="visible", timeout=8000)
+            shown = True
+        except Exception:
+            pass
+        check("hourly full report: the copied report shows inside its frame", shown, "; ".join(e for e in errors if "503" not in e)[:200])
+        # The test app has no Proxmox, so its /api/vms, /api/disks and similar answer 503; that is expected here.
+        real = [e for e in errors if not e.startswith("Failed to load resource: the server responded with a status of 503")]
+        check("hourly full report: no console errors (the 503s from the Proxmox-less test app are ignored)", not real, "; ".join(real)[:200])
+        ctx.close()
+    finally:
+        if site is not None:
+            site.stop()
+        if saved is None:
+            os.environ.pop("HOST_REPORT_DIR", None)
+        else:
+            os.environ["HOST_REPORT_DIR"] = saved
+        folder.cleanup()
 
 
 class RealApp:
@@ -1057,6 +1431,7 @@ def changes_checks(browser, url):
     for width, label in ((1100, "desktop"), (390, "phone")):
         ctx, page, errors = signed_in_page(site, browser, width, 900, theme="dark")
         page.goto(site.url + "#metrics")
+        page.wait_for_function("() => typeof session !== 'undefined' && session && session.person && session.person.id", timeout=10000)  # the session loads after the page
         page.evaluate("localStorage.setItem('homelab_last_visit_v1:' + session.person.id, String(Date.now() - 3600000))")
         page.reload()
         page.wait_for_selector("#changes", state="visible")
@@ -2445,7 +2820,7 @@ def infra_layout_checks(browser, url):
         check(f"infra {label}: all running means the section stays folded with its summary", "collapsed" in (page.locator("#containers").get_attribute("class") or "") and page.locator("#ct-sub").is_visible())
         check(f"infra {label}: a folded section says nothing needs attention", page.locator("#ct-sub").inner_text() == "1 running · 0 restarting · nothing needs attention", page.locator("#ct-sub").inner_text())
         page.locator("#containers .collapse-btn").click()
-        check(f"infra {label}: opening the folded section shows the running count and Show all", page.get_by_role("button", name="Show all 1").is_visible())
+        check(f"infra {label}: opening the folded section shows the full list directly, with no Show all button (#343)", page.get_by_role("button", name="Show all 1").count() == 0 and "Show all" not in page.locator("#containers").inner_text())
         page.fill("#filter", "web")
         page.wait_for_function("document.querySelectorAll('#ct-body tbody tr td.name-cell b').length === 1")
         check(f"infra {label}: search shows the matching running container", names(page) == ["web"], str(names(page)))
@@ -2807,6 +3182,50 @@ def host_report_checks(browser, url):
     check("hourly old: an old verdict is not shown as current", page.locator("#vms .card.vm:has-text('vm_example_b') .badge", has_text="(old)").count() == 1)
     check("hourly old: no console errors", not errors, "; ".join(errors)[:200])
     ctx.close()
+
+
+def containers_one_press_checks(browser, url):
+    """Issue #343: with every container running, one press on the Containers heading opens the full table (no empty
+    panel, no second Show all) and Hide closes it in one press; with a problem, the problems come first with Show all
+    for the rest. Desktop and phone widths. Sample data only."""
+    healthy = copy.deepcopy(S.HOSTS)
+    for host in healthy["hosts"]:
+        for c in host["containers"]:
+            c["status"] = "running"
+    problems = copy.deepcopy(S.HOSTS)
+    total = sum(len(host["containers"]) for host in S.HOSTS["hosts"])
+    for width, tag in [(1280, "desktop"), (390, "phone")]:
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": healthy})
+        page.goto(url + "#containers")
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('running')")
+        check(f"containers one press {tag}: with all running, the section starts folded", "collapsed" in (page.locator("#containers").get_attribute("class") or ""))
+        page.locator("#containers .collapse-btn").click()
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+        body = page.inner_text("#ct-body")
+        check(f"containers one press {tag}: one press opens the full table", page.locator("#ct-body tbody tr:not(.group-row)").count() > 0)
+        check(f"containers one press {tag}: no empty panel and no second Show all button",
+              "Nothing needs attention" not in body and page.locator("#ct-body button", has_text="Show all").count() == 0, body[:80])
+        check(f"containers one press {tag}: no horizontal page overflow", overflow_of(page) <= 0, f"overflow {overflow_of(page)}px")
+        page.locator("#containers .collapse-btn").click()
+        page.wait_for_function("document.querySelector('#containers').classList.contains('collapsed')")
+        check(f"containers one press {tag}: Hide closes the list in one press", "collapsed" in (page.locator("#containers").get_attribute("class") or ""))
+        check(f"containers one press {tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
+
+        ctx, page, errors = new_page(browser, width, 900, theme="dark")
+        install_routes(page, overrides={"/api/containers": problems})
+        page.goto(url + "#containers")
+        page.wait_for_function("document.querySelector('#ct-sub').textContent.includes('need')")
+        if "collapsed" in (page.locator("#containers").get_attribute("class") or ""):
+            page.locator("#containers .collapse-btn").click()
+        page.wait_for_selector("#ct-body tbody tr:not(.group-row)")
+        check(f"containers one press {tag}: with a problem, Show all is still offered for the rest",
+              page.locator("#ct-body button", has_text="Show all").count() == 1)
+        check(f"containers one press {tag}: with a problem, the rest stay hidden until Show all",
+              0 < page.locator("#ct-body tbody tr:not(.group-row)").count() < total)
+        check(f"containers one press {tag}: no console errors", not errors, "; ".join(errors[:2]))
+        ctx.close()
 
 
 def containers_attention_checks(browser, url):
@@ -7065,10 +7484,10 @@ def when_words_checks(browser, url):
               month.search(later_next) is not None and not weekday.search(later_next), later_next)
         page.locator(".job", has_text="Photo library backup").click()
         page.wait_for_selector("#job-log-dialog[open] [data-testid=job-log-text]")
-        dialog = page.inner_text("#job-log-dialog")
+        started = page.locator("#job-log-dialog .sm", has_text="Started").first.inner_text()  # only the Started line, not the log text
         check(f"{tag}: the job log shows Started and ended as times alone",
-              re.search(r"Started \d{1,2}:\d{2}(?: [AP]M)?, ended \d{1,2}:\d{2}(?: [AP]M)?", dialog) is not None
-              and not month.search(dialog) and not weekday.search(dialog), dialog[:160])
+              re.search(r"Started \d{1,2}:\d{2}(?: [AP]M)?, ended \d{1,2}:\d{2}(?: [AP]M)?", started) is not None
+              and not month.search(started) and not weekday.search(started), started[:160])
         page.keyboard.press("Escape")
 
         page.goto(url + "#services")
@@ -7735,8 +8154,14 @@ def main():
             "linux": lambda: linux_checks(browser, url),
             "newest-cards": lambda: newest_card_checks(browser, url),
             "hosthealth": lambda: host_report_checks(browser, url),
+            "hosthealth-frame": lambda: host_report_frame_checks(browser),
             "attention": lambda: attention_checks(browser, url),
             "containers-attention": lambda: containers_attention_checks(browser, url),
+            "host-rows": lambda: host_rows_checks(browser, url),
+            "disks-hosts": lambda: disks_hosts_checks(browser, url),
+            "status-badges": lambda: status_badges_checks(browser, url),
+            "storage-columns": lambda: storage_columns_checks(browser, url),
+            "containers-one-press": lambda: containers_one_press_checks(browser, url),
             "heading-items": lambda: heading_items_checks(browser, url),
             "attention-summary": lambda: attention_summary_checks(browser, url),
             "attention-reasons": lambda: attention_reasons_checks(browser, url),
