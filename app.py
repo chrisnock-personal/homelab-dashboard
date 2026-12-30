@@ -2939,8 +2939,6 @@ def create_app(
 
     app.state.drive_check = drive_check  # tests run one drive check without waiting
 
-    forecast_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-
     forecast_cache: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
 
     def forecast_of(path: str, hint: str, used_key: str, total_key: str, target: Optional[str]) -> dict[str, Any]:
