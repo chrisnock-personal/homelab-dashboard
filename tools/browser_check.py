@@ -4675,6 +4675,16 @@ def vm_memory_host_checks(browser, url):
     site = RealApp(with_settings=True)
     ctx, page, errors = signed_in_page(site, browser, 1280, 900, theme="dark")
     page.goto(site.url + "#settings")
+    settings_page(page, "containers")
+    hosts_row = page.locator(".cfg-row", has=page.get_by_label("Container hosts", exact=True))
+    hosts_row.wait_for()
+    hosts_row.get_by_label("Container hosts", exact=True).fill("box1:deploy@192.0.2.11")
+    page.locator("section.block", has=hosts_row).get_by_role("button", name=re.compile(r"^Save")).click()
+    for _ in range(50):
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        if any(i["key"] == "PODMAN_HOSTS" and i["value"] == "box1:deploy@192.0.2.11" for i in stored["items"]):
+            break
+        time.sleep(0.1)
     settings_page(page, "proxmox")
     row = page.locator(".cfg-row", has=page.get_by_label("VM memory from hosts", exact=True))
     row.wait_for()
@@ -4685,15 +4695,6 @@ def vm_memory_host_checks(browser, url):
         stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
         return next(i["value"] for i in stored["items"] if i["key"] == "VM_MEMORY_HOSTS")
 
-    hosts_row = page.locator(".cfg-row", has=page.get_by_label("Container hosts", exact=True))
-    hosts_row.wait_for()
-    hosts_row.get_by_label("Container hosts", exact=True).fill("box1:deploy@192.0.2.11")
-    page.locator("section.block", has=hosts_row).get_by_role("button", name=re.compile(r"^Save")).click()
-    for _ in range(50):
-        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
-        if any(i["key"] == "PODMAN_HOSTS" and i["value"] == "box1:deploy@192.0.2.11" for i in stored["items"]):
-            break
-        time.sleep(0.1)
     before = stored_value()
     field.fill("101:boxx")
     card.get_by_role("button", name=re.compile(r"^Save")).click()
@@ -4709,6 +4710,9 @@ def vm_memory_host_checks(browser, url):
         time.sleep(0.1)
     check("vm memory host: a container host name is saved", stored_value() == "101:box1", f"stored {stored_value()!r}")
     # A VM link still uses box1: renaming that Container host is refused beside its field, and nothing is saved.
+    settings_page(page, "containers")
+    hosts_row = page.locator(".cfg-row", has=page.get_by_label("Container hosts", exact=True))
+    hosts_row.wait_for()
     hosts_card = page.locator("section.block", has=hosts_row)
     hosts_row.get_by_label("Container hosts", exact=True).fill("box2:deploy@192.0.2.11")
     hosts_card.get_by_role("button", name=re.compile(r"^Save")).click()
@@ -4722,6 +4726,35 @@ def vm_memory_host_checks(browser, url):
     real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
     check("vm memory host: no console errors", not real, "; ".join(real[:2]))
     ctx.close()
+
+
+def container_settings_checks(browser, url):
+    """#361: Settings has a Container hosts section; Proxmox hosts no longer holds its fields. Desktop and phone widths.
+    Sample addresses only (192.0.2.11); a temporary settings folder."""
+    site = RealApp(with_settings=True)
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "containers")
+        row = page.locator(".cfg-row", has=page.get_by_label("Container hosts", exact=True))
+        row.wait_for()
+        check(f"container settings ({label}): the Container hosts section has its own field",
+              row.get_by_label("Container hosts", exact=True).count() == 1
+              and page.locator("#settings-view .block h2, #settings-view .block h3").filter(has_text="Container hosts").count() >= 1,
+              row.inner_text()[:200])
+        check(f"container settings ({label}): the memory history size cap is in this section",
+              page.locator("section.block", has=row).get_by_label("Container memory history size cap (MB)", exact=True).count() == 1,
+              "")
+        settings_page(page, "proxmox")
+        page.get_by_label("Proxmox address", exact=True).wait_for()
+        check(f"container settings ({label}): Proxmox hosts has no Container hosts field",
+              page.locator('[data-settings-page="proxmox"] .cfg-row', has=page.get_by_label("Container hosts", exact=True)).count() == 0
+              and page.locator('[data-settings-page="containers"]').get_by_label("Container hosts", exact=True).count() == 1,
+              "")
+        check(f"container settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e]
+        check(f"container settings ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
 
 
 def internet_settings_checks(browser, url):
@@ -8127,6 +8160,7 @@ def main():
             "settings-days": lambda: settings_day_checks(browser, url),
             "restart-notice": lambda: restart_notice_checks(browser, url),
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
+            "container-settings": lambda: container_settings_checks(browser, url),
             "activity-cap": lambda: activity_cap_checks(browser, url),
             "history-cap": lambda: history_cap_checks(browser, url),
             "stored-data": lambda: stored_data_checks(browser, url),
