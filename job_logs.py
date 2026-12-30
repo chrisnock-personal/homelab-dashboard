@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import stat
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -86,3 +87,21 @@ def read_job_log(folder: Path, name: Any) -> tuple[Optional[list[str]], Optional
     except OSError:
         return None, "unreadable"
     return raw.decode("utf-8", "replace").splitlines(), None
+
+
+def no_log_message(entry: Any, now: float) -> str:
+    """Why a job or item has no log, in plain words (#339). The reason comes from its job-status.json entry:
+    turned off, not run yet (with its first due time when the file gives one), ran OK with no output, or,
+    only when none of those applies, that the log has not been collected yet."""
+    if isinstance(entry, dict):
+        if entry.get("state") == "off":
+            return "This job is turned off."
+        if entry.get("state") == "waiting" or (entry.get("last_run") is None and entry.get("ok") is None):
+            due = entry.get("due")
+            if type(due) in (int, float) and 0 < due < 1e11:
+                when = datetime.fromtimestamp(due, timezone.utc).strftime("%d %b %Y %H:%M UTC")
+                return f"This job has not run yet. First run due {when}."
+            return "This job has not run yet."
+        if entry.get("ok") is True and entry.get("log_file") is None:
+            return "The last run finished OK and wrote no output."
+    return "The log has not been collected yet."
