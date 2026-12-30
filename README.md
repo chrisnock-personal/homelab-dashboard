@@ -341,7 +341,7 @@ The non-secret settings in the table above (Proxmox address, node, token id, hos
 - Values are checked before saving (for example, a clean-up age must be a whole number of days from 1 to 3650).
 - Warn days must be below the red days for backups, and above them for certificates.
 - "Reset to .env" removes the saved value so the `.env` value applies again. Every change is written to the history table.
-- The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups.
+- The tab is split into groups (a side list on a wide screen, a row of buttons on a phone): Services, Proxmox hosts, Container hosts, Thresholds, Down alerts, Access and names, Bookmarks and display, People and family, and Clean-up and backups.
 - Each service shows what it drives, whether its token is set, and what the last read of its card said.
 - There is no separate tokens page: each token is with its service, see **Tokens** below.
 
