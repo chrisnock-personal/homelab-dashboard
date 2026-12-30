@@ -15,11 +15,11 @@ NOW = 1_800_000_000.0
 STATUS = {
     "checked": int(NOW) - 600,
     "hosts": {
-        "dev-services": [],
-        "lab-services": ["disk /srv 94% full"],
-        "dashboard": [{"message": "pihole2 unreachable"}],
-        "home-services": [],
-        "pihole2": [],
+        "group-a": [],
+        "group-b": ["disk /srv 94% full"],
+        "dashboard": [{"message": "host-d unreachable"}],
+        "group-c": [],
+        "host-d": [],
     },
 }
 PAGE = b"<!doctype html><html><body><h1>Sample host report</h1></body></html>"
@@ -41,10 +41,10 @@ def digest(folder: Path):
 
 def test_rows_are_good_warning_or_bad():
     rows = {r["name"]: r for r in hr.classify(STATUS["hosts"])}
-    assert rows["dev-services"]["status"] == "good"
-    assert rows["lab-services"] == {"name": "lab-services", "status": "warning", "reasons": ["disk /srv 94% full"]}
+    assert rows["group-a"]["status"] == "good"
+    assert rows["group-b"] == {"name": "group-b", "status": "warning", "reasons": ["disk /srv 94% full"]}
     assert rows["dashboard"]["status"] == "bad"
-    assert rows["dashboard"]["reasons"] == ["pihole2 unreachable"]
+    assert rows["dashboard"]["reasons"] == ["host-d unreachable"]
 
 
 def test_entry_with_no_text_is_a_warning_not_good():
@@ -128,7 +128,7 @@ def test_status_route_returns_rows_once_signed_in(client):
     http, _ = client
     body = http.get("/api/host-report").json()
     assert body["available"] is True
-    assert {r["name"] for r in body["hosts"]} == {"dev-services", "lab-services", "dashboard", "home-services", "pihole2"}
+    assert {r["name"] for r in body["hosts"]} == {"group-a", "group-b", "dashboard", "group-c", "host-d"}
 
 
 def test_page_route_is_sent_with_the_sandbox_policy(client):
