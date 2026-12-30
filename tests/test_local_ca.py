@@ -91,3 +91,13 @@ def test_only_admins_can_save_and_the_pages_need_sign_in(client):
 def test_the_key_is_refused_before_anything_is_read(client, ca_file):
     assert client.put("/api/local-ca", json={"pem": FAKE_KEY}).status_code == 400
     assert not ca_file.exists()
+
+
+def test_extra_bytes_after_the_certificate_are_refused():
+    pem = (
+        "-----BEGIN CERTIFICATE-----\n"
+        + base64.b64encode(b"\x30\x03\x02\x01\x01" + b"\x30\x03\x02\x01\x02").decode()
+        + "\n-----END CERTIFICATE-----\n"
+    )
+    with pytest.raises(local_ca.LocalCAError, match="more than the certificate"):
+        local_ca.read_pem(pem)

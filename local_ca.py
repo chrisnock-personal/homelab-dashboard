@@ -66,6 +66,8 @@ def read_pem(text: str) -> tuple[bytes, dict[str, Any]]:
     except (binascii.Error, ValueError) as exc:
         raise LocalCAError("The certificate text is not valid PEM. Copy it again, including the BEGIN and END lines.") from exc
     try:
+        if len(certificates._parts(der)) != 1:  # nothing may ride along after the certificate
+            raise LocalCAError("The text holds more than the certificate. Copy only the certificate.")
         cert = certificates.parse(der)
         is_ca = _is_ca(der)
     except (ValueError, IndexError) as exc:
