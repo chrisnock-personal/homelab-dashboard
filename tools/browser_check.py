@@ -4784,6 +4784,7 @@ def container_settings_checks(browser, url):
     Sample addresses only (192.0.2.11); a temporary settings folder."""
     site = RealApp(with_settings=True)
     for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
         ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
         page.goto(site.url + "#settings")
         settings_page(page, "containers")
@@ -4808,11 +4809,69 @@ def container_settings_checks(browser, url):
         ctx.close()
 
 
+def jobs_settings_checks(browser, url):
+    """#364: Settings has a Jobs page to add, edit, hide and remove jobs. Desktop and phone widths. Sample data only."""
+    site = RealApp(with_settings=True)
+    # seed jobs via API
+    seed = {"jobs":[{"name":"VM backups","kind":"backup","what":"Backs up VMs","runs_on":"pve-node","schedule":"Daily 02:00","destination":"backup-share","note":"","items":[]}]}
+    httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.wait_for()
+        check(f"jobs settings ({label}): shows existing job",
+              section.get_by_label("Name").first.input_value() == "VM backups",
+              section.inner_text()[:200])
+        # edit name
+        section.get_by_label("Name").first.fill("VM backups nightly")
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): edit saved", saved[0]["name"] == "VM backups nightly", str(saved))
+        # add a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.get_by_role("button", name="Add a job").click()
+        section.locator('[data-job-index="1"]').get_by_label("Name").fill("Copy photos")
+        section.locator('[data-job-index="1"]').get_by_label("Schedule").fill("Weekly")
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): add job saved", len(saved) == 2 and saved[1]["name"] == "Copy photos", str(saved))
+        # hide a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.locator('[data-job-index="1"]').get_by_label("Hidden from list").check()
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): hide saved", saved[1].get("hidden") is True, str(saved))
+        # remove a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.get_by_role("button", name="Remove Copy photos").click()
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): remove saved", len(saved) == 1, str(saved))
+        check(f"jobs settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"jobs settings ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def smarthome_settings_checks(browser, url):
     """#363: Settings has a Smart home section with the Home Assistant connection; Services no longer holds it.
     Desktop and phone widths. Sample address only (192.0.2.20); a temporary settings folder."""
     site = RealApp(with_settings=True)
     for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
         ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
         page.goto(site.url + "#settings")
         settings_page(page, "smarthome")
@@ -8286,6 +8345,7 @@ def main():
             "internet-outages": lambda: internet_outage_checks(browser, url),
             "internet-settings": lambda: internet_settings_checks(browser, url),
             "smarthome-settings": lambda: smarthome_settings_checks(browser, url),
+        "jobs-settings": lambda: jobs_settings_checks(browser, url),
             "morning-settings": lambda: morning_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),

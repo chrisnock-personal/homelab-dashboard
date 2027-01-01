@@ -39,13 +39,22 @@ def _text(value: Any, where: str) -> str:
     return value.strip()
 
 
-def _entry(raw: Any, where: str) -> dict[str, str]:
+def _entry(raw: Any, where: str) -> dict[str, Any]:
     if not isinstance(raw, dict) or not raw.get("name"):
         raise JobsError(f"backup_jobs.json: {where} needs a name")
-    return {key: _text(raw.get(key, ""), f"{where} {key}") for key in ("name",) + TEXT_FIELDS}
+    out: dict[str, Any] = {key: _text(raw.get(key, ""), f"{where} {key}") for key in ("name",) + TEXT_FIELDS}
+    if raw.get("hidden") not in (None, True, False):
+        raise JobsError(f"backup_jobs.json: {where} hidden must be true or false")
+    out["hidden"] = bool(raw.get("hidden", False))
+    if raw.get("max_age_hours") is not None:
+        limit = raw.get("max_age_hours")
+        if type(limit) not in (int, float) or not 1 <= limit <= 8760:
+            raise JobsError(f"backup_jobs.json: {where} max_age_hours must be a number from 1 to 8760")
+        out["max_age_hours"] = int(limit)
+    return out
 
 
-def load_jobs(path: Path) -> Optional[list[dict[str, Any]]]:
+def load_jobs(path: Path, include_hidden: bool = False) -> Optional[list[dict[str, Any]]]:
     """The listed jobs, or None when there is no file."""
     try:
         with open(path, "rb") as handle:
@@ -83,8 +92,10 @@ def load_jobs(path: Path) -> Optional[list[dict[str, Any]]]:
         if not isinstance(items, list) or len(items) > MAX_JOBS:
             raise JobsError(f"backup_jobs.json: job {number} items must be a list")
         job["items"] = [_entry(item, f"job {number} item") for item in items]
-        jobs.append(job)
+        if include_hidden or not job.get("hidden"):
+            jobs.append(job)
     return jobs
+
 
 
 def _keep(value: Any) -> str:
@@ -286,8 +297,29 @@ def with_status(job: dict[str, Any], entries: Optional[dict[str, Any]], now: flo
     """A job without a source, with what the status file says. A grouped job takes its worst item."""
     entries = entries or {}
     if not job["items"]:
-        return with_restore({**job, **entry_status(entries.get(job["name"]), now)}, entries, now, manual, unread)
-    items = [{**item, **entry_status(entries.get(f"{job['name']}/{item['name']}"), now)} for item in job["items"]]
+        status = entry_status(entries.get(job["name"]), now)
+        limit = job.get("max_age_hours")
+        # if a max age is set but the status entry has none, apply it
+        entry = entries.get(job["name"])
+        if limit and isinstance(entry, dict) and _time(entry.get("last_run")) and entry.get("max_age_hours") is None:
+            age = max(0, round(now - entry["last_run"]))
+            if entry.get("ok") is True:
+                status = {**status, "state": "ok" if age <= int(limit) * 3600 else "missed", "words": "OK" if age <= int(limit) * 3600 else "Missed"}
+            elif entry.get("ok") is False:
+                status = {**status, "state": "failed", "words": "Failed"}
+        return with_restore({**job, **status}, entries, now, manual, unread)
+    items = []
+    for item in job["items"]:
+        st = entry_status(entries.get(f"{job['name']}/{item['name']}"), now)
+        limit = item.get("max_age_hours")
+        entry = entries.get(f"{job['name']}/{item['name']}")
+        if limit and isinstance(entry, dict) and _time(entry.get("last_run")) and entry.get("max_age_hours") is None:
+            age = max(0, round(now - entry["last_run"]))
+            if entry.get("ok") is True:
+                st = {**st, "state": "ok" if age <= int(limit) * 3600 else "missed", "words": "OK" if age <= int(limit) * 3600 else "Missed"}
+            elif entry.get("ok") is False:
+                st = {**st, "state": "failed", "words": "Failed"}
+        items.append({**item, **st})
     state = min((item["state"] for item in items), key=list(STATE_WORDS).index)
     worst = [item for item in items if item["state"] == state]
     ages = [item["age"] for item in worst if item["age"] is not None]
