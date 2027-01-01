@@ -4808,6 +4808,83 @@ def container_settings_checks(browser, url):
         ctx.close()
 
 
+def physical_hosts_settings_checks(browser, url):
+    """#362: Settings has a Physical hosts section to add, edit and remove hosts on screen. Desktop and phone widths.
+    Sample addresses only (192.0.2.x); a temporary settings folder. No keys or passwords stored."""
+    site = RealApp(with_settings=True)
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        page.locator('[data-card="physical-hosts"]').wait_for()
+        section = page.locator('[data-settings-page="physical"]')
+        # starts empty
+        check(f"physical hosts ({label}): section shows empty state",
+              section.get_by_text("No physical hosts yet.").count() == 1,
+              section.inner_text()[:200])
+        # add a host
+        section.get_by_role("button", name="Add a physical host").click()
+        name = section.get_by_label("Host 1 name")
+        addr = section.get_by_label("Host 1 address")
+        name.wait_for(timeout=15000)
+        name.fill("pi-one")
+        addr.fill("labmon@192.0.2.21")
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        # saved value round-trips
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "pi-one|labmon@192.0.2.21":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): added host is saved", val == "pi-one|labmon@192.0.2.21", f"stored {val!r}")
+        # reload shows it
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        section = page.locator('[data-settings-page="physical"]')
+        check(f"physical hosts ({label}): saved host shows on reload",
+              section.get_by_label("Host 1 name").input_value() == "pi-one"
+              and section.get_by_label("Host 1 address").input_value() == "labmon@192.0.2.21",
+              "")
+        # edit it
+        section.get_by_label("Host 1 name").fill("pi-two")
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "pi-two|labmon@192.0.2.21":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): edited host is saved", val == "pi-two|labmon@192.0.2.21", f"stored {val!r}")
+        # remove it
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        section = page.locator('[data-settings-page="physical"]')
+        section.get_by_role("button", name="Remove pi-two").click()
+        page.wait_for_timeout(300)
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): removed host is saved as empty", val == "", f"stored {val!r}")
+        check(f"physical hosts ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"physical hosts ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def smarthome_settings_checks(browser, url):
     """#363: Settings has a Smart home section with the Home Assistant connection; Services no longer holds it.
     Desktop and phone widths. Sample address only (192.0.2.20); a temporary settings folder."""
@@ -8333,6 +8410,7 @@ def main():
             "restart-notice": lambda: restart_notice_checks(browser, url),
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
             "container-settings": lambda: container_settings_checks(browser, url),
+        "physical-hosts-settings": lambda: physical_hosts_settings_checks(browser, url),
             "activity-cap": lambda: activity_cap_checks(browser, url),
             "history-cap": lambda: history_cap_checks(browser, url),
             "stored-data": lambda: stored_data_checks(browser, url),

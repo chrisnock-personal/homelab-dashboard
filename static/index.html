@@ -4279,7 +4279,7 @@ function configCard(items, secrets, storeOk, usable, saveText, key) {
 
 /* One group on screen at a time. A setting that is not listed here shows under Clean-up and backups. */
 const SETTINGS_PAGES = [
-  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["containers", "Container hosts"], ["smarthome", "Smart home"]]],
+  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["containers", "Container hosts"], ["physical", "Physical hosts"], ["smarthome", "Smart home"]]],
   ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
   ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
   ["People", [["people", "People and family"], ["activity", "Action log"]]],
@@ -4288,6 +4288,7 @@ const SETTINGS_PAGES = [
 const PAGE_KEYS = {
   proxmox: ["PVE_HOST", "PVE_NODE", "PVE_TOKEN_ID", "PVE_VERIFY_SSL", "PVE_CA_FILE", "PVE_EXTRA_HOSTS", "VM_MEMORY_HOSTS"],
   containers: ["PODMAN_HOSTS", "CONTAINER_HISTORY_CAP_MB", "IMAGE_UPDATE_CHECK"],
+  physical: ["LINUX_WAKE_MACS", "LINUX_VM_LINKS"],
   thresholds: ["STORAGE_WARN_PCT", "STORAGE_BAD_PCT", "STORAGE_SILENT", "MEMORY_WARN_PCT", "CERT_WARN_DAYS", "CERT_BAD_DAYS", "CERT_CHANGED_NOTICE", "CERT_SILENT"],
   access: ["ALLOWED_HOSTS"],
   advanced: ["BACKUP_WARN_DAYS", "BACKUP_BAD_DAYS", "BACKUP_SKIP_VMS", "CLEANUP_OLD_DAYS", "CLEANUP_KEEP", "CLEANUP_THROWAWAY", "CLEANUP_PRUNE_NOTE", "LIBVIRT_HOST", "ACTIVITY_LOG_CAP_MB", "HISTORY_CAP_MB", "SETTINGS_HISTORY_CAP_MB"],
@@ -4305,7 +4306,7 @@ const SERVICES = [
   { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
   { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
-  { id: "linux", name: "Physical machines", drives: "the Physical machines section on the Infrastructure tab (hardware Linux machines: CPU, memory, disk, temperature, failed services, updates per machine; a Linux machine that is a VM shows inside its VM card)", keys: ["LINUX_MACHINES", "LINUX_WAKE_MACS", "LINUX_VM_LINKS"] },
+  { id: "linux", name: "Physical machines", drives: "the Physical machines section on the Infrastructure tab (hardware Linux machines: CPU, memory, disk, temperature, failed services, updates per machine; a Linux machine that is a VM shows inside its VM card)", keys: ["LINUX_WAKE_MACS", "LINUX_VM_LINKS"], _moved: "physical" },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC", "MORNING_SUMMARY", "MORNING_SUMMARY_TIME", "MORNING_SUMMARY_TZ"], secret: "NTFY_TOKEN" },
@@ -4346,6 +4347,71 @@ function storeNotices(withSecrets) {
     : "Secrets are never shown again after saving. Saved ones are not encrypted: no secrets key is set (see the README)."));
   return out;
 }
+/* Physical hosts (#362): add, edit and remove Linux machines on screen. The values are stored as
+   LINUX_MACHINES (name|user@address). Keys and passwords stay out of the browser: the host is read by
+   the forced lab-report command, so there is no secret to enter here. */
+let physicalHostDraft = null;  // kept across re-renders until saved or reset
+function parseLinuxMachines(text) {
+  const out = [];
+  for (const part of (text || "").split(",")) {
+    const bit = part.trim();
+    if (!bit) continue;
+    const bar = bit.indexOf("|");
+    if (bar < 0) { out.push({ name: bit, target: "" }); continue; }
+    out.push({ name: bit.slice(0, bar).trim(), target: bit.slice(bar + 1).trim() });
+  }
+  return out;
+}
+function formatLinuxMachines(rows) {
+  return rows.map(r => `${(r.name || "").trim()}|${(r.target || "").trim()}`).filter(v => v !== "|").join(",");
+}
+async function saveLinuxMachines(rows) {
+  const item = (configSettings.items || []).find(i => i.key === "LINUX_MACHINES");
+  if (!item) { configNote = { ok: false, text: "Linux machines setting could not be loaded." }; renderSettings(); return; }
+  try {
+    const reply = await getJson(`/api/config/settings/LINUX_MACHINES`, sendJson("PUT", { value: formatLinuxMachines(rows) }));
+    configReplace(reply.item);
+    physicalHostDraft = null;
+    forgetDraft("LINUX_MACHINES");
+    configNote = { ok: true, text: "Physical hosts saved." };
+  } catch (err) { configNote = { ok: false, text: err.message }; }
+  renderSettings();
+}
+function physicalHostRow(host, idx, rows) {
+  const name = h("input", { type: "text", value: host.name, "aria-label": `Host ${idx + 1} name`, placeholder: "name", spellcheck: "false" });
+  const target = h("input", { type: "text", value: host.target, "aria-label": `Host ${idx + 1} address`, placeholder: "user@address", spellcheck: "false" });
+  const sync = () => { rows[idx] = { name: name.value, target: target.value }; physicalHostDraft = rows.map(r => ({...r})); };
+  name.oninput = sync; target.oninput = sync;
+  const remove = button("Remove", `Remove ${host.name || `host ${idx + 1}`}`, () => {
+    rows.splice(idx, 1); physicalHostDraft = rows.map(r => ({...r})); configNote = null; renderSettings();
+  }, "btn-stop");
+  return h("div", { class: "cfg-row physical-host-row", "data-host-index": String(idx) },
+    h("div", { class: "cfg-field physical-host-fields" },
+      h("label", { class: "sm" }, "Name"), name,
+      h("label", { class: "sm" }, "SSH user and address"), target,
+      h("span", { class: "sm" }, "Read over SSH with the forced lab-report command. Keys stay on the server.")),
+    h("div", { class: "cfg-state" }, remove));
+}
+function physicalHostsBlock() {
+  const item = (configSettings && configSettings.items || []).find(i => i.key === "LINUX_MACHINES");
+  const base = item ? item.value : "";
+  const rows = physicalHostDraft ? physicalHostDraft.map(r => ({...r})) : parseLinuxMachines(base);
+  const add = button("Add host", "Add a physical host", () => {
+    rows.push({ name: "", target: "" });
+    physicalHostDraft = rows.map(r => ({...r}));
+    configNote = null;
+    renderSettings();
+  });
+  const save = button("Save hosts", "Save physical hosts", async () => { physicalHostDraft = rows.map(r => ({...r})); await saveLinuxMachines(rows); }, "primary", "cfg-save:Physical hosts");
+  const list = rows.length ? rows.map((host, idx) => physicalHostRow(host, idx, rows)) : [h("div", { class: "empty" }, "No physical hosts yet.")];
+  const wrap = h("section", { class: "block service", "data-card": "physical-hosts" },
+    h("div", { class: "svc-head" }, h("h2", {}, "Physical hosts"), h("span", { class: "svc-state", "data-service": "linux" })),
+    h("span", { class: "sm" }, "Linux machines that are not Proxmox guests. Each is read over SSH with the forced lab-report command. No password or key is stored in the dashboard."),
+    h("div", { class: "physical-hosts-list" }, list),
+    h("div", { class: "acts card-acts" }, add, save));
+  return wrap;
+}
+
 /* The settings an admin can change, sorted into their pages. */
 /* Data backup and restore (#170). Admin only. Nothing changes until the previewed file is confirmed. */
 let backupFile = null, backupPreview = null;
@@ -4434,6 +4500,7 @@ function configPages() {
   const secrets = configSecrets ? configSecrets.items : [];
   const placed = new Set();
   const rows = (keys) => keys.filter(k => byKey[k]).map(k => { placed.add(k); return byKey[k]; });
+  placed.add("LINUX_MACHINES");  // managed by the Physical hosts editor (#362)
   const tokens = (match) => secrets.filter(i => match(i.key));
   const block = (title, items, secretItems = []) => h("section", { class: "block" }, settingsHead(title, []),
     ...configCard(items, secretItems, storeOk, usable, "Save", title));
@@ -4443,12 +4510,13 @@ function configPages() {
     h("span", { class: "sm" }, `Drives: ${svc.drives}`),
     ...configCard(rows(svc.keys), tokens(k => svc.secret === "PIHOLE" ? k.startsWith("PIHOLE") : k === svc.secret), storeOk, usable,
       svc.keys.length === 1 && /_(URL|HOSTS)$/.test(svc.keys[0]) ? "Save address" : "Save", svc.name));
-  pages.services = [...storeNotices(true), ...SERVICES.filter(svc => svc.id !== "ha").map(serviceCard),
+  pages.services = [...storeNotices(true), ...SERVICES.filter(svc => svc.id !== "ha" && svc.id !== "linux").map(serviceCard),
     ...(isAdmin() ? [calendarBlock()] : [])];
   pages.smarthome = [...storeNotices(true), ...SERVICES.filter(svc => svc.id === "ha").map(serviceCard)];
   pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.containers = [block("Container hosts", rows(PAGE_KEYS.containers))];
+  pages.physical = [...storeNotices(true), physicalHostsBlock(), block("Physical host options", rows(PAGE_KEYS.physical))];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
   pages.access = [block("Access and names", rows(PAGE_KEYS.access), tokens(k => k === "DASHBOARD_READ_TOKEN")), ...(isAdmin() ? [localCaSettingsBlock()] : [])];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
