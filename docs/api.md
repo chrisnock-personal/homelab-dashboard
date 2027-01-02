@@ -75,6 +75,8 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | Method | Path | Who may call it | What it does |
 |---|---|---|---|
 | GET | `/api/jobs` | Signed in | The jobs in `backup_jobs.json`, with the results that can be read, and each job's restore test. |
+| GET | `/api/jobs/config` | Admin | The full job list for editing, including hidden jobs. |
+| PUT | `/api/jobs/config` | Admin | Replaces `backup_jobs.json` after validating every entry; nothing is written on error. |
 | POST | `/api/jobs/restore-test` | Signed in | Records a restore test by hand for a listed backup job or item. The name is taken from the sign-in. |
 | GET | `/api/jobs/{index}/log` | Signed in | The log of the newest run of a Proxmox job, or the saved log of a job without a source. A grouped job returns `items`, one saved log per item (#283). Secret-looking lines are removed. |
 | GET | `/api/cleanup` | Signed in | Clean-up candidates, read only. Each host is read in parallel. |
