@@ -18,7 +18,7 @@ WRITES = [("POST", "/api/vms/101/start"), ("POST", "/api/linux-machines/lab-box-
           ("PUT", "/api/config/secrets/HA_TOKEN"), ("DELETE", "/api/config/secrets/HA_TOKEN"),
           ("POST", "/api/config/secrets/HA_TOKEN/test"),
           ("POST", "/api/backup/inspect"), ("POST", "/api/backup/restore?preview=new"),
-          ("POST", "/api/jobs/restore-test")]
+          ("POST", "/api/jobs/restore-test"), ("PUT", "/api/jobs/config")]
 
 
 @pytest.mark.parametrize("method,url", WRITES)

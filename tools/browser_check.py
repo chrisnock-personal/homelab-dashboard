@@ -4326,10 +4326,14 @@ def internet_outage_checks(browser, url):
     Status unknown, Waiting, Off), the key figures, the 30-day strip with no-data days, hover and keyboard focus,
     light and dark themes, and the phone width. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
+    # Anchor the seeded days to local noon so a check near midnight never splits one
+    # outage across two day marks or shifts the no-data day count.
+    today = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    noon = lambda days_ago: int((today - datetime.timedelta(days=days_ago)).timestamp())
     up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
-          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 20,
-          "outages": [{"started": now - 86400 * 7, "ended": now - 86400 * 7 + 400, "seconds": 400},
-                      {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 1260, "seconds": 1260}]}
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": noon(20),
+          "outages": [{"started": noon(7), "ended": noon(7) + 400, "seconds": 400},
+                      {"started": noon(14), "ended": noon(14) + 1260, "seconds": 1260}]}
     down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}, *up["outages"]]}
     checking = {**up, "failing": 1}
     stale = {**up, "last_check": now - 900}
@@ -4805,6 +4809,63 @@ def container_settings_checks(browser, url):
         check(f"container settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
         real = [e for e in errors if "status of 503" not in e]
         check(f"container settings ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
+def jobs_settings_checks(browser, url):
+    """#364: Settings has a Jobs page to add, edit, hide and remove jobs. Desktop and phone widths. Sample data only."""
+    site = RealApp(with_settings=True)
+    # seed jobs via API
+    seed = {"jobs":[{"name":"VM backups","kind":"backup","what":"Backs up VMs","runs_on":"pve-node","schedule":"Daily 02:00","destination":"backup-share","note":"","items":[]}]}
+    httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        httpx.put(f"{site.url}/api/jobs/config", json=seed, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.wait_for()
+        check(f"jobs settings ({label}): shows existing job",
+              section.get_by_label("Name").first.input_value() == "VM backups",
+              section.inner_text()[:200])
+        # edit name
+        section.get_by_label("Name").first.fill("VM backups nightly")
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): edit saved", saved[0]["name"] == "VM backups nightly", str(saved))
+        # add a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.get_by_role("button", name="Add a job").click()
+        section.locator('[data-job-index="1"]').get_by_label("Name").fill("Copy photos")
+        section.locator('[data-job-index="1"]').get_by_label("Schedule").fill("Weekly")
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): add job saved", len(saved) == 2 and saved[1]["name"] == "Copy photos", str(saved))
+        # hide a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.locator('[data-job-index="1"]').get_by_label("Hidden from list").check()
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): hide saved", saved[1].get("hidden") is True, str(saved))
+        # remove a job
+        page.goto(site.url + "#settings")
+        settings_page(page, "jobs")
+        section = page.locator('[data-card="jobs-settings"]')
+        section.get_by_role("button", name="Remove Copy photos").click()
+        section.get_by_role("button", name="Save jobs").click()
+        page.get_by_text("Jobs saved.").wait_for()
+        saved = httpx.get(f"{site.url}/api/jobs/config", cookies={"homelab_session": site.token}).json()["jobs"]
+        check(f"jobs settings ({label}): remove saved", len(saved) == 1, str(saved))
+        check(f"jobs settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"jobs settings ({label}): no console errors", not real, "; ".join(real[:2]))
         ctx.close()
 
 
@@ -7650,7 +7711,10 @@ def when_words_checks(browser, url):
                 "age": 3600, "result": "1.2 GB copied", "next_run": next_run}
 
     vms = [vm(102, "sample-vm-2", now - 60), vm(103, "sample-vm-3", now - 3 * 86400)]
-    jobs = [job("Photo library backup", now + 1800, 0), job("Weekly copy", now + 3 * 86400, 1)]
+    # Keep the "next run today" sample on today's local calendar day, even near midnight.
+    today = datetime.datetime.now()
+    end_of_today = datetime.datetime(today.year, today.month, today.day, 23, 59).timestamp()
+    jobs = [job("Photo library backup", min(now + 1800, end_of_today), 0), job("Weekly copy", now + 3 * 86400, 1)]
     outages = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "down", "since": now - 600,
                "last_check": now - 40, "keep_days": 30, "failing": 1, "watch_since": now - 86400 * 20,
                "outages": [{"started": now - 600, "ended": None, "seconds": None},
@@ -8286,6 +8350,7 @@ def main():
             "internet-outages": lambda: internet_outage_checks(browser, url),
             "internet-settings": lambda: internet_settings_checks(browser, url),
             "smarthome-settings": lambda: smarthome_settings_checks(browser, url),
+        "jobs-settings": lambda: jobs_settings_checks(browser, url),
             "morning-settings": lambda: morning_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),

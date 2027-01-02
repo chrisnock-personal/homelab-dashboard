@@ -2664,6 +2664,46 @@ def create_app(
         action_finished(entry)
         return {"saved": key}
 
+    def _write_jobs_file(rows: list[dict[str, Any]]) -> None:
+        jobs_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = jobs_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"jobs": rows}, indent=2) + "\n")
+        tmp.replace(jobs_file)
+
+    @app.get("/api/jobs/config")
+    def get_jobs_config(request: Request) -> dict[str, Any]:
+        """Admin only. The full job list for editing (includes hidden jobs)."""
+        require_admin(request)
+        try:
+            listed = jobs.load_jobs(jobs_file, include_hidden=True)
+        except jobs.JobsError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        return {"configured": listed is not None, "jobs": listed or []}
+
+    @app.put("/api/jobs/config")
+    async def put_jobs_config(request: Request) -> dict[str, Any]:
+        """Admin only. Replace the job list. Validates every entry; nothing is written on error."""
+        require_admin(request)
+        body = await read_json(request, 200_000)
+        rows = body.get("jobs")
+        if not isinstance(rows, list) or len(rows) > jobs.MAX_JOBS:
+            raise HTTPException(status_code=400, detail=f'Need a "jobs" list of at most {jobs.MAX_JOBS}.')
+        # Validate by round-tripping through the loader logic: write to temp then load.
+        import tempfile, os
+        try:
+            with tempfile.NamedTemporaryFile("w", delete=False, suffix=".json") as fh:
+                json.dump({"jobs": rows}, fh)
+                tmpname = fh.name
+            checked = jobs.load_jobs(Path(tmpname), include_hidden=True)
+        except jobs.JobsError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        finally:
+            try: os.unlink(tmpname)
+            except Exception: pass
+        assert checked is not None
+        await run_in_threadpool(_write_jobs_file, rows)
+        return {"ok": True, "jobs": checked}
+
     @app.get("/api/jobs")
     def list_jobs() -> dict[str, Any]:
         """Read-only. The backup jobs and automations in backup_jobs.json, with the results that can be read."""

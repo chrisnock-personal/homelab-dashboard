@@ -4279,7 +4279,7 @@ function configCard(items, secrets, storeOk, usable, saveText, key) {
 
 /* One group on screen at a time. A setting that is not listed here shows under Clean-up and backups. */
 const SETTINGS_PAGES = [
-  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["containers", "Container hosts"], ["smarthome", "Smart home"]]],
+  ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["containers", "Container hosts"], ["smarthome", "Smart home"], ["jobs", "Jobs"]]],
   ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
   ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
   ["People", [["people", "People and family"], ["activity", "Action log"]]],
@@ -4346,6 +4346,92 @@ function storeNotices(withSecrets) {
     : "Secrets are never shown again after saving. Saved ones are not encrypted: no secrets key is set (see the README)."));
   return out;
 }
+/* Jobs settings (#364): edit backup_jobs.json on screen. Admin only. */
+let jobsConfig = null, jobsConfigError = null, jobsDraft = null;
+async function loadJobsConfig() {
+  try { jobsConfig = await getJson("/api/jobs/config"); jobsConfigError = null; jobsDraft = JSON.parse(JSON.stringify(jobsConfig.jobs || [])); }
+  catch (e) { jobsConfig = null; jobsConfigError = e.message; jobsDraft = null; }
+}
+function jobField(label, value, oninput, opts={}) {
+  const input = opts.kind === "select"
+    ? h("select", { "aria-label": label }, ...(opts.options||[]).map(o => h("option", { value:o, selected: o===value }, o)))
+    : opts.kind === "checkbox"
+      ? h("input", { type: "checkbox", checked: !!value, "aria-label": label })
+      : h("input", { type: opts.type || "text", value: value ?? "", "aria-label": label, placeholder: opts.placeholder || "" });
+  if (opts.kind === "checkbox") input.onchange = e => oninput(e.target.checked);
+  else if (opts.kind === "select") input.onchange = e => oninput(e.target.value);
+  else input.oninput = e => oninput(e.target.value);
+  return h("label", { class: "sm" }, label, input);
+}
+function jobsSettingsBlock() {
+  if (!isAdmin()) return h("section", { class: "block" }, h("h2", {}, "Jobs"), h("span", { class: "sm" }, "Only an admin can change jobs."));
+  if (jobsConfigError) return h("section", { class: "block" }, h("h2", {}, "Jobs"), h("div", { class: "notice err", role: "alert" }, jobsConfigError),
+    h("div", { class: "acts" }, button("Try again", "Reload jobs settings", async () => { await loadJobsConfig(); renderSettings(); })));
+  if (!jobsDraft) { loadJobsConfig().then(() => { if (settingsPage === "jobs") renderSettings(); }); return h("section", { class: "block" }, h("h2", {}, "Jobs"), h("span", { class: "sm" }, "Loading…")); }
+  const save = async () => {
+    try {
+      // preserve unknown fields (e.g. source/host) already on the draft object
+      const payload = jobsDraft.map((job) => {
+        const base = {...job};
+        for (const k of ["name","kind","what","runs_on","schedule","destination","note","hidden","max_age_hours"]) {
+          if (base[k] === undefined) delete base[k];
+        }
+        base.items = (job.items||[]).map((it) => {
+          const b = {...it};
+          for (const k of ["name","what","runs_on","schedule","destination","note","hidden","max_age_hours"]) {
+            if (b[k] === undefined) delete b[k];
+          }
+          return b;
+        });
+        return base;
+      });
+      const reply = await getJson("/api/jobs/config", sendJson("PUT", { jobs: payload }));
+      jobsConfig = { configured: true, jobs: reply.jobs }; jobsDraft = JSON.parse(JSON.stringify(reply.jobs));
+      configNote = { ok: true, text: "Jobs saved." }; renderSettings(); refresh("jobs");
+    } catch (e) { configNote = { ok: false, text: e.message }; renderSettings(); }
+  };
+  const addJob = () => { jobsDraft.push({ name: "", kind: "backup", what: "", runs_on: "", schedule: "", destination: "", note: "", items: [] }); configNote = null; renderSettings(); };
+  const jobCards = jobsDraft.map((job, i) => {
+    const set = (k,v) => { job[k]=v; };
+    const remove = button("Remove job", `Remove ${job.name || "job"}`, () => { jobsDraft.splice(i,1); configNote=null; renderSettings(); }, "btn-stop");
+    const addItem = button("Add item", `Add item to ${job.name||"job"}`, () => { (job.items=job.items||[]).push({name:"",what:"",runs_on:"",schedule:"",destination:"",note:""}); configNote=null; renderSettings(); });
+    const itemCards = (job.items||[]).map((it, j) => {
+      const s = (k,v) => { it[k]=v; };
+      return h("div", { class: "cfg-row", style: "margin-left:1rem;border-left:2px solid var(--border);padding-left:.75rem" },
+        h("div", { class: "cfg-field" },
+          jobField("Item name", it.name, v=>s("name",v)),
+          jobField("What it is", it.what, v=>s("what",v)),
+          jobField("Runs on", it.runs_on, v=>s("runs_on",v)),
+          jobField("Schedule", it.schedule, v=>s("schedule",v)),
+          jobField("Destination", it.destination, v=>s("destination",v)),
+          jobField("Keep result for (hours)", it.max_age_hours ?? "", v=>{ const n=Number(v); s("max_age_hours", (v===""||!Number.isFinite(n))?undefined:n); }, {type:"number", placeholder:"optional"}),
+          jobField("Hidden", !!it.hidden, v=>s("hidden",v), {kind:"checkbox"}),
+          jobField("Note", it.note, v=>s("note",v))),
+        h("div", { class: "cfg-state" }, button("Remove", `Remove item ${it.name||j+1}`, () => { job.items.splice(j,1); configNote=null; renderSettings(); }, "btn-stop")));
+    });
+    return h("div", { class: "block", "data-job-index": String(i) },
+      h("div", { class: "head" }, h("h3", {}, job.name || `Job ${i+1}`), remove),
+      h("div", { class: "cfg-field" },
+        jobField("Name", job.name, v=>set("name",v)),
+        jobField("Kind", job.kind || "backup", v=>set("kind",v), {kind:"select", options:["backup","automation"]}),
+        jobField("What it is", job.what, v=>set("what",v)),
+        jobField("Runs on", job.runs_on, v=>set("runs_on",v)),
+        jobField("Schedule", job.schedule, v=>set("schedule",v)),
+        jobField("Destination", job.destination, v=>set("destination",v)),
+        jobField("Keep result for (hours)", job.max_age_hours ?? "", v=>{ const n=Number(v); set("max_age_hours", (v===""||!Number.isFinite(n))?undefined:n); }, {type:"number", placeholder:"optional"}),
+        jobField("Hidden from list", !!job.hidden, v=>set("hidden",v), {kind:"checkbox"}),
+        jobField("Note", job.note, v=>set("note",v))),
+      itemCards.length ? h("div", { class: "sm" , style:"margin-top:.5rem"}, "Items") : null,
+      ...itemCards,
+      h("div", { class: "acts" }, addItem));
+  });
+  return h("section", { class: "block", id: "jobs-settings", "data-card": "jobs-settings" },
+    settingsHead("Jobs", []),
+    h("span", { class: "sm" }, "Jobs shown on the Jobs tab. Add, edit, hide or remove a job. Existing settings keep working. Nothing is changed until you press Save."),
+    ...jobCards,
+    h("div", { class: "acts card-acts" }, button("Add job", "Add a job", addJob), button("Save jobs", "Save jobs", save, "primary", "cfg-save:Jobs")));
+}
+
 /* The settings an admin can change, sorted into their pages. */
 /* Data backup and restore (#170). Admin only. Nothing changes until the previewed file is confirmed. */
 let backupFile = null, backupPreview = null;
@@ -4449,6 +4535,7 @@ function configPages() {
   pages.proxmox = [...storeNotices(true), block("Proxmox hosts", rows(PAGE_KEYS.proxmox),
     tokens(k => k === "PVE_TOKEN_SECRET" || k.startsWith("PVE_TOKEN_SECRET:")))];
   pages.containers = [block("Container hosts", rows(PAGE_KEYS.containers))];
+  pages.jobs = [jobsSettingsBlock()];
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
   pages.access = [block("Access and names", rows(PAGE_KEYS.access), tokens(k => k === "DASHBOARD_READ_TOKEN")), ...(isAdmin() ? [localCaSettingsBlock()] : [])];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
@@ -4488,6 +4575,7 @@ async function loadSettings() {
   await loadPeopleIfAdmin();
   await loadAlertHistory();
   await loadActivity();
+  if (isAdmin()) await loadJobsConfig();
   renderSettings();
   if (addWhenReady && settings && settings.data) openLinkForm();
   addWhenReady = false;
