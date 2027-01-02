@@ -1145,6 +1145,7 @@ class RealApp:
                              chores_file=folder / "chores.json", events_file=folder / "events.json", smarthome_file=folder / "smarthome.json",
                              alert_history_file=folder / "alert_history.jsonl",
                              changes_file=folder / "changes.json",
+                             jobs_file=folder / "backup_jobs.json", job_status_file=folder / "job-status.json",
                              status_checker=StatusChecker(targets, interval=0.3))
         finally:
             for key, value in saved_env.items():
@@ -8260,6 +8261,110 @@ def tab_width_checks(browser, url):
             ctx.close()
 
 
+def config_transfer_checks(browser, url):
+    """#365: Settings has Import and export. Export downloads config (no secrets). Import previews, asks, applies, keeps previous copy, reports missing secrets. Rejects damaged/unsupported. Desktop and phone. Sample data only."""
+    site = RealApp(with_settings=True)
+    # seed some config and a job
+    (pathlib.Path(site.folder.name) / "backup_jobs.json").write_text(json.dumps({"jobs":[{"name":"VM backups","kind":"backup","what":"Backs up VMs","runs_on":"pve-node","schedule":"Daily 02:00","destination":"backup-share","note":"","items":[]}]}))
+    httpx.put(f"{site.url}/api/config/settings/BACKUP_WARN_DAYS", json={"value":"3"}, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).raise_for_status()
+
+    r = httpx.get(f"{site.url}/api/config/export", cookies={"homelab_session": site.token})
+    check("config transfer: export status", r.status_code == 200, str(r.status_code))
+    payload = r.json()
+    check("config transfer: export has format/version", payload.get("format") == "homelab-dashboard-config" and payload.get("version") == 1, str(payload.keys()))
+    check("config transfer: export has config/bookmarks/jobs", isinstance(payload.get("config"), dict) and isinstance(payload.get("bookmarks"), dict) and isinstance(payload.get("jobs"), list), str(payload.keys()))
+    check("config transfer: export contains setting", payload["config"].get("BACKUP_WARN_DAYS") == "3", str(payload["config"].get("BACKUP_WARN_DAYS")))
+    check("config transfer: export contains job", len(payload["jobs"]) == 1 and payload["jobs"][0]["name"] == "VM backups", str(payload.get("jobs")))
+    dump = json.dumps(payload)
+    check("config transfer: export has no secret values", "PVE_TOKEN_SECRET" not in dump and "HA_TOKEN" not in dump and "password" not in dump.lower(), "secret-like key found")
+
+    bad = httpx.post(f"{site.url}/api/config/import/preview", json={"nope": True}, cookies={"homelab_session": site.token}, headers={"Origin": site.url})
+    check("config transfer: bad file rejected", bad.status_code == 400, str(bad.status_code) + " " + bad.text[:120])
+    badv = httpx.post(f"{site.url}/api/config/import/preview", json={"format":"homelab-dashboard-config","version":99,"config":{},"bookmarks":{"groups":[]},"jobs":[]}, cookies={"homelab_session": site.token}, headers={"Origin": site.url})
+    check("config transfer: bad version rejected", badv.status_code == 400, str(badv.status_code))
+    badj = httpx.post(f"{site.url}/api/config/import/preview", json={"format":"homelab-dashboard-config","version":1,"config":{},"bookmarks":{"groups":[]},"jobs":[{"name":"x","kind":"nope"}]}, cookies={"homelab_session": site.token}, headers={"Origin": site.url})
+    check("config transfer: bad jobs rejected", badj.status_code == 400, str(badj.status_code))
+
+    changed = json.loads(json.dumps(payload))
+    changed["config"]["BACKUP_WARN_DAYS"] = "5"
+    changed["jobs"][0]["name"] = "VM backups nightly"
+    prev = httpx.post(f"{site.url}/api/config/import/preview", json=changed, cookies={"homelab_session": site.token}, headers={"Origin": site.url})
+    check("config transfer: preview ok", prev.status_code == 200, str(prev.status_code) + " " + prev.text[:200])
+    pdata = prev.json()
+    names = [c["name"] for c in pdata.get("settings_changes", [])]
+    check("config transfer: preview shows setting change", "BACKUP_WARN_DAYS" in names, str(pdata.get("settings_changes")))
+    check("config transfer: preview shows jobs change", pdata.get("jobs_will_change") is True, str(pdata))
+
+    imp = httpx.post(f"{site.url}/api/config/import", json=changed, cookies={"homelab_session": site.token}, headers={"Origin": site.url})
+    check("config transfer: import ok", imp.status_code == 200, str(imp.status_code) + " " + imp.text[:200])
+    after = httpx.get(f"{site.url}/api/config/export", cookies={"homelab_session": site.token}).json()
+    check("config transfer: setting imported", after["config"].get("BACKUP_WARN_DAYS") == "5", str(after["config"].get("BACKUP_WARN_DAYS")))
+    check("config transfer: job imported", after["jobs"][0]["name"] == "VM backups nightly", str(after["jobs"]))
+    prev_copy = pathlib.Path(site.folder.name) / "config-import-previous.json"
+    check("config transfer: previous copy kept", prev_copy.exists(), str(prev_copy))
+    if prev_copy.exists():
+        prev_payload = json.loads(prev_copy.read_text())
+        check("config transfer: previous copy has old value", prev_payload["config"].get("BACKUP_WARN_DAYS") == "3", str(prev_payload["config"].get("BACKUP_WARN_DAYS")))
+
+    needs = json.loads(json.dumps(payload))
+    needs["config"]["PLEX_URL"] = "http://plex.local:32400"
+    prev2 = httpx.post(f"{site.url}/api/config/import/preview", json=needs, cookies={"homelab_session": site.token}, headers={"Origin": site.url}).json()
+    missing = [s["key"] for s in prev2.get("secrets_needed", [])]
+    check("config transfer: missing secret reported", "PLEX_TOKEN" in missing, str(prev2.get("secrets_needed")))
+
+    for idx, (label, width, height) in enumerate((("desktop", 1280, 900), ("phone", 390, 844))):
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "transfer")
+        section = page.locator('[data-card="config-transfer"]')
+        section.wait_for()
+        check(f"config transfer ({label}): section visible", section.is_visible(), "not visible")
+
+        with page.expect_download() as dl_info:
+            section.get_by_role("button", name="Export configuration").click()
+        download = dl_info.value
+        suggested = download.suggested_filename
+        check(f"config transfer ({label}): export downloads json", suggested.endswith(".json") and "homelab-config" in suggested, suggested)
+
+        import json as _json, tempfile as _tf, os as _os
+        ui_payload = json.loads(json.dumps(payload))
+        day_val = "7" if idx == 0 else "9"
+        job_name = f"VM backups UI {label}"
+        ui_payload["config"]["BACKUP_WARN_DAYS"] = day_val
+        ui_payload["jobs"][0]["name"] = job_name
+        tmp = _tf.NamedTemporaryFile("w", delete=False, suffix=".json")
+        _json.dump(ui_payload, tmp); tmp.close()
+        section.locator('input[type="file"]').set_input_files(tmp.name)
+        page.locator('[data-card="import-preview"]').wait_for()
+        preview_text = page.locator('[data-card="import-preview"]').inner_text()
+        check(f"config transfer ({label}): preview shown", "What will change" in preview_text and "BACKUP_WARN_DAYS" in preview_text, preview_text[:200])
+        page.once("dialog", lambda d: d.accept())
+        section.get_by_role("button", name="Import this configuration").click()
+        page.get_by_text("Configuration imported.").wait_for()
+        after_ui = httpx.get(f"{site.url}/api/config/export", cookies={"homelab_session": site.token}).json()
+        check(f"config transfer ({label}): import applied", after_ui["config"].get("BACKUP_WARN_DAYS") == day_val and after_ui["jobs"][0]["name"] == job_name, str(after_ui["config"].get("BACKUP_WARN_DAYS")))
+        _os.unlink(tmp.name)
+
+        bad_tmp = _tf.NamedTemporaryFile("w", delete=False, suffix=".json")
+        bad_tmp.write("{not json"); bad_tmp.close()
+        section.locator('input[type="file"]').set_input_files(bad_tmp.name)
+        page.get_by_text("The file is not valid JSON.").wait_for()
+        check(f"config transfer ({label}): bad json rejected in UI", True, "ok")
+        _os.unlink(bad_tmp.name)
+
+        bad2 = _tf.NamedTemporaryFile("w", delete=False, suffix=".json")
+        _json.dump({"format":"homelab-dashboard-config","version":99,"config":{},"bookmarks":{"groups":[]},"jobs":[]}, bad2); bad2.close()
+        section.locator('input[type="file"]').set_input_files(bad2.name)
+        page.get_by_text("This export file version is not supported.").wait_for()
+        check(f"config transfer ({label}): unsupported version rejected in UI", True, "ok")
+        _os.unlink(bad2.name)
+
+        check(f"config transfer ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"config transfer ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     srv, url = serve_static()
@@ -8286,6 +8391,7 @@ def main():
             "internet-outages": lambda: internet_outage_checks(browser, url),
             "internet-settings": lambda: internet_settings_checks(browser, url),
             "smarthome-settings": lambda: smarthome_settings_checks(browser, url),
+        "config-transfer": lambda: config_transfer_checks(browser, url),
             "morning-settings": lambda: morning_settings_checks(browser, url),
             "linux-trends": lambda: linux_trend_checks(browser, url),
             "home-layout": lambda: home_layout_checks(browser, url),
