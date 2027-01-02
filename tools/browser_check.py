@@ -4326,10 +4326,14 @@ def internet_outage_checks(browser, url):
     Status unknown, Waiting, Off), the key figures, the 30-day strip with no-data days, hover and keyboard focus,
     light and dark themes, and the phone width. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
+    # Anchor the seeded days to local noon so a check near midnight never splits one
+    # outage across two day marks or shifts the no-data day count.
+    today = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    noon = lambda days_ago: int((today - datetime.timedelta(days=days_ago)).timestamp())
     up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
-          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 20,
-          "outages": [{"started": now - 86400 * 7, "ended": now - 86400 * 7 + 400, "seconds": 400},
-                      {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 1260, "seconds": 1260}]}
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": noon(20),
+          "outages": [{"started": noon(7), "ended": noon(7) + 400, "seconds": 400},
+                      {"started": noon(14), "ended": noon(14) + 1260, "seconds": 1260}]}
     down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}, *up["outages"]]}
     checking = {**up, "failing": 1}
     stale = {**up, "last_check": now - 900}
@@ -7727,7 +7731,10 @@ def when_words_checks(browser, url):
                 "age": 3600, "result": "1.2 GB copied", "next_run": next_run}
 
     vms = [vm(102, "sample-vm-2", now - 60), vm(103, "sample-vm-3", now - 3 * 86400)]
-    jobs = [job("Photo library backup", now + 1800, 0), job("Weekly copy", now + 3 * 86400, 1)]
+    # Keep the "next run today" sample on today's local calendar day, even near midnight.
+    today = datetime.datetime.now()
+    end_of_today = datetime.datetime(today.year, today.month, today.day, 23, 59).timestamp()
+    jobs = [job("Photo library backup", min(now + 1800, end_of_today), 0), job("Weekly copy", now + 3 * 86400, 1)]
     outages = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "down", "since": now - 600,
                "last_check": now - 40, "keep_days": 30, "failing": 1, "watch_since": now - 86400 * 20,
                "outages": [{"started": now - 600, "ended": None, "seconds": None},

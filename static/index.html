@@ -4306,7 +4306,7 @@ const SERVICES = [
   { id: "calibre", name: "Calibre", drives: "the Calibre card on the Services tab (library size, recent additions)", keys: ["CALIBRE_URL", "CALIBRE_USERNAME"], secret: "CALIBRE_PASSWORD" },
   { id: "music", name: "Music Assistant", drives: "the Music Assistant card on the Services tab (now playing, players)", keys: ["MUSICASSISTANT_URL"], secret: "MUSICASSISTANT_TOKEN" },
   { id: "pihole", name: "Pi-hole", drives: "the Pi-hole card on the Services tab (blocked ads, queries, DNS up)", keys: ["PIHOLE_HOSTS", "PIHOLE_CA_FILE"], secret: "PIHOLE" },
-  { id: "linux", name: "Physical machines", drives: "the Physical machines section on the Infrastructure tab (hardware Linux machines: CPU, memory, disk, temperature, failed services, updates per machine; a Linux machine that is a VM shows inside its VM card)", keys: ["LINUX_WAKE_MACS", "LINUX_VM_LINKS"], _moved: "physical" },
+  { id: "linux", name: "Physical machines", drives: "the Physical machines section on the Infrastructure tab (hardware Linux machines: CPU, memory, disk, temperature, failed services, updates per machine; a Linux machine that is a VM shows inside its VM card)", keys: ["LINUX_MACHINES"] },
   { id: "ha", name: "Home Assistant", drives: "the Smart home tab", keys: ["HA_URL"], secret: "HA_TOKEN" },
   { id: "internet", name: "Internet checks", drives: "the Internet outages card on the Services tab (while addresses are set, the server makes a connection to port 443 every minute)", keys: ["INTERNET_CHECK_TARGETS"] },
   { id: "ntfy", name: "ntfy alerts", drives: "push alerts to your phone (see Down alerts)", keys: ["NTFY_URL", "NTFY_TOPIC", "MORNING_SUMMARY", "MORNING_SUMMARY_TIME", "MORNING_SUMMARY_TZ"], secret: "NTFY_TOKEN" },
