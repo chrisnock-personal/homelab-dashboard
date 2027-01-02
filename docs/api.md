@@ -46,6 +46,9 @@ The API reference pages (`/docs`, `/redoc`, `/openapi.json`) also need a sign-in
 | PUT | `/api/config/secrets/{key}` | Admin | Saves a token. The value is never returned. |
 | DELETE | `/api/config/secrets/{key}` | Admin | Removes the saved token; the `.env` value applies again, if there is one. |
 | POST | `/api/config/secrets/{key}/test` | Admin | Checks a token against Proxmox or Home Assistant. Nothing is saved; the value is not returned. |
+| GET | `/api/config/export` | Admin | Downloads one file with settings, bookmarks and job definitions only, never tokens or passwords. |
+| POST | `/api/config/import/preview` | Admin | Validates an export file and reports what would change. Nothing is written. |
+| POST | `/api/config/import` | Admin | Applies a validated export file. Keeps a copy of the previous settings. |
 | GET | `/api/retention` | Admin | For each stored data file: its age limit, size cap, size on disk and status. |
 | GET | `/api/thresholds` | Signed in | The warning levels the summary and bars use. No secrets. |
 
