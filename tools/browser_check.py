@@ -4326,10 +4326,14 @@ def internet_outage_checks(browser, url):
     Status unknown, Waiting, Off), the key figures, the 30-day strip with no-data days, hover and keyboard focus,
     light and dark themes, and the phone width. Sample data only (example.net, 192.0.2.x)."""
     now = int(time.time())
+    # Anchor the seeded days to local noon so a check near midnight never splits one
+    # outage across two day marks or shifts the no-data day count.
+    today = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    noon = lambda days_ago: int((today - datetime.timedelta(days=days_ago)).timestamp())
     up = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "up", "since": now - 7200,
-          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": now - 86400 * 20,
-          "outages": [{"started": now - 86400 * 7, "ended": now - 86400 * 7 + 400, "seconds": 400},
-                      {"started": now - 86400 * 14, "ended": now - 86400 * 14 + 1260, "seconds": 1260}]}
+          "last_check": now - 40, "keep_days": 30, "failing": 0, "watch_since": noon(20),
+          "outages": [{"started": noon(7), "ended": noon(7) + 400, "seconds": 400},
+                      {"started": noon(14), "ended": noon(14) + 1260, "seconds": 1260}]}
     down = {**up, "state": "down", "since": now - 300, "outages": [{"started": now - 300, "ended": None, "seconds": None}, *up["outages"]]}
     checking = {**up, "failing": 1}
     stale = {**up, "last_check": now - 900}
@@ -4805,6 +4809,83 @@ def container_settings_checks(browser, url):
         check(f"container settings ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
         real = [e for e in errors if "status of 503" not in e]
         check(f"container settings ({label}): no console errors", not real, "; ".join(real[:2]))
+        ctx.close()
+
+
+def physical_hosts_settings_checks(browser, url):
+    """#362: Settings has a Physical hosts section to add, edit and remove hosts on screen. Desktop and phone widths.
+    Sample addresses only (192.0.2.x); a temporary settings folder. No keys or passwords stored."""
+    site = RealApp(with_settings=True)
+    for label, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+        ctx, page, errors = signed_in_page(site, browser, width, height, theme="dark")
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        page.locator('[data-card="physical-hosts"]').wait_for()
+        section = page.locator('[data-settings-page="physical"]')
+        # starts empty
+        check(f"physical hosts ({label}): section shows empty state",
+              section.get_by_text("No physical hosts yet.").count() == 1,
+              section.inner_text()[:200])
+        # add a host
+        section.get_by_role("button", name="Add a physical host").click()
+        name = section.get_by_label("Host 1 name")
+        addr = section.get_by_label("Host 1 address")
+        name.wait_for(timeout=15000)
+        name.fill("pi-one")
+        addr.fill("labmon@192.0.2.21")
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        # saved value round-trips
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "pi-one|labmon@192.0.2.21":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): added host is saved", val == "pi-one|labmon@192.0.2.21", f"stored {val!r}")
+        # reload shows it
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        section = page.locator('[data-settings-page="physical"]')
+        check(f"physical hosts ({label}): saved host shows on reload",
+              section.get_by_label("Host 1 name").input_value() == "pi-one"
+              and section.get_by_label("Host 1 address").input_value() == "labmon@192.0.2.21",
+              "")
+        # edit it
+        section.get_by_label("Host 1 name").fill("pi-two")
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "pi-two|labmon@192.0.2.21":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): edited host is saved", val == "pi-two|labmon@192.0.2.21", f"stored {val!r}")
+        # remove it
+        page.goto(site.url + "#settings")
+        settings_page(page, "physical")
+        section = page.locator('[data-settings-page="physical"]')
+        section.get_by_role("button", name="Remove pi-two").click()
+        page.wait_for_timeout(300)
+        section.get_by_role("button", name="Save physical hosts").click()
+        page.get_by_text("Physical hosts saved.").wait_for()
+        for _ in range(50):
+            stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+            val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+            if val == "":
+                break
+            time.sleep(0.1)
+        stored = httpx.get(f"{site.url}/api/config/settings", cookies={"homelab_session": site.token}).json()
+        val = next((i["value"] for i in stored["items"] if i["key"] == "LINUX_MACHINES"), None)
+        check(f"physical hosts ({label}): removed host is saved as empty", val == "", f"stored {val!r}")
+        check(f"physical hosts ({label}): no sideways scroll", overflow_of(page) <= 0, str(overflow_of(page)))
+        real = [e for e in errors if "status of 503" not in e and "status of 400" not in e]
+        check(f"physical hosts ({label}): no console errors", not real, "; ".join(real[:2]))
         ctx.close()
 
 
@@ -7650,7 +7731,10 @@ def when_words_checks(browser, url):
                 "age": 3600, "result": "1.2 GB copied", "next_run": next_run}
 
     vms = [vm(102, "sample-vm-2", now - 60), vm(103, "sample-vm-3", now - 3 * 86400)]
-    jobs = [job("Photo library backup", now + 1800, 0), job("Weekly copy", now + 3 * 86400, 1)]
+    # Keep the "next run today" sample on today's local calendar day, even near midnight.
+    today = datetime.datetime.now()
+    end_of_today = datetime.datetime(today.year, today.month, today.day, 23, 59).timestamp()
+    jobs = [job("Photo library backup", min(now + 1800, end_of_today), 0), job("Weekly copy", now + 3 * 86400, 1)]
     outages = {"configured": True, "targets": ["example.net", "192.0.2.53"], "error": None, "state": "down", "since": now - 600,
                "last_check": now - 40, "keep_days": 30, "failing": 1, "watch_since": now - 86400 * 20,
                "outages": [{"started": now - 600, "ended": None, "seconds": None},
@@ -8333,6 +8417,7 @@ def main():
             "restart-notice": lambda: restart_notice_checks(browser, url),
             "vm-memory-host": lambda: vm_memory_host_checks(browser, url),
             "container-settings": lambda: container_settings_checks(browser, url),
+        "physical-hosts-settings": lambda: physical_hosts_settings_checks(browser, url),
             "activity-cap": lambda: activity_cap_checks(browser, url),
             "history-cap": lambda: history_cap_checks(browser, url),
             "stored-data": lambda: stored_data_checks(browser, url),
