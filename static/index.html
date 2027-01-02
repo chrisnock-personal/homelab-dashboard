@@ -4281,7 +4281,7 @@ function configCard(items, secrets, storeOk, usable, saveText, key) {
 const SETTINGS_PAGES = [
   ["Connections", [["services", "Services"], ["proxmox", "Proxmox hosts"], ["containers", "Container hosts"], ["smarthome", "Smart home"]]],
   ["Warnings", [["thresholds", "Thresholds"], ["alerts", "Down alerts"]]],
-  ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"]]],
+  ["Dashboard", [["access", "Access and names"], ["bookmarks", "Bookmarks and display"], ["transfer", "Import and export"]]],
   ["People", [["people", "People and family"], ["activity", "Action log"]]],
   ["Advanced", [["advanced", "Clean-up and backups"]]],
 ];
@@ -4346,6 +4346,79 @@ function storeNotices(withSecrets) {
     : "Secrets are never shown again after saving. Saved ones are not encrypted: no secrets key is set (see the README)."));
   return out;
 }
+let configImportPreview = null, configImportFile = null, configImportError = null, configImportResult = null;
+function configTransferBlock() {
+  const exportBtn = button("Export configuration", "Export configuration", async () => {
+    try {
+      const r = await fetch("/api/config/export");
+      if (!r.ok) { let d={}; try{d=await r.json();}catch{} throw new Error(d.detail || `HTTP ${r.status}`); }
+      const blob = await r.blob();
+      const name = (r.headers.get("content-disposition") || "").match(/filename="([^"]+)"/);
+      const a = h("a", { href: URL.createObjectURL(blob), download: name ? name[1] : "homelab-config.json" });
+      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+      configImportError = null; renderSettings();
+    } catch (e) { configImportError = e.message; renderSettings(); }
+  });
+  const pick = h("input", { type: "file", accept: "application/json,.json", "aria-label": "Configuration file to import" });
+  pick.onchange = async () => {
+    configImportError = null; configImportPreview = null; configImportResult = null; configImportFile = null;
+    const file = pick.files && pick.files[0];
+    if (!file) { renderSettings(); return; }
+    try {
+      const text = await file.text();
+      const body = JSON.parse(text);
+      configImportFile = body;
+      configImportPreview = await getJson("/api/config/import/preview", sendJson("POST", body));
+      renderSettings();
+    } catch (e) {
+      configImportError = e instanceof SyntaxError ? "The file is not valid JSON." : e.message;
+      renderSettings();
+    }
+  };
+  const apply = button("Import this configuration", "Import this configuration", async () => {
+    if (!configImportFile) return;
+    if (!confirm("Import this configuration? Current settings will be replaced. A copy of the previous settings will be kept. Keys and passwords are not in the file and will stay as they are.")) return;
+    try {
+      configImportResult = await getJson("/api/config/import", sendJson("POST", configImportFile));
+      configImportPreview = null; configImportFile = null; pick.value = "";
+      configNote = { ok: true, text: "Configuration imported." };
+      await loadConfigSettings();
+      renderSettings();
+      refresh("bookmarks"); loadJobs();
+    } catch (e) { configImportError = e.message; renderSettings(); }
+  }, "primary");
+  const children = [
+    settingsHead("Import and export", []),
+    h("span", { class: "sm" }, "Move settings, bookmarks and jobs to another install, or restore them. Keys and passwords are never exported. After an import, enter any secrets that are still needed."),
+    h("div", { class: "acts card-acts" }, exportBtn),
+    h("div", { class: "field" }, h("label", {}, "Import a configuration file"), pick),
+  ];
+  if (configImportError) children.push(h("div", { class: "notice err", role: "alert" }, configImportError));
+  if (configImportPreview) {
+    const p = configImportPreview;
+    const changes = (p.settings_changes || []).map(c => h("li", {}, `${c.name} (${c.action})`));
+    children.push(h("div", { class: "block", "data-card": "import-preview" },
+      h("h3", {}, "What will change"),
+      h("ul", {}, 
+        h("li", {}, p.bookmarks_will_change ? "Bookmarks will be replaced." : "Bookmarks: no change."),
+        h("li", {}, p.jobs_will_change ? "Jobs will be replaced." : "Jobs: no change."),
+        h("li", {}, changes.length ? `Settings to change (${changes.length}):` : "Settings: no changes.")),
+      changes.length ? h("ul", {}, ...changes) : null,
+      p.secrets_needed && p.secrets_needed.length
+        ? h("div", {}, h("p", { class: "sm" }, "These keys/passwords are not in the file and still need to be entered after import:"), h("ul", {}, ...p.secrets_needed.map(s => h("li", {}, s.label))))
+        : h("p", { class: "sm" }, "No missing keys or passwords detected for the imported settings."),
+      h("p", { class: "sm" }, "A copy of the current settings will be kept before importing."),
+      h("div", { class: "acts card-acts" }, apply)));
+  }
+  if (configImportResult && configImportResult.secrets_needed && configImportResult.secrets_needed.length) {
+    children.push(h("div", { class: "notice", "data-card": "import-secrets-needed" },
+      h("p", {}, "Import finished. These still need to be entered:"), h("ul", {}, ...configImportResult.secrets_needed.map(s => h("li", {}, s.label)))));
+  } else if (configImportResult) {
+    children.push(h("div", { class: "notice ok", "data-card": "import-done" }, "Import finished."));
+  }
+  return h("section", { class: "block", "data-card": "config-transfer" }, ...children);
+}
+
 /* The settings an admin can change, sorted into their pages. */
 /* Data backup and restore (#170). Admin only. Nothing changes until the previewed file is confirmed. */
 let backupFile = null, backupPreview = null;
@@ -4452,6 +4525,7 @@ function configPages() {
   pages.thresholds = [block("Thresholds", rows(PAGE_KEYS.thresholds))];
   pages.access = [block("Access and names", rows(PAGE_KEYS.access), tokens(k => k === "DASHBOARD_READ_TOKEN")), ...(isAdmin() ? [localCaSettingsBlock()] : [])];
   const rest = configSettings.items.map(i => i.key).filter(k => !placed.has(k));
+  pages.transfer = [configTransferBlock()];
   pages.advanced = [storedDataBlock(), block("Clean-up and backups", rows(rest)), dataBackupBlock()];
   return pages;
 }

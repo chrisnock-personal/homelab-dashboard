@@ -38,6 +38,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
+import bookmarks
 from bookmarks import (
     MAX_BACKUP_BYTES,
     MAX_BOOKMARKS_BYTES,
@@ -1662,6 +1663,188 @@ def create_app(
         except HomeAssistantError as exc:
             return {"ok": False, "message": str(exc)}
         return {"ok": True, "message": "Home Assistant accepted this token. Save it to use it."}
+
+    def _write_jobs_file(rows: list[dict[str, Any]]) -> None:
+        jobs_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = jobs_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"jobs": rows}, indent=2) + "\n")
+        tmp.replace(jobs_file)
+
+    def _validate_jobs_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        import tempfile, os as _os
+        try:
+            with tempfile.NamedTemporaryFile("w", delete=False, suffix=".json") as fh:
+                json.dump({"jobs": rows}, fh)
+                tmpname = fh.name
+            checked = jobs.load_jobs(Path(tmpname))
+        except jobs.JobsError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        finally:
+            try:
+                _os.unlink(tmpname)
+            except Exception:
+                pass
+        assert checked is not None
+        return checked
+
+    EXPORT_FORMAT = "homelab-dashboard-config"
+    EXPORT_VERSION = 1
+
+    def _export_payload() -> dict[str, Any]:
+        cfg = {}
+        rows = stored_rows()
+        if rows:
+            for key, row in rows.items():
+                cfg[key] = row["value"]
+        try:
+            bdata = store.for_settings().get("data") or {"groups": []}
+            bookmarks.check_bookmarks(bdata)
+        except Exception:
+            bdata = {"groups": []}
+        try:
+            job_rows = jobs.load_jobs(jobs_file) or []
+        except jobs.JobsError:
+            job_rows = []
+        return {
+            "format": EXPORT_FORMAT,
+            "version": EXPORT_VERSION,
+            "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "config": cfg,
+            "bookmarks": bdata,
+            "jobs": job_rows,
+        }
+
+    def _validate_import(payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="The file is not a valid configuration export.")
+        if payload.get("format") != EXPORT_FORMAT:
+            raise HTTPException(status_code=400, detail="This is not a configuration export from this dashboard.")
+        if payload.get("version") != EXPORT_VERSION:
+            raise HTTPException(status_code=400, detail="This export file version is not supported.")
+        cfg = payload.get("config")
+        bdata = payload.get("bookmarks")
+        job_rows = payload.get("jobs")
+        if not isinstance(cfg, dict) or not isinstance(bdata, dict) or not isinstance(job_rows, list):
+            raise HTTPException(status_code=400, detail="The export file is damaged or incomplete.")
+        clean_cfg: dict[str, str] = {}
+        for k, v in cfg.items():
+            if k not in config_store.STORED_KEYS:
+                continue
+            if not isinstance(v, str):
+                raise HTTPException(status_code=400, detail=f"The export file has an invalid value for {k}.")
+            try:
+                clean_cfg[k] = config_fields.validate(k, v)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"The export file has an invalid value for {k}: {exc}")
+        try:
+            bookmarks.check_bookmarks(bdata)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"The export file has invalid bookmarks: {exc}")
+        _validate_jobs_rows(job_rows)
+        return {"config": clean_cfg, "bookmarks": bdata, "jobs": job_rows}
+
+    def _secrets_needed(cfg: dict[str, str]) -> list[dict[str, str]]:
+        needed = []
+        for sk, (label, _help) in secrets_store.SECRET_KEYS.items():
+            is_set = False
+            try:
+                is_set = bool(secret_store and secret_store.has(sk))
+            except Exception:
+                is_set = False
+            if is_set:
+                continue
+            relevant = False
+            if sk == "PVE_TOKEN_SECRET":
+                relevant = bool(cfg.get("PVE_HOST"))
+            elif sk == "HA_TOKEN":
+                relevant = bool(cfg.get("HA_URL"))
+            else:
+                for url_key, sec_key in secrets_store.CARD_URL_SECRETS.items():
+                    if sec_key == sk and cfg.get(url_key):
+                        relevant = True
+            if relevant:
+                needed.append({"key": sk, "label": label})
+        return needed
+
+    def _import_preview(payload: Any) -> dict[str, Any]:
+        checked = _validate_import(payload)
+        cfg = checked["config"]
+        bdata = checked["bookmarks"]
+        job_rows = checked["jobs"]
+        current = stored_rows() or {}
+        changes = []
+        for k, v in cfg.items():
+            old_v = (current.get(k) or {}).get("value")
+            if old_v != v:
+                changes.append({"kind": "setting", "name": k, "action": "change" if old_v is not None else "add"})
+        try:
+            cur_b = store.for_settings().get("data") or {"groups": []}
+        except Exception:
+            cur_b = {"groups": []}
+        b_changed = json.dumps(cur_b, sort_keys=True) != json.dumps(bdata, sort_keys=True)
+        try:
+            cur_jobs = jobs.load_jobs(jobs_file) or []
+        except Exception:
+            cur_jobs = []
+        j_changed = json.dumps(cur_jobs, sort_keys=True) != json.dumps(job_rows, sort_keys=True)
+        return {"ok": True, "settings_changes": changes, "bookmarks_will_change": b_changed, "jobs_will_change": j_changed, "secrets_needed": _secrets_needed(cfg)}
+
+    @app.get("/api/config/export")
+    def export_config(request: Request):
+        "Admin only. Export settings, bookmarks and jobs. No keys or passwords."
+        require_admin(request)
+        payload = _export_payload()
+        name = f"homelab-config-{datetime.now():%Y-%m-%d}.json"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+        return JSONResponse(payload, headers=headers)
+
+    @app.post("/api/config/import/preview")
+    async def import_config_preview(request: Request):
+        "Admin only. Validate an export file and report what would change. Nothing is written."
+        require_admin(request)
+        body = await read_json(request, MAX_BACKUP_BYTES)
+        return await run_in_threadpool(_import_preview, body)
+
+    @app.post("/api/config/import")
+    async def import_config(request: Request):
+        "Admin only. Apply a validated export file. Keeps a copy of the previous settings."
+        person = require_admin(request)
+        body = await read_json(request, MAX_BACKUP_BYTES)
+        checked = await run_in_threadpool(_validate_import, body)
+
+        def _apply_all():
+            previous = _export_payload()
+            backup_path = jobs_file.with_name("config-import-previous.json")
+            backup_path.write_text(json.dumps(previous, indent=2) + "\n")
+            if settings_db is not None:
+                for k, v in checked["config"].items():
+                    settings_db.set(k, v, "import", person["name"])
+            raw_b = (json.dumps(checked["bookmarks"], ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            if len(raw_b) > MAX_BOOKMARKS_BYTES:
+                raise HTTPException(status_code=413, detail="The bookmarks in the export are too large.")
+            try:
+                old_raw = bookmarks_file.read_bytes()
+            except FileNotFoundError:
+                old_raw = None
+            except OSError:
+                old_raw = None
+            if old_raw is not None:
+                try:
+                    old_data = bookmarks.parse_json(old_raw)
+                    bookmarks.check_bookmarks(old_data)
+                    if old_data != checked["bookmarks"]:
+                        bookmarks._write_atomic(bookmarks_file.with_name(f"{bookmarks_file.stem}.previous.json"), old_raw)
+                except Exception:
+                    bookmarks._write_atomic(bookmarks_file.with_name(f"{bookmarks_file.stem}.damaged.json"), old_raw)
+            bookmarks._write_atomic(bookmarks_file, raw_b)
+            _write_jobs_file(checked["jobs"])
+            return previous
+
+        await run_in_threadpool(_apply_all)
+        checker.bookmarks_changed()
+        certs.bookmarks_changed()
+        preview = await run_in_threadpool(_import_preview, body)
+        return {"ok": True, "secrets_needed": preview["secrets_needed"]}
 
     @app.get("/api/hosts")
     def list_host_rows():
